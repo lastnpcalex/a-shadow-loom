@@ -1,5 +1,5 @@
 """Recovery exclusions must not silently discard user-owned project files."""
-import workspace_safety as safety
+from exo.workspace import workspace_safety as safety
 
 
 def test_tracked_scratch_and_profile_files_survive_exclusion(tmp_path):

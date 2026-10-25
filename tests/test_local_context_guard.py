@@ -5,8 +5,33 @@ import json
 import httpx
 import pytest
 
-from local_context_guard import LocalContextGuard, SUMMARY_INSTRUCTIONS, SUMMARY_NOTICE
-from replay_budget import ReplayBudgetExceeded
+from exo.context.local_context_guard import LocalContextGuard, SUMMARY_INSTRUCTIONS, SUMMARY_NOTICE
+from exo.context.replay_budget import ReplayBudgetExceeded
+
+
+@pytest.mark.parametrize('streaming,reported_model,status', [(True, 'served.gguf', 200), (False, 'served.gguf', 200), (True, None, 200), (True, 'served.gguf', 500)])
+async def test_guard_observes_actual_response_model_without_cli_forwarding(streaming, reported_model, status):
+    from unittest.mock import AsyncMock
+    record = {'type': 'message_start', 'message': {'model': reported_model, 'content': 'private'}} if streaming else {'model': reported_model, 'content': 'private'}
+    wire = ('data: ' + json.dumps(record) + '\n\n').encode() if streaming else json.dumps(record).encode()
+    class Chunks(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for chunk in (wire[:7], wire[7:29], wire[29:]):
+                yield chunk
+    backend = httpx.AsyncClient(transport=httpx.MockTransport(lambda req: httpx.Response(status,
+        headers={'content-type': 'text/event-stream' if streaming else 'application/json'}, stream=Chunks())))
+    guard = LocalContextGuard('http://local-test', client=backend)
+    guard.prepare = AsyncMock(side_effect=lambda payload, **kw: payload)
+    guard.response_model_observer = lambda model: {'type': 'model_attestation', 'model': model}
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=guard.app), base_url='http://test') as client:
+            response = await client.post('/v1/messages', headers={'Authorization': f'Bearer {guard.secret}'},
+                                         json={'model': 'requested-hint', 'messages': [], 'stream': streaming})
+        assert response.content == wire
+        events = list(guard.events._queue)
+        assert events == ([{'type': 'model_attestation', 'model': 'served.gguf'}] if reported_model and status == 200 else [])
+    finally:
+        await guard.close()
 
 
 def guarded_backend(capacity=10000, summary_finish="stop"):
@@ -163,7 +188,7 @@ async def test_output_ceiling_negotiation_precedes_lossy_history_summary():
 
 @pytest.mark.parametrize("anthropic", [False, True])
 async def test_shared_plan_region_is_compactable_without_touching_current_input(anthropic):
-    from continuity_engine import BranchSnapshot, ContextEngine, NativeCapability
+    from exo.context.continuity_engine import BranchSnapshot, ContextEngine, NativeCapability
     from tests.test_continuity_engine import MemoryStore, branch, size
     records = branch('codex', 1500)
     # Simulate a generous early estimate; actual destination admission remains
@@ -196,7 +221,7 @@ async def test_user_supplied_history_tags_do_not_authorize_compaction():
 
 
 def test_steering_between_call_and_result_does_not_split_the_exchange():
-    from local_context_guard import _history_boundary
+    from exo.context.local_context_guard import _history_boundary
     messages = [
         {"role": "user", "content": "original"},
         {"role": "assistant", "tool_calls": [{"id": "call-1"}]},
@@ -300,8 +325,8 @@ async def test_cancelled_stream_closes_guard_and_pending_generator():
 
 
 async def test_goose_local_launch_uses_live_capacity_and_cleans_failed_spawn(tmp_path, monkeypatch):
-    import goose_client
-    import local_context_guard
+    from exo.providers import goose_client
+    from exo.context import local_context_guard
     guard, _ = guarded_backend(capacity=32768)
     monkeypatch.setattr(local_context_guard, "LocalContextGuard", lambda *a, **kw: guard)
     monkeypatch.setenv("GOOSE_CONTEXT_LIMIT", "999999")
@@ -323,7 +348,7 @@ async def test_goose_local_launch_uses_live_capacity_and_cleans_failed_spawn(tmp
 
 
 async def test_guard_emits_status_on_compaction_request():
-    from local_context_guard import _is_harness_compaction_request
+    from exo.context.local_context_guard import _is_harness_compaction_request
     assert _is_harness_compaction_request({
         "messages": [
             {"role": "system", "content": "## Task Context\n- An llm context limit was reached"},
@@ -359,7 +384,7 @@ async def test_guard_emits_status_on_compaction_request():
 
 
 def test_strip_nul_bytes_recursively_cleans_structures():
-    from local_context_guard import _strip_nul_bytes
+    from exo.context.local_context_guard import _strip_nul_bytes
 
     dirty = {
         "text": "Raspberry Pi 3 Model B\x00\n4",
@@ -378,7 +403,7 @@ def test_strip_nul_bytes_recursively_cleans_structures():
 
 @pytest.mark.asyncio
 async def test_guard_strips_nul_bytes_before_upstream():
-    from local_context_guard import LocalContextGuard
+    from exo.context.local_context_guard import LocalContextGuard
 
     guard, calls = guarded_backend()
     transport = httpx.ASGITransport(app=guard.app)

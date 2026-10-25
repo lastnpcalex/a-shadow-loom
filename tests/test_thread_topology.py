@@ -2,7 +2,7 @@
 
 import asyncio
 
-import database as db
+from exo.core import database as db
 
 
 async def _empty_cursor(conv_id: int, client_id: str) -> dict:

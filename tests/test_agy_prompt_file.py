@@ -3,7 +3,7 @@
 import os
 import time
 
-import gemini_client
+from exo.providers import gemini_client
 
 
 def test_sweep_removes_only_day_old_prompt_files(tmp_path):

@@ -3,7 +3,7 @@ import time
 
 from playwright.async_api import expect
 
-import database as db
+from exo.core import database as db
 from tests.test_agent_activity_browser import activity_browser, open_conversation
 from tests.test_admin_restart_browser import dashboard
 
@@ -172,7 +172,7 @@ async def test_pending_notice_reaches_other_chat_and_survives_reload(activity_br
 
 
 async def test_admin_settings_save_is_explicit_and_does_not_restart(tmp_path):
-    from machine_settings import FIELDS, TUNING_FIELDS, schema
+    from exo.core.machine_settings import FIELDS, TUNING_FIELDS, schema
     async with dashboard({'pid': 101}) as (page, posts, navigations):
         saves = []
         saved_settings = {'temperature': .8, 'llama_model': 'one.gguf', 'default_permission_profile': 'trusted'}

@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "id": "comfyui",
+  "name": "ComfyUI",
+  "kind": "service",
+  "workspace_root": ".",
+  "cwd": ".",
+  "start": {
+    "command": ["py", "-3.12", "main.py", "--listen", "--use-pytorch-cross-attention"],
+    "ports": [8188]
+  },
+  "health": {"url": "http://127.0.0.1:8188/system_stats"},
+  "dashboard": {"url": "http://127.0.0.1:8188/", "label": "Open ComfyUI"}
+}

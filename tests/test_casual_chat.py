@@ -1,7 +1,7 @@
 """Casual chat creation leaves provider execution and ordinary creation intact."""
 import asyncio
 
-import database as db
+from exo.core import database as db
 
 
 async def test_lost_response_and_concurrent_creation_share_one_chat(client, tmp_path, monkeypatch):

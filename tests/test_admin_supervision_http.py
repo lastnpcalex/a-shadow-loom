@@ -14,7 +14,7 @@ from fastapi import FastAPI, Request
 import uvicorn
 
 import admin_server as admin
-import database as db
+from exo.core import database as db
 import server
 from tests.test_admin_supervision import isolated_runtime  # isolated autouse fixture
 

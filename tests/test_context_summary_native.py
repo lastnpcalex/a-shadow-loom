@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from context_runtime import ConfiguredLocalSummarizer
+from exo.context.context_runtime import ConfiguredLocalSummarizer
 
 
 @pytest.mark.skipif(os.getenv("LOOM_RUN_CONTEXT_SUMMARY") != "1", reason="Opt-in local inference")

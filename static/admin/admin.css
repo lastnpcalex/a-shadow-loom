@@ -808,6 +808,7 @@ details.cron-detail pre {
 }
 
 /* ── Servers Grid ── */
+#named-loom-cards { display: contents; }
 .servers-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr));
@@ -922,3 +923,13 @@ input, select, textarea { color-scheme: dark; }
 .extension-diagnostics dt { color: var(--text-dim); }
 .extension-diagnostics dd { margin: 0; overflow-wrap: anywhere; }
 .extension-diagnostics code { white-space: pre-wrap; color: var(--text); }
+.extension-dashboard {
+    margin-top: 10px;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(0, 255, 255, 0.14);
+    background: rgba(0, 255, 255, 0.03);
+}
+.extension-dashboard .extension-meta { margin-top: 0; display: flex; align-items: center; gap: 6px; }
+.extension-dashboard-actions { margin-top: 8px; }
+.extension-dashboard-actions a.btn { text-decoration: none; display: inline-flex; align-items: center; }

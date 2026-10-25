@@ -9,9 +9,9 @@ from unittest.mock import AsyncMock
 from PIL import Image
 import pytest
 
-import database as db
-import image_generation as images
-from agent_supervisor import AgentSupervisor
+from exo.core import database as db
+from exo.runtime import image_generation as images
+from exo.runtime.agent_supervisor import AgentSupervisor
 
 
 def write_image(path, image_format="PNG"):
@@ -97,7 +97,7 @@ def test_reference_request_and_native_evidence(tmp_path):
 
 
 async def test_mcp_tool_preserves_caller_context_and_queues_explicit_image_request(monkeypatch):
-    import mcp_loom_agents as mcp
+    from exo.mcp import mcp_loom_agents as mcp
     monkeypatch.setenv("LOOM_CONV_ID", "42")
     monkeypatch.setenv("LOOM_WORKSPACE_ROOT", "C:/workspace")
     monkeypatch.setenv("LOOM_AGENT_RUN_ID", "parent-child")

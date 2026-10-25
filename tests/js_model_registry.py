@@ -5,19 +5,20 @@ import shutil
 import subprocess
 
 import pytest
+from tests.frontend_source import read_frontend_source
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
 def frontend_function(filename, name):
-    source = (ROOT / "static" / filename).read_text(encoding="utf-8")
+    source = read_frontend_source(ROOT / "static" / filename)
     start = source.index(f"function {name}(")
     end = source.index("\n}", start) + 2
     return source[start:end]
 
 
 def evaluate(expression, data=None, extra=""):
-    import model_registry
+    from exo.core import model_registry
     node = shutil.which("node")
     if not node:
         pytest.skip("Node is required for executing frontend classifiers")

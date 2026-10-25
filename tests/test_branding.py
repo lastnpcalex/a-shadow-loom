@@ -1,4 +1,6 @@
 """Display-name changes must not change tab activity or compatibility names."""
+
+from tests.frontend_source import read_frontend_source
 from pathlib import Path
 
 import pytest
@@ -21,7 +23,7 @@ def test_public_branding_and_compatibility_names():
 
 
 def test_openrouter_display_name_only():
-    import openrouter_client
+    from exo.providers import openrouter_client
     headers = openrouter_client.request_headers("fixture-token")
     assert headers["X-Title"] == "EX umbra Omnia"
     assert headers["Authorization"] == "Bearer fixture-token"
@@ -29,7 +31,7 @@ def test_openrouter_display_name_only():
 
 async def test_browser_titles_keep_activity_in_favicon():
     playwright = pytest.importorskip("playwright.async_api")
-    source = (REPO / "static/chat.js").read_text(encoding="utf-8")
+    source = read_frontend_source(REPO / 'static/chat.js')
     code = source[source.index("const _TAB_ACTIVITY_FRAMES ="):source.index("function setBrowserTabState(")]
     async with playwright.async_playwright() as pw:
         browser = await pw.chromium.launch(headless=True)

@@ -3,12 +3,12 @@ import subprocess
 from types import SimpleNamespace
 
 import pytest
-import canvas_links
+from exo.workspace import canvas_links
 
 
 async def test_share_link_endpoint_preserves_requested_port(tmp_database, monkeypatch):
     import httpx
-    import database as db
+    from exo.core import database as db
     import server
     conv = await db.create_conversation('Canvas link fixture', mode='codex')
     await db.update_conversation_fields(conv['id'], canvas_enabled=1, canvas_slug='dark-penguin-x7k2')

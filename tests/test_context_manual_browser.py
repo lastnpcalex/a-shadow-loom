@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-import context_runtime
-import database as db
+from exo.context import context_runtime
+from exo.core import database as db
 import server
-from continuity_engine import SummaryResult
+from exo.context.continuity_engine import SummaryResult
 from tests.test_lifecycle_handoff_browser import lifecycle_browser
 from tests.test_fullstack_queue_isolation import _eventually
 
@@ -42,6 +42,14 @@ async def test_browser_manual_checkpoint_preserves_view_and_followup(lifecycle_b
     await page.locator('#user-input').fill('Remember synthetic ORCHID pending')
     await page.evaluate('sendMessage()')
     await page.wait_for_function("!State.isStreaming && State.messages.some(m => m.content === 'ORCHID pending 1')")
+    # The stream can stop before terminal reconciliation finishes selecting its
+    # persisted reply. /compact deliberately requires that exact saved cursor.
+    await page.wait_for_function("!State._terminalSettlementPromise && State.loomCursor?.leaf_message_id === State.messages.at(-1)?.id")
+    async def released():
+        return await db.get_live_generation_lease(conv['id']) is None
+    # A terminal reply precedes provider teardown and lease release. Compact
+    # must start after that boundary, rather than racing its occupied lane.
+    await _eventually(released)
     await page.evaluate('async () => { if (State._cursorSyncPromise) await State._cursorSyncPromise; }')
     before = await page.evaluate('JSON.stringify({cursor:State.loomCursor, ids:State.messages.map(m=>m.id)})')
     await page.locator('#user-input').fill('/compact')
@@ -54,13 +62,11 @@ async def test_browser_manual_checkpoint_preserves_view_and_followup(lifecycle_b
         connection = await db.get_db()
         return await connection.execute_fetchall('SELECT * FROM context_manual_boundaries')
     await _eventually(saved)
-    from context_checkpoints import SQLiteCheckpointStore
-    from continuity_engine import BranchSnapshot
+    from exo.context.context_checkpoints import SQLiteCheckpointStore
+    from exo.context.continuity_engine import BranchSnapshot
     checkpoint = await SQLiteCheckpointStore().manual_for(
         BranchSnapshot.from_messages(await db.get_branch_to_root(json.loads(before)['cursor']['leaf_message_id'])))
     assert checkpoint and checkpoint.summary == 'Synthetic project ORCHID remains pending.'
-    async def released():
-        return await db.get_live_generation_lease(conv['id']) is None
     await _eventually(released)
     # Informational notices now live in Notifications rather than a toast.
     await page.locator('#notif-bell').click()

@@ -15,16 +15,16 @@ import json
 
 import pytest
 
-import context_preparation
-import replay_budget
-from continuity_engine import (
+from exo.context import context_preparation
+from exo.context import replay_budget
+from exo.context.continuity_engine import (
     BranchSnapshot, ContextEngine, NativeCapability, fingerprint,
 )
-from context_checkpoints import SQLiteCheckpointStore
-from context_runtime import DestinationSummarizer
+from exo.context.context_checkpoints import SQLiteCheckpointStore
+from exo.context.context_runtime import DestinationSummarizer
 from tests.portable_context_trace_oracle import assert_incremental_handoff
 
-import database as db
+from exo.core import database as db
 
 
 VALID_STATE = {

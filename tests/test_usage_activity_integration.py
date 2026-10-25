@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-import usage_activity
+from exo.metrics import usage_activity
 from tests.test_usage_activity import _insert_conversation, _insert_assistant_message
 
 

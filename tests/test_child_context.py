@@ -5,13 +5,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import database as db
-import child_context
-import context_runtime
+from exo.core import database as db
+from exo.context import child_context
+from exo.context import context_runtime
 import server
-from agent_supervisor import AgentSupervisor
-from continuity_engine import Checkpoint, SummaryResult, fingerprint
-from replay_budget import PayloadBudget
+from exo.runtime.agent_supervisor import AgentSupervisor
+from exo.context.continuity_engine import Checkpoint, SummaryResult, fingerprint
+from exo.context.replay_budget import PayloadBudget
 
 
 async def recorded_child(tmp_path, harness="codex", model=None):
@@ -52,7 +52,7 @@ async def test_child_recovery_all_launch_lanes_keep_owned_evidence(tmp_database,
         def __init__(self, *a): pass
         async def count(self, payload): return len(payload["messages"][0]["content"]) // 3
         async def close(self): pass
-    import local_context_guard
+    from exo.context import local_context_guard
     monkeypatch.setattr(local_context_guard, "LocalContextGuard", Counter)
     monkeypatch.setattr(context_runtime, "ConfiguredLocalSummarizer", Summary)
     monkeypatch.setattr(context_runtime, "assess_payload", AsyncMock(return_value=PayloadBudget(
@@ -109,7 +109,7 @@ async def test_child_scope_highwater_and_sibling_parent_denial(tmp_database, tmp
     later = await db.append_agent_event(run["run_id"], "text_delta", {"text": "outside frozen prefix"})
     with pytest.raises(PermissionError):
         await child_context.retrieve(token, sibling["run_id"])
-    from context_checkpoints import retrieve
+    from exo.context.context_checkpoints import retrieve
     with pytest.raises(PermissionError):
         await retrieve(token, conv["id"])
     with pytest.raises(PermissionError):
@@ -158,7 +158,7 @@ async def test_cancel_during_child_preparation_never_launches_provider(tmp_datab
         assert (await db.get_agent_run(run["run_id"]))["status"] == "cancelled"
         launch.assert_not_called()
         rows = await (await db.get_db()).execute_fetchall("SELECT owner_id FROM agent_context_scopes")
-        import context_scope_lifetime
+        from exo.context import context_scope_lifetime
         assert rows and not context_scope_lifetime.active(rows[0]["owner_id"])
     finally:
         if not task.done():

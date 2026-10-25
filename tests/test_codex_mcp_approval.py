@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-import codex_client as codex
+from exo.providers import codex_client as codex
 
 
 def wire():

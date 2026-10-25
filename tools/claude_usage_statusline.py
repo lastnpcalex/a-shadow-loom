@@ -6,8 +6,8 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from exo_state import state_path
-from provider_usage import claude_windows, number
+from exo.core.exo_state import state_path
+from exo.providers.provider_usage import claude_windows, number
 
 
 def export(data):

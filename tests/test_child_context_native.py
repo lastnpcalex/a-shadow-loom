@@ -6,10 +6,10 @@ import uuid
 
 import pytest
 
-import database as db
-import child_context
+from exo.core import database as db
+from exo.context import child_context
 import server
-from agent_supervisor import AgentSupervisor
+from exo.runtime.agent_supervisor import AgentSupervisor
 from tests.test_context_retrieval_transport import retrieval_listener
 
 

@@ -3,8 +3,8 @@ import json
 import httpx
 import pytest
 
-import database as db
-import mcp_search_space
+from exo.core import database as db
+from exo.mcp import mcp_search_space
 import server
 from search_space import SearchBackendUnavailable, SearchIndex, SearchOperator, SearchPolicyError, workspace_key
 

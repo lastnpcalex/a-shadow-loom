@@ -1,3 +1,5 @@
+
+from tests.frontend_source import read_frontend_source
 import json
 from pathlib import Path
 
@@ -5,7 +7,7 @@ import pytest
 
 
 def test_claude_code_records_harness_then_provider_model_evidence():
-    import claude_client
+    from exo.providers import claude_client
 
     state = {
         "requested_model": "sonnet",
@@ -40,7 +42,7 @@ def test_claude_code_records_harness_then_provider_model_evidence():
 
 
 def test_antigravity_attestation_distinguishes_launch_from_runtime():
-    import gemini_client
+    from exo.providers import gemini_client
 
     configured = gemini_client._agy_model_attestation(
         "gemini:gemini-3.7-flash-high",
@@ -62,7 +64,7 @@ def test_antigravity_attestation_distinguishes_launch_from_runtime():
 
 
 def test_goose_does_not_mislabel_process_configuration_as_verification():
-    import goose_client
+    from exo.providers import goose_client
 
     configured = goose_client._goose_model_attestation(
         "goose:openrouter:z-ai/glm-5.2"
@@ -81,7 +83,7 @@ def test_goose_does_not_mislabel_process_configuration_as_verification():
 
 
 def test_direct_completion_attestation_uses_response_model():
-    import llama_client
+    from exo.providers import llama_client
 
     verified = llama_client._completion_model_attestation(
         "Qwen3.6-27B.gguf",
@@ -107,7 +109,7 @@ def test_direct_completion_attestation_uses_response_model():
 async def test_server_persists_and_broadcasts_turn_model_attestation(
     tmp_database, monkeypatch
 ):
-    import database as db
+    from exo.core import database as db
     import server
 
     sent = []
@@ -147,7 +149,7 @@ async def test_visible_attestation_includes_verified_destination_preparation(
     tmp_database, monkeypatch
 ):
     import asyncio
-    import database as db
+    from exo.core import database as db
     import server
 
     async def fake_ws_send(*_args):
@@ -241,9 +243,7 @@ def test_rejected_preparation_attempt_cannot_hide_behind_accepted_retry():
 
 
 def test_model_attestation_ui_labels_harness_and_evidence_level():
-    source = (Path(__file__).resolve().parent.parent / "static" / "chat.js").read_text(
-        encoding="utf-8"
-    )
+    source = read_frontend_source(Path(__file__).resolve().parent.parent / 'static' / 'chat.js')
 
     assert "configured" in source
     assert "['Harness', att.harness]" in source
@@ -271,9 +271,7 @@ def test_legacy_codex_attestation_recovers_harness_from_evidence_source():
     assert normalized["harness"] == "Codex app-server"
     assert normalized["verification_level"] == "harness"
 
-    source = (Path(__file__).resolve().parent.parent / "static" / "chat.js").read_text(
-        encoding="utf-8"
-    )
+    source = read_frontend_source(Path(__file__).resolve().parent.parent / 'static' / 'chat.js')
     assert "codex_app_server_thread_response: ['Codex app-server', 'harness']" in source
     assert "sourceDefaults?.[0] || _harnessLabelForModel(model)" in source
 
@@ -289,9 +287,7 @@ def test_gpt6_is_recognized_as_codex_across_backend_and_frontend():
 
 
 def test_streaming_draft_and_attestation_survive_live_repaints():
-    source = (Path(__file__).resolve().parent.parent / "static" / "chat.js").read_text(
-        encoding="utf-8"
-    )
+    source = read_frontend_source(Path(__file__).resolve().parent.parent / 'static' / 'chat.js')
 
     assert "function _ensureLiveStreamDraft(data = {})" in source
     assert "_appendLiveDraftText(data.content)" in source

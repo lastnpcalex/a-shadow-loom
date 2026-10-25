@@ -23,6 +23,21 @@ _LIVE_LOOM_PORTS = {
 }
 
 
+@pytest.mark.parametrize('port', [3000, 3002])
+async def test_live_host_network_is_blocked_before_send_but_mock_transport_works(port):
+    import httpx
+    url = f'http://127.0.0.1:{port}/shutdown'
+    async with httpx.AsyncClient() as client:
+        with pytest.raises(AssertionError, match='active Loom host port'):
+            await client.post(url)
+    with httpx.Client() as client:
+        with pytest.raises(AssertionError, match='active Loom host port'):
+            client.post(url)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={'fixture': True}))) as client:
+        assert (await client.post(url)).json() == {'fixture': True}
+
+
 @pytest.fixture(autouse=True)
 def restore_child_processes(monkeypatch, tmp_path):
     """Keep lifecycle tests physically isolated from the Loom hosting pytest.
@@ -32,6 +47,13 @@ def restore_child_processes(monkeypatch, tmp_path):
     to the active server. A disposable instance plus live-port tripwires makes
     that failure mode impossible even when a future test forgets a mock.
     """
+    import psutil
+
+    # Real-process cases below own explicit disposable Popen handles. Discovery
+    # cases install their own enumerations. Never inspect the active hosts or
+    # unrelated listeners just because this module imports the Admin routes.
+    monkeypatch.setattr(psutil, 'net_connections', lambda **kwargs: [])
+    monkeypatch.setattr(psutil, 'process_iter', lambda attrs: [])
     original = dict(admin_server._child_procs)
     blocked_live_calls: list[tuple[str, int, str]] = []
     async def guarded_get(port, path):

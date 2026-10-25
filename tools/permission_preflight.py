@@ -100,16 +100,21 @@ def require_coverage(stage, native=None):
 
 def source_identity():
     # Only code/test inputs, never machine config, credentials or live DB files.
-    files = {"server.py", "database.py", "event_router.py", "permission_policy.py", "permission_rules.py",
-             "permission_commands.py", "permission_risk.py", "acp_permissions.py", "codex_client.py", "claude_client.py", "gemini_client.py",
-             "goose_client.py", "cc_permission_hook.py", "static/chat.js", "static/index.html", "admin_server.py",
-             "workspace_integrity.py", "workspace_safety.py", "workspace_fingerprint.py", "mcp_loom_workspace.py",
-             "WORKSPACE_INTEGRITY.md", "canvas_workspace.py", "loom_agent.md", "CANVAS_GUIDE.md",
+    files = {"server.py", 'exo/core/database.py', 'exo/runtime/event_router.py', 'exo/permissions/permission_policy.py', 'exo/permissions/permission_rules.py',
+             'exo/permissions/permission_commands.py', 'exo/permissions/permission_risk.py', 'exo/permissions/acp_permissions.py', 'exo/providers/codex_client.py', 'exo/providers/claude_client.py', 'exo/providers/gemini_client.py',
+             'exo/providers/goose_client.py', "cc_permission_hook.py", "static/chat.js", "static/app.js", "static/index.html", "admin_server.py",
+             'exo/workspace/workspace_integrity.py', 'exo/workspace/workspace_safety.py', 'exo/workspace/workspace_fingerprint.py', 'exo/mcp/mcp_loom_workspace.py',
+             'docs/features/WORKSPACE_INTEGRITY.md', 'exo/workspace/canvas_workspace.py', 'docs/agents/loom_agent.md', 'docs/features/CANVAS_GUIDE.md',
              "tests/conftest.py", "tests/permission_acceptance_metrics.py", "tools/permission_preflight.py",
+             "tests/suites.toml", "formal/projects.toml", "tools/check.py",
+             "requirements-test.txt", ".github/workflows/checks.yml",
+             'exo/extensions/managed_extensions.py', 'exo/extensions/extension_stdio.py',
              "formal/permission_policy/LoomPermissionPolicy/Policy.lean", "formal/permission_policy/Main.lean",
              "formal/permission_policy/generated/permission_cases.json",
              *OFFLINE, "tests/test_live_permission_acceptance.py", "tests/test_native_harness_permissions.py"}
     files.update(str(p.relative_to(ROOT)).replace("\\", "/") for p in (ROOT / "static/admin").glob("*.*"))
+    for folder in ("static/chat", "static/ui"):
+        files.update(p.relative_to(ROOT).as_posix() for p in (ROOT / folder).glob("*.js"))
     digest = hashlib.sha256()
     for name in sorted(files):
         digest.update(name.encode())
@@ -124,10 +129,13 @@ def test_environment(native, trust_agy):
     env = dict(os.environ)
     # Never inherit unrelated opt-in model tests or a caller's run identity.
     for name in list(env):
-        if name.startswith(('LOOM_RUN_LIVE_', 'LOOM_RUN_NATIVE_', 'LOOM_NATIVE_AGY_TRUST_')) or name in {
-            'LOOM_DB', 'LOOM_PORT', 'ADMIN_PORT', 'LOOM_AGENT_RUN_ID', 'LOOM_PARENT_RUN_ID',
-            'LOOM_CLIENT_INSTANCE_ID', 'LOOM_PERMISSION_SCOPE', 'LOOM_CONV_ID',
-            'LOOM_BACKSTAGE_PARENT_ID', 'PYTEST_ADDOPTS',
+        if name.startswith(("LOOM_RUN_LIVE_", "LOOM_RUN_NATIVE_", "LOOM_NATIVE_AGY_TRUST_")) or name in {
+            "LOOM_DB", "LOOM_PORT", "ADMIN_PORT", "LOOM_AGENT_RUN_ID", "LOOM_PARENT_RUN_ID",
+            "LOOM_CLIENT_INSTANCE_ID", "LOOM_PERMISSION_SCOPE", "LOOM_CONV_ID", "LOOM_NROL_OPERATOR",
+            "LOOM_BACKSTAGE_PARENT_ID", "PYTEST_ADDOPTS",
+            "LOOM_OPERATOR_MODE", "LOOM_INSTANCE_ID", "LOOM_DATA_ROOT",
+            "LOOM_WORKSPACE_ROOT", "LOOM_INSTANCE_REGISTRY", "LOOM_MACHINE_RELAY_KEY",
+            "LOOM_HISTORY_TOKEN",
         }:
             env.pop(name, None)
     env.update( LOOM_USE_LLAMA="0")

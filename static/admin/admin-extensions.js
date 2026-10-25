@@ -21,46 +21,131 @@ async function loadExtensions() {
     }
 }
 
+function extensionDashboardHref(rawUrl) {
+    if (!rawUrl) return '';
+    try {
+        const parsed = new URL(rawUrl);
+        if (['localhost', '127.0.0.1', '::1', '[::1]'].includes(parsed.hostname) && location.hostname) {
+            parsed.hostname = location.hostname;
+        }
+        return parsed.toString();
+    } catch {
+        return String(rawUrl);
+    }
+}
+
 function extensionCard(item) {
     if (item.state === 'invalid') {
         return `<article class="extension-card extension-invalid"><h3>${esc(item.id)}</h3><div class="permission-warning">${esc(item.error)}</div></article>`;
     }
     const health = item.health || {};
     const active = !!item.pid;
-    const healthLabel = health.state || 'unknown';
+    const sessionMcp = item.kind === 'mcp' && item.mcp?.transport === 'stdio' && !item.command?.length;
+    const healthLabel = sessionMcp ? 'launches with agent sessions' : (health.state || 'unknown');
+    const needsReview = !!item.mcp?.attach && item.approval !== 'approved';
+    const attachmentLabel = !item.mcp?.attach ? 'Disabled' : needsReview
+        ? 'Paused until registration is reviewed' : 'Approved for new agent sessions';
+    const attachmentBlock = item.mcp ? `
+        <div class="extension-meta">MCP attachment: ${esc(attachmentLabel)}</div>
+        ${needsReview ? '<div class="permission-warning">The MCP configuration needs approval. Review the manifest and register it again.</div>' : ''}` : '';
+    const dash = item.dashboard || (item.dashboard_url ? {
+        url: item.dashboard_url,
+        label: item.dashboard_label || 'Dashboard',
+        has_process: !!item.has_dashboard_process,
+        command: item.dashboard_command,
+        cwd: item.dashboard_cwd,
+        pid: null,
+        health: {},
+    } : null);
+    const dashHealth = dash?.health || {};
+    const dashActive = !!dash?.pid;
+    const dashState = dashHealth.state || (dash ? (dash.has_process ? (dashActive ? 'running' : 'stopped') : healthLabel) : '');
+    const dashReady = dashState === 'healthy' || dashState === 'running';
+    const anyActive = active || dashActive;
+    const portVerification = item.port_verification;
+    const portConflicts = (portVerification?.conflicts || []).map(row => {
+        const detail = row.other_claims?.length
+            ? row.other_claims.map(claim => `${claim.extension_id} (${claim.component})`).join(', ')
+            : row.internal_conflict ? 'main/dashboard overlap' : row.state;
+        return `${row.port}: ${detail}`;
+    }).join('; ');
+    const portWarning = portVerification && !portVerification.ok
+        ? `<div class="permission-warning">Port conflict: ${esc(portConflicts || 'Registry could not be fully checked')}</div>`
+        : '';
+    const dashHref = dash ? extensionDashboardHref(dash.url) : '';
+    const dashboardBlock = dash ? `
+        <div class="extension-dashboard">
+            <div class="extension-meta">
+                <span class="dot ${dashReady ? 'on' : ''}"></span>
+                <b>${esc(dash.label || 'Dashboard')}</b> · ${esc(dashState)}${dash.pid ? ` · PID ${esc(dash.pid)}` : ''}
+            </div>
+            <div class="action-row extension-dashboard-actions">
+                <a class="btn btn-cyan" data-extension-dashboard-link href="${esc(dashHref)}" target="_blank" rel="noopener">${esc(dash.label || 'Dashboard')} ↗</a>
+                ${dash.has_process ? `
+                    <button class="btn btn-green" data-extension-action="start-dashboard" ${dashActive ? 'disabled' : ''}>Start Dashboard</button>
+                    <button class="btn btn-warn" data-extension-action="stop-dashboard" ${dashActive ? '' : 'disabled'}>Stop Dashboard</button>
+                ` : ''}
+            </div>
+        </div>` : '';
     return `<article class="extension-card" data-extension-id="${esc(item.id)}">
         <div class="card-head"><h3><span class="dot ${healthLabel === 'healthy' || healthLabel === 'running' ? 'on' : ''}"></span>${esc(item.name)}</h3><span class="port-tag">${esc(item.kind)}</span></div>
         <div class="extension-meta"><b>${esc(item.id)}</b> · ${esc(healthLabel)}${item.pid ? ` · PID ${esc(item.pid)}` : ''}</div>
         <div class="extension-path" title="${esc(item.workspace_root)}">${esc(item.workspace_root)}</div>
         <div class="extension-path" title="${esc(item.manifest_path)}">Manifest: ${esc(item.manifest_path)}</div>
+        ${dashboardBlock}
+        ${portWarning}
+        ${attachmentBlock}
         <details class="extension-diagnostics"><summary>Launch and health details</summary>
             <dl>
                 <dt>Working directory</dt><dd>${esc(item.cwd || 'Unavailable')}</dd>
                 <dt>Launch arguments</dt><dd><code>${esc(JSON.stringify(item.command || []))}</code></dd>
+                ${item.mcp?.transport === 'stdio' ? `<dt>MCP directory</dt><dd>${esc(item.mcp.cwd)}</dd><dt>MCP arguments</dt><dd><code>${esc(JSON.stringify(item.mcp.command || []))}</code></dd>` : ''}
                 <dt>Health check</dt><dd>${esc(item.health_url || 'Process identity')}</dd>
                 ${health.http_status != null ? `<dt>HTTP status</dt><dd>${esc(health.http_status)}</dd>` : ''}
                 ${health.detail ? `<dt>Health detail</dt><dd>${esc(health.detail)}</dd>` : ''}
+                ${dash ? `<dt>Dashboard URL</dt><dd>${esc(dash.url)}</dd>` : ''}
+                ${dash?.has_process ? `<dt>Dashboard cwd</dt><dd>${esc(dash.cwd || item.cwd || 'Unavailable')}</dd>` : ''}
+                ${dash?.has_process ? `<dt>Dashboard arguments</dt><dd><code>${esc(JSON.stringify(dash.command || []))}</code></dd>` : ''}
+                ${dashHealth.http_status != null ? `<dt>Dashboard HTTP</dt><dd>${esc(dashHealth.http_status)}</dd>` : ''}
+                ${dashHealth.detail ? `<dt>Dashboard detail</dt><dd>${esc(dashHealth.detail)}</dd>` : ''}
             </dl>
         </details>
         <div class="action-row">
-            <button class="btn btn-green" data-extension-action="start" ${active ? 'disabled' : ''}>Start</button>
-            <button class="btn btn-warn" data-extension-action="stop" ${active ? '' : 'disabled'}>Stop</button>
-            ${item.can_update ? `<button class="btn btn-ghost" data-extension-action="update" ${active ? 'disabled' : ''}>Update</button>` : ''}
+            ${sessionMcp ? '' : `<button class="btn btn-green" data-extension-action="start" ${active ? 'disabled' : ''}>Start</button>
+            <button class="btn btn-warn" data-extension-action="stop" ${active ? '' : 'disabled'}>Stop</button>`}
+            ${needsReview ? `<button class="btn btn-cyan" data-extension-action="review-registration" data-manifest-path="${esc(item.manifest_path)}">Review registration</button>` : ''}
+            ${item.can_update ? `<button class="btn btn-ghost" data-extension-action="update" ${anyActive ? 'disabled' : ''}>Update</button>` : ''}
             <span class="action-spacer"></span>
-            <button class="btn btn-ghost" data-extension-action="unregister" ${active ? 'disabled' : ''}>Unregister</button>
+            <button class="btn btn-ghost" data-extension-action="unregister" ${anyActive ? 'disabled' : ''}>Unregister</button>
         </div>
     </article>`;
 }
 
 function bindExtensionActions() {
+    const confirmPrompts = {
+        'stop': id => [`Stop ${id}?`, 'stop extension'],
+        'stop-dashboard': id => [`Stop dashboard for ${id}?`, 'stop dashboard'],
+        'update': id => [`Update ${id}?`, 'update extension'],
+        'unregister': id => [`Unregister ${id}?`, 'unregister extension'],
+    };
     document.querySelectorAll('[data-extension-action]').forEach(button => {
         button.addEventListener('click', async () => {
             const card = button.closest('[data-extension-id]');
             const id = card?.dataset.extensionId;
             const action = button.dataset.extensionAction;
             if (!id) return;
-            if (['stop', 'update', 'unregister'].includes(action)
-                    && !await confirmDialog(`${action[0].toUpperCase() + action.slice(1)} ${id}?`, `${action} extension`)) return;
+            if (action === 'review-registration') {
+                const input = document.getElementById('extension-manifest-path');
+                if (input) {
+                    input.value = button.dataset.manifestPath;
+                    input.focus();
+                }
+                return;
+            }
+            if (confirmPrompts[action]) {
+                const [msg, title] = confirmPrompts[action](id);
+                if (!await confirmDialog(msg, title)) return;
+            }
             button.disabled = true;
             try {
                 const response = await fetch(action === 'unregister'

@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-import database as db
-import loom_auth
+from exo.core import database as db
+from exo.web import loom_auth
 import server
 import admin_server as admin
 

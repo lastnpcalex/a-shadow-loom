@@ -4,9 +4,9 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-import database as db
-from agent_events import ChildEventWriter
-from event_router import SubscriptionRouter
+from exo.core import database as db
+from exo.runtime.agent_events import ChildEventWriter
+from exo.runtime.event_router import SubscriptionRouter
 
 
 async def make_run(name="batch-child"):

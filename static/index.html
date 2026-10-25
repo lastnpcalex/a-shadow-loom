@@ -9,15 +9,21 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;600;700&family=Space+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css">
-    <link rel="stylesheet" href="/static/style.css?v=140">
+    <link rel="stylesheet" href="/static/style.css?v=147">
     <link rel="stylesheet" href="/static/admin/provider-usage.css?v=2">
     <link rel="stylesheet" href="/static/settings.css?v=1">
-    <link rel="stylesheet" href="/static/chat-workspace.css?v=23">
-    <link rel="stylesheet" href="/static/appearance.css?v=9">
-    <script src="/static/appearance.js?v=4"></script>
+    <link rel="stylesheet" href="/static/chat-workspace.css?v=25">
+    <link rel="stylesheet" href="/static/appearance.css?v=22">
+    <link rel="stylesheet" href="/static/studio-editor.css?v=5">
+    <script src="/static/braille-palette.js?v=1"></script>
+    <script src="/static/appearance.js?v=17"></script>
+    <script src="/static/studio-editor.js?v=7" defer></script>
 </head>
 <body class="app-booting">
     <div id="blackhole-container"></div>
+    <div id="studio-backdrop" aria-hidden="true"></div>
+    <canvas id="studio-braille-canvas" aria-hidden="true"></canvas>
+    <div id="studio-effects-overlay" aria-hidden="true"></div>
     <div id="app">
         <!-- Top bar (always visible) -->
         <header id="app-header">
@@ -133,7 +139,20 @@
                                     <button type="button" id="btn-search-space-close" title="Close">×</button>
                                 </div>
                             </div>
-                            <details id="search-space-scope-settings"><summary>Search scope</summary><div id="search-space-workspaces"></div></details>
+                            <div class="search-space-layout">
+                            <aside class="search-space-sidebar" aria-label="Search scope">
+                                <section class="search-space-branch-finder" aria-labelledby="search-space-branch-title">
+                                    <h4 id="search-space-branch-title">Find branch</h4>
+                                    <input id="search-space-branch-query" type="search" placeholder="Find branch…" aria-label="Find branch" maxlength="200" autocomplete="off">
+                                    <div id="search-space-branch-results" aria-live="polite"></div>
+                                </section>
+                                <details id="search-space-scope-settings" open>
+                                    <summary>Search scope</summary>
+                                    <label class="search-space-select-all"><input id="search-space-select-all" type="checkbox" disabled> Select all</label>
+                                    <div id="search-space-workspaces"></div>
+                                </details>
+                            </aside>
+                            <div class="search-space-conversation">
                             <div id="search-space-transcript" role="log" aria-label="Search conversation" aria-live="polite"></div>
                             <label for="search-space-question">What are you trying to remember?</label>
                             <textarea id="search-space-question" rows="3" placeholder="The project where we fixed the migration but the queue still behaved strangely…"></textarea>
@@ -141,12 +160,14 @@
                             <div id="search-space-status" role="status"></div>
                             <div id="search-space-answer"></div>
                             <div id="search-space-sources"></div>
+                            </div>
+                            </div>
                         </section>
                     </div>
                     <div id="conv-filter-bar">
                         <button class="conv-filter-btn active" data-filter="all">All</button>
                         <button class="conv-filter-btn" data-filter="claude" title="Claude Code in the browser via Anthropic API">Loom {All Agents}</button>
-                        
+                        <button class="conv-filter-btn" data-filter="operator" title="Conversations using approved extension operator profiles">Operators</button>
                         <button class="conv-filter-btn" data-filter="local" title="Claude Code powered by a local Llama model">Braid {Local Agents}</button>
                         <button class="conv-filter-btn" data-filter="weave" title="Structured roleplay with local models">Weave {Chat}</button>
                     </div>
@@ -417,7 +438,7 @@
                     <button class="toggle-btn active" data-value="claude">Loom</button>
                     <button class="toggle-btn" data-value="local">Braid</button>
                     <button class="toggle-btn" data-value="weave">Weave</button>
-                    
+                    <button class="toggle-btn" data-value="operator" title="Approved extension operator profile — file and shell mutation tools disabled">Operator</button>
                 </div>
             </div>
             <div class="form-group hidden" id="local-model-group">
@@ -575,8 +596,8 @@
                         <select id="cfg-weave-model" class="form-select"></select>
                     </div>
                     <div class="form-group">
-                        <label for="cfg-weave-max-tokens">Weave response limit <span class="field-help" tabindex="0" aria-label="Weave Output Tokens help" data-tip="Caps Weave and OODA generation length. Lower keeps turns compact; higher allows long RP or repair passes. This does not change provider-agent output caps.">?</span></label>
-                        <input type="number" id="cfg-weave-max-tokens" step="256" min="64" max="32768" placeholder="2048">
+                        <label for="cfg-weave-max-tokens">Generation ceiling <span class="field-help" tabindex="0" aria-label="Weave Output Tokens help" data-tip="Per-conversation hard ceiling shared by thinking and prose. Blank inherits defaults. Response size below is a separate writing preference.">?</span></label>
+                        <input type="number" id="cfg-weave-max-tokens" step="1" min="64" max="32768" placeholder="2048">
                     </div>
                     <div class="form-group hidden" id="cfg-weave-system-prompt-group">
                         <label for="cfg-weave-system-prompt">System message <span class="field-help" tabindex="0" aria-label="System message help" data-tip="Minimal Weave only. Replaces character, persona, and lore assembly with this instruction plus branch history.">?</span></label>
@@ -621,18 +642,86 @@
             <div id="settings-display" class="settings-section hidden">
                 <fieldset id="appearance-controls">
                     <legend>Loom visual style</legend>
-                    <div class="appearance-fields">
-                        <label>Style<select id="appearance-theme"><option value="legacy">Legacy Loom</option><option value="exoloom">Exoloom</option></select></label>
-                        <label>Text font<select id="appearance-font"><option value="readable">Space Grotesk · readable</option><option value="orbitron">Orbitron · portal lettering</option><option value="mono">Monospace</option></select></label>
-                        <label>Exoloom background<select id="appearance-scene"><option value="reference">Supplied artwork (exact)</option><option value="animated">Live portal renderer</option><option value="video">Video loop (30 fps)</option></select></label>
-                        <label>Black-hole palette<select id="appearance-color"><option value="reference">Portal preset (unaltered)</option><option value="original">Original spectrum</option><option value="cyan">Neon cyan</option><option value="violet">Violet</option><option value="ember">Ember</option><option value="crimson">Crimson</option><option value="mint">Mint</option></select></label>
-                        <label>Animation frame limit<select id="appearance-fps"><option value="20">20 fps · battery saver</option><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
+                    <div class="form-group">
+                        <label for="workspace-favicon-file">Workspace tab icon</label>
+                        <input id="workspace-favicon-file" type="file" accept="image/png,image/jpeg,image/webp,image/x-icon,image/vnd.microsoft.icon">
+                        <button type="button" class="btn-secondary" id="workspace-favicon-reset">Reset tab icon</button>
+                        <p class="hint" id="workspace-favicon-status">Saved for this Loom instance, across browsers. Choose an image up to 256 KB.</p>
                     </div>
-                    <div class="appearance-toggles">
+                    <div class="appearance-fields">
+                        <label>Style<select id="appearance-theme"><option value="legacy">Legacy Loom</option><option value="exoloom">Exoloom</option><option value="studio">Studio (Custom / Work)</option></select></label>
+                        <label>Text font<select id="appearance-font"><option value="readable">Space Grotesk · readable</option><option value="orbitron">Orbitron · portal lettering</option><option value="mono">Monospace</option></select></label>
+                        <label id="wrap-appearance-scene">Exoloom background<select id="appearance-scene"><option value="reference">Supplied artwork (exact)</option><option value="animated">Live portal renderer</option><option value="video">Video loop (30 fps)</option></select></label>
+                        <label id="wrap-appearance-color">Accent palette<select id="appearance-color"><option value="slate">Tactical Slate (Work)</option><option value="sage">Stealth Sage (Work)</option><option value="amber">Warm Amber (Work)</option><option value="navy">Midnight Navy (Work)</option><option value="crimson">Crimson (Work)</option><option value="custom">Custom Hex / School Color...</option><option value="cyan">Neon cyan</option><option value="violet">Violet</option><option value="ember">Ember</option><option value="mint">Mint</option><option value="reference">Portal preset (unaltered)</option><option value="original">Original spectrum</option></select></label>
+                        <div id="wrap-appearance-custom-color" class="appearance-color-picker-wrap" style="display: none;">
+                            <label>Custom / school color
+                                <div class="color-picker-row">
+                                    <input type="color" id="appearance-customColor" value="#94a3b8">
+                                    <input type="text" id="appearance-customColorText" placeholder="#00274c" maxlength="7" spellcheck="false">
+                                </div>
+                            </label>
+                        </div>
+                        <label id="wrap-appearance-base-color" style="display: none;">Base / background color<select id="appearance-baseColor"><option value="obsidian">Pitch Obsidian (#08090d)</option><option value="midnight">Midnight Navy (#070b14)</option><option value="charcoal">Tactical Charcoal (#101216)</option><option value="espresso">Warm Espresso (#13100e)</option><option value="forest">Deep Forest (#07130d)</option><option value="custom">Custom Base Hex...</option></select></label>
+                        <div id="wrap-appearance-custom-base-color" class="appearance-color-picker-wrap" style="display: none;">
+                            <label>Custom base / background color
+                                <div class="color-picker-row">
+                                    <input type="color" id="appearance-customBaseColor" value="#08090d">
+                                    <input type="text" id="appearance-customBaseColorText" placeholder="#08090d" maxlength="7" spellcheck="false">
+                                </div>
+                            </label>
+                        </div>
+                        <label id="wrap-appearance-surface-tone" style="display: none;">Surface / card tone<select id="appearance-surfaceTone"><option value="auto">Auto (Harmonized with Base)</option><option value="matched">Flat / Seamless (Matches Base)</option><option value="contrast">High Contrast (+15% Elevation)</option><option value="custom">Custom Card Hex...</option></select></label>
+                        <div id="wrap-appearance-custom-surface-tone" class="appearance-color-picker-wrap" style="display: none;">
+                            <label>Custom card surface color
+                                <div class="color-picker-row">
+                                    <input type="color" id="appearance-customSurfaceColor" value="#12151e">
+                                    <input type="text" id="appearance-customSurfaceColorText" placeholder="#12151e" maxlength="7" spellcheck="false">
+                                </div>
+                            </label>
+                        </div>
+                        <label id="wrap-appearance-surface">Card surface / glass<select id="appearance-surface"><option value="opaque">100% Solid Matte (Work Mode)</option><option value="subtle">90% Subtle Translucent</option><option value="glass">75% Frosted Glass & Blur</option><option value="ghost">45% Ghost Glass</option></select></label>
+                        <label id="wrap-appearance-bgImage">Background wallpaper<select id="appearance-bgImage"><option value="none">None (Solid canvas)</option><option value="milkyway">Milky Way Galaxy</option><option value="stars">Deep Starfield</option><option value="accretion">Accretion Disk</option><option value="reference">Exoloom Artwork</option><option value="custom">Custom Image URL...</option></select></label>
+                        <div id="wrap-appearance-bgUrl" style="display: none;">
+                            <label>Custom wallpaper URL
+                                <input type="url" id="appearance-bgUrl" placeholder="https://example.com/wallpaper.jpg">
+                            </label>
+                        </div>
+                        <div id="wrap-appearance-bgOpacity" style="display: none;">
+                            <label>Backdrop / dot opacity <span id="bg-opacity-val" class="val-pill">20%</span>
+                                <input type="range" id="appearance-bgOpacity" min="0" max="100" value="20" step="5">
+                            </label>
+                        </div>
+                        <div id="wrap-appearance-bgBlur" style="display: none;">
+                            <label>Wallpaper blur <span id="bg-blur-val" class="val-pill">0px</span>
+                                <input type="range" id="appearance-bgBlur" min="0" max="25" value="0" step="1">
+                            </label>
+                        </div>
+                        <label id="wrap-appearance-highlight">Highlight style<select id="appearance-highlight"><option value="subdued">Subdued Hairline (Uniform 1px, No 2D Strips)</option><option value="vivid">Vivid Contour (Glow & High Contrast)</option></select></label>
+                        <label id="wrap-appearance-ambience">Backdrop ambience<select id="appearance-ambience"><option value="flat">Off / Flat Matte (Zero GPU draw)</option><option value="braille">Braille Matrix (Constellation Waves)</option><option value="dim">Dim 15% (Quiet Spatial Depth)</option><option value="full">Full Visuals (Active Shader)</option></select></label>
+                        <label id="wrap-appearance-brailleScene" style="display: none;">Braille scene<select id="appearance-brailleScene"><option value="contours">Elevation Contours (Moving Topography)</option><option value="swell">Ocean Swell (Crest Waves)</option><option value="aurora">Aurora Curtain (Ribbon Waves)</option><option value="peaks">Ridge Peaks (Mountain Ridgelines)</option><option value="blackhole">Black hole (Schwarzschild ray tracing)</option></select></label>
+                        <div id="wrap-appearance-braille-palette" style="display: none;">
+                            <label>Solid Braille background color<input type="color" id="appearance-brailleSolidColor" value="#94a3b8"></label>
+                            <label>Braille coloring<select id="appearance-brailleGradient"><option value="solid">Solid accent color</option><option value="horizontal">Gradient · left to right</option><option value="vertical">Gradient · top to bottom</option><option value="intensity">Gradient · by brightness</option></select></label>
+                            <div class="appearance-toggles">
+                                <label>Start<input type="color" id="appearance-brailleColor1" value="#38bdf8"></label>
+                                <label>Middle<input type="color" id="appearance-brailleColor2" value="#c084fc"></label>
+                                <label>End<input type="color" id="appearance-brailleColor3" value="#fb7185"></label>
+                            </div>
+                            <p class="hint" id="braille-blackhole-status" role="status">Black hole: non-rotating spacetime, sampled into eight-dot cells. Colors are artistic; small details are lost.</p>
+                        </div>
+                        <label id="wrap-appearance-fps">Animation frame limit<select id="appearance-fps"><option value="20">20 fps · battery saver</option><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
+                    </div>
+                    <div class="appearance-toggles" id="wrap-appearance-studio-effects" style="display: none;">
+                        <label><input type="checkbox" id="appearance-effectScanlines">CRT scanlines</label>
+                        <label><input type="checkbox" id="appearance-effectVignette">Vignette</label>
+                        <label><input type="checkbox" id="appearance-effectGrain">Film grain</label>
+                        <label><input type="checkbox" id="appearance-effectAura">Atmospheric aura</label>
+                    </div>
+                    <div class="appearance-toggles" id="wrap-appearance-standard-toggles">
                         <label><input type="checkbox" id="appearance-stationary">Pause camera orbit</label>
                     </div>
                     <button type="button" class="btn-secondary" id="appearance-reset">Reset appearance</button>
-                    <p class="hint">Animation is the Exoloom default. These options apply to this browser. Configure orbits, camera, disk, nebula and floor in Admin → Settings → Background studio. Video loops have a fixed palette and camera at 30 fps; renderer controls apply to Live mode. Reduced motion uses a still image.</p>
+                    <p class="hint">Exoloom is the signature default; Studio defaults to locked-in work mode with custom school colors, wallpapers, glass translucencies, and vintage/sci-fi effects; Legacy Loom restores the original black-and-neon look.</p>
                 </fieldset>
                 <div class="form-group toggle-row">
                     <label for="cfg-blackhole">
@@ -821,20 +910,42 @@ assistant: *Another example response*"></textarea>
     <script src="/static/acidburn-galaxy.js?v=12"></script>
     <script src="/static/exoloom/background.js?v=4"></script>
     <script src="/static/exoloom/lettering.js?v=1"></script>
-    <script src="/static/exoloom/branding.js?v=4"></script>
-    <script src="/static/blackhole.js?v=16"></script>
+    <script src="/static/exoloom/branding.js?v=5"></script>
+    <script src="/static/blackhole.js?v=18"></script>
     <script src="/static/model-registry.js?v=1"></script>
     <script src="/api/model-registry.js"></script>
-    <script src="/static/app.js?v=133"></script>
+    <script src="/static/app.js?v=145"></script>
+    <script src="/static/ui/conversation-cursors.js?v=1"></script>
+    <script src="/static/ui/attachments.js?v=1"></script>
+    <script src="/static/ui/branch-navigation.js?v=1"></script>
+    <script src="/static/ui/conversation-list.js?v=1"></script>
+    <script src="/static/ui/new-conversation.js?v=1"></script>
+    <script src="/static/ui/model-controls.js?v=1"></script>
+    <script src="/static/ui/state-cards.js?v=1"></script>
+    <script src="/static/ui/character-library.js?v=1"></script>
+    <script src="/static/ui/home-search.js?v=1"></script>
+    <script src="/static/weave-settings.js?v=1"></script>
     <script src="/static/coordination.js?v=2"></script>
-    <script src="/static/chat.js?v=201"></script>
+    <script src="/static/chat.js?v=210"></script>
+    <script src="/static/chat/live-draft.js?v=1"></script>
+    <script src="/static/chat/agents.js?v=1"></script>
+    <script src="/static/chat/markdown.js?v=1"></script>
+    <script src="/static/chat/tool-render.js?v=1"></script>
+    <script src="/static/chat/attestation.js?v=1"></script>
+    <script src="/static/chat/stream-render.js?v=1"></script>
+    <script src="/static/chat/message-actions.js?v=1"></script>
+    <script src="/static/chat/permissions.js?v=1"></script>
+    <script src="/static/chat/slash-goal.js?v=1"></script>
+    <script src="/static/chat/notifications.js?v=1"></script>
+    <script src="/static/chat/canvas.js?v=1"></script>
+    <script src="/static/workspace-favicon.js?v=1"></script>
     <script src="/static/tree.js?v=42"></script>
     <script src="/static/chat-workspace.js?v=19"></script>
     <script src="/static/admin/provider-usage.js?v=5"></script>
     <script src="/static/settings-usage.js?v=2"></script>
     <link rel="stylesheet" href="/static/message-pins.css?v=4">
     <link rel="stylesheet" href="/static/header-icons.css?v=1">
-    <link rel="stylesheet" href="/static/workspace-navigation.css?v=5">
+    <link rel="stylesheet" href="/static/workspace-navigation.css?v=6">
     <script src="/static/message-pins.js?v=4"></script>
     <link rel="stylesheet" href="/static/usage-panel.css?v=2">
     <script src="/static/usage-panel.js?v=1"></script>

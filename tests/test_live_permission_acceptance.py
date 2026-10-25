@@ -4,6 +4,8 @@ Uses disposable DB/workspace/Goose state. Only the model API is external.
 Permission HTTP is transported into the test ASGI app, NEVER the active host.
 Run with LOOM_RUN_LIVE_GOOSE_PERMISSION_TEST=1; uses existing OpenRouter auth.
 """
+
+from tests.frontend_source import read_frontend_source
 import asyncio
 import json
 import os
@@ -13,8 +15,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-import database as db
-import goose_client
+from exo.core import database as db
+from exo.providers import goose_client
 import server
 from tests.permission_acceptance_metrics import observe, unknown_count
 
@@ -44,7 +46,7 @@ async def _answer(conv_id, response):
 
 async def _approval_page(browser, conv_id):
     # Actual production DOM/click handler; transport only is redirected.
-    source = Path("static/chat.js").read_text(encoding="utf-8")
+    source = read_frontend_source(Path('static/chat.js'))
     functions = []
     for name, following in [("permissionSupportsAllowAll", "addPermissionNotification"),
                             ("showPermissionPrompt", "_permissionPromptHost")]:
@@ -71,7 +73,7 @@ async def _approval_page(browser, conv_id):
                     reason="Opt-in: real Goose and OpenRouter model usage")
 async def test_native_goose_balanced_grant_and_denial(tmp_path, monkeypatch, record_property):
     from playwright.async_api import async_playwright
-    import openrouter_client
+    from exo.providers import openrouter_client
     if not openrouter_client.api_key():
         pytest.skip("No existing OpenRouter credentials")
     workspace = tmp_path / "workspace"
@@ -210,7 +212,7 @@ async def test_native_goose_balanced_grant_and_denial(tmp_path, monkeypatch, rec
                     reason="Opt-in: real Codex model usage")
 async def test_native_codex_browser_grant_reused(tmp_path, monkeypatch, record_property):
     from playwright.async_api import async_playwright
-    import codex_client
+    from exo.providers import codex_client
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     monkeypatch.setattr(codex_client, "_thread_mcp_servers", lambda *a, **k: {})

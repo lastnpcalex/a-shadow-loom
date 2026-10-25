@@ -2,7 +2,7 @@
 import pytest
 from fastapi import HTTPException
 
-import database as db
+from exo.core import database as db
 import server
 from tests.test_parallel_agents import _message_contract
 

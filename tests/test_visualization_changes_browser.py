@@ -22,6 +22,8 @@ async def test_visualization_changes(activity_browser):
         'Pins (1)', 'Not for Work (1)', 'Research (2)', 'Writing (1)', 'Unfiled (1)']
     assert await page.locator('.workspace-conversation-group').evaluate_all('(nodes)=>nodes.map(n=>n.open)') == [True,False,False,False,False]
     await page.locator('.workspace-conversation-group summary').filter(has_text='Writing').click()
+    # The native details toggle event persists the choice asynchronously.
+    await page.wait_for_function("State.convFolderCollapsed['Writing'] === false")
     await page.evaluate('renderChatWorkspace()')
     assert await page.locator('.workspace-conversation-group').filter(has_text='Writing').evaluate('(n)=>n.open')
     await page.locator('#workspace-conversation-filter').fill('Work fixture')

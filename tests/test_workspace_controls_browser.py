@@ -1,5 +1,6 @@
 """Visible workspace controls and page-local warning dismissal."""
 import time
+from playwright.async_api import expect
 from tests.test_agent_activity_browser import activity_browser, open_conversation
 
 
@@ -80,7 +81,7 @@ async def test_action_mode_without_plan_picker(activity_browser):
 
 
 async def test_clear_agent_notifications_keeps_history(activity_browser):
-    import database as db
+    from exo.core import database as db
     page, conv, user, assistant, runs = activity_browser
     for run, status in zip(runs, ['completed', 'failed', 'running', 'running']):
         await db.update_agent_run(run['run_id'], status=status)
@@ -89,8 +90,8 @@ async def test_clear_agent_notifications_keeps_history(activity_browser):
     await page.locator('#btn-agent-manager').click()
     await page.locator('#agent-manager-panel').wait_for(state='visible')
     await page.locator('#agent-clear-notifications').click()
-    assert not await page.locator('.agent-dock-completed').is_visible()
-    assert not await page.locator('.agent-dock-failed').is_visible()
+    await expect(page.locator('.agent-dock-completed')).to_be_hidden()
+    await expect(page.locator('.agent-dock-failed')).to_be_hidden()
     assert await page.locator('#agent-manager-count').inner_text() == '2'
     assert await page.locator('#agent-dock-attention').is_visible()
     assert await page.locator('.agent-run-card').count() == 4
@@ -136,7 +137,7 @@ async def test_copy_canvas_link_uses_tailnet_response(activity_browser):
 
 
 async def test_compact_composer_statuses_and_mobile_fit(activity_browser):
-    import database as db
+    from exo.core import database as db
     page, conv, user, assistant, runs = activity_browser
     for run, status in zip(runs, ['running', 'completed', 'failed', 'needs_relaunch']):
         await db.update_agent_run(run['run_id'], status=status)

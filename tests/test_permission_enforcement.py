@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-import database as db
-import permission_policy as policy
-import permission_rules
+from exo.core import database as db
+from exo.permissions import permission_policy as policy
+from exo.permissions import permission_rules
 import server
 
 

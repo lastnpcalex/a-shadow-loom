@@ -1,6 +1,6 @@
 // Usage & Activity — read-only token telemetry aggregated by Main EXO from
-// the per-turn counters already stored on assistant messages (the same
-// figures chat footers display). Rendered as period cards, period-over-period
+// assistant message counters and durable child usage events.
+// Rendered as period cards, period-over-period
 // comparisons, a daily bar chart and provider coverage.
 
 let usageLoading = false;

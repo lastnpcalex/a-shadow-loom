@@ -4,8 +4,8 @@ import subprocess
 import sys
 
 import pytest
-import database as db
-from workspace_browser import WorkspaceBrowseError, list_workspace_directory, git_workspace_summary
+from exo.core import database as db
+from exo.workspace.workspace_browser import WorkspaceBrowseError, list_workspace_directory, git_workspace_summary
 
 
 def test_directory_scope_private_paths_and_bounded_listing(tmp_path):
@@ -24,7 +24,7 @@ def test_directory_scope_private_paths_and_bounded_listing(tmp_path):
 
 
 def test_nested_workspace_never_shows_parent_git(tmp_path, monkeypatch):
-    import workspace_browser
+    from exo.workspace import workspace_browser
     root = tmp_path / 'ExoHome'
     root.mkdir()
     calls = []
@@ -42,7 +42,7 @@ def test_nested_workspace_never_shows_parent_git(tmp_path, monkeypatch):
 
 
 def test_exact_git_root_has_read_only_bounded_summary(tmp_path, monkeypatch):
-    import workspace_browser
+    from exo.workspace import workspace_browser
     calls = []
 
     def run(command):
@@ -61,7 +61,7 @@ def test_exact_git_root_has_read_only_bounded_summary(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize('pipe', ['stdout', 'stderr'])
 def test_git_capture_limits_both_pipes_and_reaps(pipe):
-    from workspace_browser import _read_git
+    from exo.workspace.workspace_browser import _read_git
     output, complete = _read_git([sys.executable, '-c',
         f"import sys,time; sys.{pipe}.write('x'*1000000); sys.{pipe}.flush(); time.sleep(30)"])
     assert not complete
@@ -78,7 +78,7 @@ def test_git_summary_disables_configured_fsmonitor(tmp_path):
 
 
 def test_directory_replacement_after_validation_is_not_followed(tmp_path, monkeypatch):
-    import workspace_browser
+    from exo.workspace import workspace_browser
     root = tmp_path / 'workspace'
     outside = tmp_path / 'outside'
     root.mkdir()
@@ -103,7 +103,7 @@ def test_directory_replacement_after_validation_is_not_followed(tmp_path, monkey
 
 
 def test_open_directory_stays_pinned_during_enumeration(tmp_path):
-    from workspace_browser import _directory_scan
+    from exo.workspace.workspace_browser import _directory_scan
     root = tmp_path / 'workspace'
     root.mkdir()
     target = root / 'folder'

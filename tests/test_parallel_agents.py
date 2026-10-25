@@ -1,9 +1,11 @@
 """Regression coverage for same-checkout parallel agent coordination."""
 
+from tests.frontend_source import read_frontend_source
+
 import asyncio
 import sqlite3
 
-import database as db
+from exo.core import database as db
 import pytest
 
 
@@ -156,9 +158,7 @@ async def test_message_send_idempotency_precedes_stale_cursor_validation(
 def test_browser_queue_is_restored_from_server_and_never_flushed_locally():
     from pathlib import Path
 
-    source = (Path(__file__).resolve().parent.parent / "static" / "chat.js").read_text(
-        encoding="utf-8"
-    )
+    source = read_frontend_source(Path(__file__).resolve().parent.parent / 'static' / 'chat.js')
     assert "/generation-queue" in source
     assert "if (msg.queued)" in source
     assert "function _flushQueuedGeneration" not in source
@@ -169,7 +169,7 @@ def test_hook_based_harnesses_export_generation_permission_scope():
     from pathlib import Path
 
     root = Path(__file__).resolve().parent.parent
-    for filename in ("claude_client.py", "gemini_client.py"):
+    for filename in ('exo/providers/claude_client.py', 'exo/providers/gemini_client.py'):
         source = (root / filename).read_text(encoding="utf-8")
         assert 'env["LOOM_PERMISSION_SCOPE"] = f"gen:{gen_key[2]}"' in source
 

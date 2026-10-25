@@ -1,8 +1,8 @@
 """Literal read normalization shares the native Read boundary, not shell trust."""
 import pytest
 
-from permission_commands import display_argv
-from permission_policy import normalize_permission_request, decide, PermissionProfile
+from exo.permissions.permission_commands import display_argv
+from exo.permissions.permission_policy import normalize_permission_request, decide, PermissionProfile
 
 
 def action(root, script, *, harness="goose_acp", extra=None):

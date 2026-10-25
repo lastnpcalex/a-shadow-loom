@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import context_checkpoints
-import database as db
+from exo.context import context_checkpoints
+from exo.core import database as db
 import server
-import turn_recovery
+from exo.context import turn_recovery
 from tests.test_continuity_launch_matrix import MODELS, setup, run
 
 
@@ -24,8 +24,8 @@ def test_recovery_launch_guard_matches_lean_exhaustively():
 @pytest.mark.parametrize("harness", ["goose", "gemini"])
 @pytest.mark.parametrize("status,recorded", [("in_progress", False), ("", False), ("completed", True), ("failed", True)])
 def test_adapter_progress_is_not_a_recorded_outcome(harness, status, recorded):
-    import goose_client
-    import gemini_client
+    from exo.providers import goose_client
+    from exo.providers import gemini_client
     if harness == "goose":
         events = goose_client.dispatch_session_update({"sessionUpdate":"tool_call_update",
             "toolCallId":"t1", "status":status, "content":{"text":"output so far"}}, {})
@@ -39,9 +39,9 @@ def test_adapter_progress_is_not_a_recorded_outcome(harness, status, recorded):
 
 async def test_unavailable_summary_is_explicit_and_never_cloud_fallback(monkeypatch):
     import httpx
-    import context_runtime
-    import local_context_guard
-    from continuity_engine import ContextLimit
+    from exo.context import context_runtime
+    from exo.context import local_context_guard
+    from exo.context.continuity_engine import ContextLimit
     guard = AsyncMock()
     guard.upstream = "http://synthetic-local"
     guard.capacity.side_effect = httpx.ConnectError("private transport detail")
@@ -158,7 +158,7 @@ def test_no_identity_no_outcome_or_retry_budget_cannot_authorize_recovery():
 
 @pytest.mark.parametrize("edit", ["append", "ancestor", "tool", "text", "foreign", "expired_owner"])
 async def test_frozen_attempt_scope_is_readable_but_cannot_expand(tmp_database, edit):
-    from continuity_engine import BranchSnapshot
+    from exo.context.continuity_engine import BranchSnapshot
     conv = await db.create_conversation("Synthetic recovery evidence")
     user = await db.add_message(conv["id"], "user", "Task")
     blocks = [{"type":"tool_use", "tool_id":"a", "result":"saved", "outcome_recorded":True}]

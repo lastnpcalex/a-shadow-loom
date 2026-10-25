@@ -10,8 +10,8 @@ import httpx
 import pytest
 
 import admin_server as admin
-import database as db
-import loom_auth
+from exo.core import database as db
+from exo.web import loom_auth
 import server
 
 
@@ -56,7 +56,7 @@ def main_client(headers=None):
 
 
 def test_claude_code_wait_ends_before_its_hook_is_killed():
-    import claude_client
+    from exo.providers import claude_client
     assert server._permission_wait_limit('claude_code') < claude_client.PERMISSION_HOOK_TIMEOUT_SECONDS
     for source in ('goose_acp', 'codex_app_server', 'antigravity', 'loom_permission_hook'):
         assert server._permission_wait_limit(source) >= 24 * 60 * 60
@@ -283,14 +283,14 @@ async def test_supervision_reports_cancellation_even_with_an_unresolved_permissi
 
 
 def test_permission_ci_only_invokes_existing_test_files():
-    import re
-    workflow = Path('.github/workflows/permission-policy.yml').read_text(encoding='utf-8')
-    invocations = re.findall(r'python -m pytest ([^\n]+)', workflow)
-    assert invocations
-    for invocation in invocations:
-        for path in re.findall(r'tests/[\w/]+\.py', invocation):
-            assert Path(path).is_file(), f'CI invokes missing test: {path}'
-    assert 'tests/test_admin_supervision_http.py' in workflow
+    from tools.check import inventory_errors, load_inventory, ROOT
+    workflow = Path('.github/workflows/checks.yml').read_text(encoding='utf-8')
+    suites = load_inventory()
+    assert not inventory_errors(ROOT, suites)
+    assert 'tools/check.py matrix' in workflow
+    assert 'tools/check.py test --suite' in workflow
+    assert any('tests/test_admin_supervision_http.py' in s['files'] for s in suites.values())
+    assert 'boundary: [lifecycle, permission]' in workflow
     assert 'hermes' not in workflow
 
 

@@ -1,10 +1,12 @@
 """Tests for run ownership, window routing, and lifecycle repairs.
 
-Verifies requirements from RUN_OWNERSHIP_EXECUTION_PLAN.md:
+Verifies run-ownership invariants documented in docs/development.md:
 - R3: Exact run/draft matching in api_list_generations (no overbroad conversation matching).
 - R6: Privacy-safe structured WS-TRACE logging without streamed content previews, bounded send.
 - R11: Startup retains and repairs stale drafts without deleting branches or queued descendants.
 """
+
+from tests.frontend_source import read_frontend_source
 import asyncio
 import io
 import json
@@ -14,7 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from starlette.websockets import WebSocketState
 
-import database as db
+from exo.core import database as db
 import server
 
 
@@ -246,7 +248,7 @@ async def test_r11_startup_reap_runs_before_cleanup_stale_drafts(monkeypatch):
 def test_window_ownership_thread_matching_in_chat_js():
     """Verify that chat.js requires exact thread matching and rejects missing thread fields."""
     from pathlib import Path
-    chat_js = (Path(__file__).parents[1] / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_js = read_frontend_source(Path(__file__).parents[1] / 'static' / 'chat.js')
 
     # Thread matching in _generationWindowOwnership must require both to be present or both null
     assert "const sameThread = (data.loom_thread_id == null && currentThreadId == null)" in chat_js

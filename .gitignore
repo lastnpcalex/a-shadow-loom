@@ -143,6 +143,9 @@ smoke_*.py
 _test_*.py
 # ...but the real test suite in tests/ is product code, not scratch
 !tests/test_*.py
+# Standalone extension sources and regression tests are also product files.
+!extensions/nrol-ao/tests/test_*.py
+!extensions/nrol-ao/bin/
 
 # Temporary / backup files
 temp_*
@@ -162,6 +165,7 @@ ask_backup.py
 nrol_*.py
 nrol_*.toml
 mcp_nrol_engine.py
+!extensions/nrol-ao/bin/nrol_scan_tick.py
 loom_test2.dev
 {0}
 
@@ -188,12 +192,26 @@ haikus.md
 .pytest_tmp/
 .pytest-*/
 pytest-tmp-*/
-# Workspace-local pytest basetemps from development probes
-/.tmp_agent_*/
-/.tmp_parallel_*/
-/.tmp_permission_*/
-/.tmp_pytest_*/
-/.tmp_chat_workspace_*/
+# Workspace-local pytest basetemps and scratch probes
+/.tmp_*
+/$null
+/artifacts/
+/pareto_frontier*.png
+/static/pareto_frontier*.png
+# Legacy local copies; Pareto is owned by the ignored ExoHome extension.
+/tools/README_PARETO.md
+/tools/pareto_analyzer.py
+/tools/pareto_models.json
+/tools/pareto_plot.py
+/_check_mojibake.py
+/_scan_mojibake.py
+/_repair_admin_index.py
+/_gen_dump.json
+/_msg_dump.json
+/tools/_patchlib.py
+/tools/_peek_turn.py
+/tools/_range.py
+/tools/_t*.txt
 
 # Generated workspaces
 workspaces/
@@ -223,3 +241,20 @@ restore_slide_recoverable_files.py
 stage_recovered_missing_slide_files.py
 summarize_missing_slide_chunks.py
 summarize_missing_slide_loomdb.py
+
+# Backend helpers and guides now live in exo/ and docs/.
+# Keep local legacy copies available to already-running hosts.
+/*.py
+!/server.py
+!/admin_server.py
+!/cc_permission_hook.py
+!/instance_runtime.py
+/*.md
+!/README.md
+!/AGENTS.md
+!/INDEX.md
+
+# Agent maps for shipped defaults are maintained source.
+!characters/AGENTS.md
+!personas/AGENTS.md
+!lore/AGENTS.md

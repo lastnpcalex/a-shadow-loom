@@ -16,7 +16,13 @@ boundaries. Read/write reservations coordinate cooperative child runs only;
 they do not reserve the parent agent's filesystem access. Structured bridged
 file operations reject undeclared paths; arbitrary writable-agent shell effects
 are not inferred from command text. Native operations bypassing the bridge are
-not certified by this model. Sensitive local children therefore reject bridged
-shell, network and unknown external operations and expose private data only to
-paired browser credentials. Shared machine processes and files are outside this
-API disclosure boundary.
+not certified by this model. Sensitive local children keep inference local and
+expose raw private data only to the human browser review path under the instance's
+existing access. Only a human-approved handoff is disclosed to parent tools
+(disclosure_state: not_sensitive, withheld, awaiting_human_release,
+released); bridged shell, network and external tools follow the ordinary
+permission profile, so sensitive mode does not itself grant or revoke tool
+authority. Shared machine processes and files are outside this API disclosure
+boundary. New lifecycle behavior — stopped-run handoff release, wait_outcome
+semantics and the repeated-tool-error guard — is runtime policy outside the
+proved model; no proof changed to cover it.

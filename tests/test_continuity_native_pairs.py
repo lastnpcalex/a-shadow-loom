@@ -7,9 +7,9 @@ import subprocess
 
 import pytest
 
-import database as db
+from exo.core import database as db
 import server
-from event_router import SubscriptionRouter
+from exo.runtime.event_router import SubscriptionRouter
 from tests.test_context_retrieval_transport import retrieval_listener
 
 

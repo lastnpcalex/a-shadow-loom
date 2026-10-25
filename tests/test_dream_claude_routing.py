@@ -1,3 +1,5 @@
+
+from tests.frontend_source import read_frontend_source
 import pytest
 from pathlib import Path
 
@@ -9,7 +11,7 @@ def test_dream_claude_selector_is_distinct_from_dream_space():
 
     assert server.is_dream_claude_model(value)
     assert server._dream_claude_model_id(value) == server.config.dream_model
-    pass
+    assert server._operator_block_reason(value) is not None
 
     groups = {g["group"]: g["models"] for g in server.CC_MODELS}
     assert "Dream via Claude Code" in groups
@@ -17,7 +19,7 @@ def test_dream_claude_selector_is_distinct_from_dream_space():
 
 
 def test_dream_claude_prompt_identifies_local_dream_backend():
-    import claude_client
+    from exo.providers import claude_client
 
     prompt = claude_client._loom_append_system_prompt(
         None,
@@ -51,7 +53,7 @@ async def test_braid_dream_model_routes_through_dream_shim(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_dream_stream_floors_tiny_requested_max_tokens(monkeypatch):
-    import llama_client
+    from exo.providers import llama_client
 
     seen = {}
 
@@ -105,7 +107,7 @@ async def test_dream_stream_floors_tiny_requested_max_tokens(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_dream_stream_splits_channel_thinking_from_visible_content(monkeypatch):
-    import llama_client
+    from exo.providers import llama_client
 
     class FakeStreamResponse:
         status_code = 200
@@ -150,7 +152,7 @@ async def test_dream_stream_splits_channel_thinking_from_visible_content(monkeyp
 
 @pytest.mark.asyncio
 async def test_local_llama_stream_sends_reasoning_content_on_thinking_channel(monkeypatch):
-    import llama_client
+    from exo.providers import llama_client
 
     class FakeStreamResponse:
         status_code = 200
@@ -194,7 +196,7 @@ async def test_local_llama_stream_sends_reasoning_content_on_thinking_channel(mo
 
 @pytest.mark.asyncio
 async def test_local_llama_stream_hides_split_think_tags(monkeypatch):
-    import llama_client
+    from exo.providers import llama_client
 
     class FakeStreamResponse:
         status_code = 200
@@ -262,17 +264,17 @@ def test_diffusion_gemma_server_thinking_is_request_configurable():
 
 def test_settings_max_tokens_allows_dream_context_scale():
     html = Path("static/index.html").read_text(encoding="utf-8")
-    from machine_settings import FIELDS
+    from exo.core.machine_settings import FIELDS
 
     # Machine-wide direct-local limits now live in Admin's shared schema.
     output_limit = next(field for field in FIELDS if field[0] == "max_tokens")
     assert output_limit[2:5] == ("integer", 64, 131072)
-    assert 'id="cfg-weave-max-tokens" step="256" min="64" max="32768"' in html
+    assert 'id="cfg-weave-max-tokens" step="1" min="64" max="32768"' in html
 
 
 def test_weave_generation_uses_separate_output_token_setting():
-    config_source = Path("config.py").read_text(encoding="utf-8")
-    app_source = Path("static/app.js").read_text(encoding="utf-8")
+    config_source = Path('exo/core/config.py').read_text(encoding="utf-8")
+    app_source = read_frontend_source(Path('static/app.js'))
     server_source = Path("server.py").read_text(encoding="utf-8")
 
     assert "weave_max_tokens" in config_source

@@ -4,6 +4,8 @@ The functions are extracted from the shipped source and run under Node, so the
 test exercises exactly what the browser loads.
 """
 
+from tests.frontend_source import read_frontend_source
+
 import json
 import shutil
 import subprocess
@@ -15,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _function_source(name: str) -> str:
-    source = (ROOT / "static" / "chat.js").read_text(encoding="utf-8")
+    source = read_frontend_source(ROOT / 'static' / 'chat.js')
     start = source.index(f"function {name}(")
     end = source.index("\n}", start) + 2
     return source[start:end]

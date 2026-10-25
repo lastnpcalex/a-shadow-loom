@@ -85,13 +85,13 @@ are represented by two samples in fixtures; their arbitrary-string property is
 proved separately. `tests/test_coordination.py` compares Python and Node against
 this oracle and deliberately broken reducers must fail conformance.
 
-The [lifecycle preflight](../../LIFECYCLE_PREFLIGHT.md) adds real SQLite/task
+The [lifecycle preflight](../../docs/operations/LIFECYCLE_PREFLIGHT.md) adds real SQLite/task
 admission, provider doubles, real HTTP/WebSockets and Chromium. It covers held
 leases after missing exit acknowledgement, early cancellation, successful
 completion after tool errors, paused queues, stale snapshots, and follow-ups/
 edited branches with exact per-page cursor and native-session assertions.
 
-`.github/workflows/coordination.yml` builds with warnings treated as failures,
+`.github/workflows/checks.yml` builds with warnings treated as failures,
 regenerates and compares the oracle, then runs the default lifecycle preflight
 on Windows. That runner rejects skipped tests, missing observations and changed
 source. Windows is supported by the [official Lean action](https://github.com/leanprover/lean-action#quick-setup).

@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from tools.permission_preflight import test_environment
 from tests.lifecycle_metrics import valid_row
-from acceptance_status import publish_passing_report, source_identity
+from exo.validation.acceptance_status import publish_passing_report, source_identity
 
 CORE = [f"tests/{name}.py" for name in (
     "test_lifecycle_preflight", "test_event_router", "test_parallel_agents", "test_queue_durable_topology",
@@ -30,6 +30,7 @@ CORE = [f"tests/{name}.py" for name in (
     "test_api", "test_model_registry", "test_settings_all_models_singleflight", "test_codex_permissions", "test_goose_acp",
     "test_recovery_budget", "test_codex_completion_recheck", "test_turn_telemetry_recovery",
     "test_coordination", "test_local_context_guard", "test_workspace_integrity",
+    "test_adversarial_review", "test_child_effort",
 )]
 BROWSER = [
     "tests/test_regeneration_user_workflow.py", "tests/test_exoloom_mobile_browser.py",
@@ -151,6 +152,26 @@ def run_stage(name, kind, selectors, artifacts):
     return result
 
 
+def run_adversarial_stage(base, paths, artifacts):
+    destination = artifacts / "adversarial"
+    command = [sys.executable, "tools/adversarial_review.py", "--base", base,
+               "--output-dir", str(destination)]
+    for path in paths:
+        command.extend(["--path", path])
+    with (artifacts / "adversarial.log").open("x", encoding="utf-8") as log:
+        completed = subprocess.run(command, cwd=ROOT, stdout=log, stderr=log)
+    try:
+        report = json.loads((destination / "report.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"passed": False, "status": "unavailable", "exit_code": completed.returncode}
+    # Publish acceptance metadata only; code-derived prose stays in the local
+    # review artifact rather than the externally stored preflight summary.
+    return {"passed": report.get("passed") is True and report.get("source_unchanged") is True and completed.returncode == 0,
+            "status": report.get("status"), "snapshot": report.get("snapshot"),
+            "requested_model": report.get("requested_model"), "requested_effort": report.get("requested_effort"),
+            "model_attestation": report.get("model_attestation"), "report_path": str(destination / "report.json")}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--native-codex", action="store_true")
@@ -158,11 +179,17 @@ def main(argv=None):
     parser.add_argument("--native-children", action="store_true", help="Paid real Codex/Goose child approvals across parent stop/reconnect")
     parser.add_argument("--native-delegation", action="store_true", help="Paid model-driven MCP spawn/wait/get across nested Codex/Goose runs")
     parser.add_argument("--browser-resources", action="store_true", help="Headless raytracer-on/off renderer cost; not physical-device evidence")
+    parser.add_argument("--adversarial-review", action="store_true", help="Paid Sonnet 5.5 medium review after deterministic stages pass")
+    parser.add_argument("--review-base", help="Git baseline for the explicitly selected review paths")
+    parser.add_argument("--review-path", action="append", default=[])
     parser.add_argument("--native-repeats", type=int, default=1, help="1-10 fresh turn-pair repetitions per native harness")
     parser.add_argument("--output-dir", type=Path, help="New directory only; defaults outside the repository")
     parser.add_argument("--publish", action="store_true",
                         help="Publish a passing source-stable report to external EXO state")
     args = parser.parse_args(argv)
+    if args.adversarial_review != bool(args.review_base and args.review_path) or (
+            not args.adversarial_review and (args.review_base or args.review_path)):
+        parser.error("--adversarial-review requires both --review-base and --review-path")
     try:
         stages = stage_plan(args.native_codex, args.native_goose, args.native_repeats,
                             children=args.native_children, resources=args.browser_resources, delegation=args.native_delegation)
@@ -180,7 +207,8 @@ def main(argv=None):
               "native_repeats": args.native_repeats,
               "native_children_requested": args.native_children, "browser_resources_requested": args.browser_resources,
               "native_delegation_requested": args.native_delegation,
-              "planned_stages": [name for name, _, _ in stages],
+              "adversarial_review_requested": args.adversarial_review,
+              "planned_stages": [name for name, _, _ in stages] + (["adversarial"] if args.adversarial_review else []),
               "limits": ["Controlled providers are not OS-process overlap evidence",
                          "Native process-tree samples wait 50 ms between queries plus OS query latency",
                          "Native children and cross-harness inference are not exercised by the top-level queue cycles",
@@ -193,6 +221,8 @@ def main(argv=None):
         # Preserve all evidence and avoid paid launches after any failed stage.
         if not report["stages"][name]["passed"]:
             break
+    if args.adversarial_review and all(r["passed"] for r in report["stages"].values()):
+        report["stages"]["adversarial"] = run_adversarial_stage(args.review_base, args.review_path, artifacts)
     report["source_unchanged"] = report["source"] == source_identity()
     report["passed"] = (report["source_unchanged"] and all(r["passed"] for r in report["stages"].values())
                         and list(report["stages"]) == report["planned_stages"])

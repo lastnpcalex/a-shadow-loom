@@ -1,15 +1,17 @@
 """Manual checkpoint through real generation admission, with a synthetic model."""
+
+from tests.frontend_source import read_frontend_source
 import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
 
-import context_runtime
-import database as db
+from exo.context import context_runtime
+from exo.core import database as db
 import server
-from context_checkpoints import SQLiteCheckpointStore
-from continuity_engine import BranchSnapshot
+from exo.context.context_checkpoints import SQLiteCheckpointStore
+from exo.context.continuity_engine import BranchSnapshot
 from tests.test_continuity_launch_matrix import MODELS, SyntheticSummary, setup, run
 
 
@@ -133,7 +135,7 @@ async def test_manual_checkpoint_does_not_cover_sibling_or_edited_branch(monkeyp
 
 
 def test_compact_ui_uses_exact_cursor_and_does_not_reload_checkpoint_result():
-    source = Path('static/chat.js').read_text(encoding='utf-8')
+    source = read_frontend_source(Path('static/chat.js'))
     command = source.split("case 'compact': {", 1)[1].split("case 'clear':", 1)[0]
     assert 'cursor_revision: cursor.revision' in command
     assert "action: 'compact'" in command

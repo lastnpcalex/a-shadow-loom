@@ -2,7 +2,7 @@ import asyncio
 import json
 
 import pytest
-import database as db
+from exo.core import database as db
 import server
 from tests.test_lifecycle_handoff_browser import lifecycle_browser
 from tests.test_fullstack_queue_isolation import _ControlledProvider
@@ -47,7 +47,7 @@ async def test_send_and_followup_land_with_no_working_socket(lifecycle_browser, 
     await page.evaluate('''id => {
         window.replyRowMaximum=0;
         new MutationObserver(() => {
-            const rows=[...document.querySelectorAll(".message.assistant")].filter(row => row.classList.contains("streaming") || row.dataset.msgId===String(id));
+            const rows=[...document.querySelectorAll("#messages .message.assistant")].filter(row => row.classList.contains("streaming") || row.dataset.msgId===String(id));
             replyRowMaximum=Math.max(replyRowMaximum,rows.length);
         }).observe(document.getElementById("messages"),{childList:true,subtree:true});
     }''', first.draft_id)
@@ -58,7 +58,7 @@ async def test_send_and_followup_land_with_no_working_socket(lifecycle_browser, 
     # recovery response, then verify the single placeholder and final landing.
     async with page.expect_response(lambda r: r.url.endswith('/api/generations')):
         pass
-    assert await page.locator('.message.assistant').count() == 1
+    assert await page.locator('#messages .message.assistant').count() == 1
     first.release.set()
     await page.wait_for_function('!State.isStreaming && document.querySelector("#messages")?.textContent.includes("complete")', timeout=15000)
     assert await page.locator(f'.message[data-msg-id="{first.draft_id}"]').count() == 1

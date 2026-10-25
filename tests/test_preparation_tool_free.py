@@ -17,10 +17,10 @@ import sys
 
 import pytest
 
-import claude_client
-import goose_client
-from context_preparation import _attestation_verified
-from preparation_errors import PreparationTransportError
+from exo.providers import claude_client
+from exo.providers import goose_client
+from exo.context.context_preparation import _attestation_verified
+from exo.context.preparation_errors import PreparationTransportError
 
 
 # ---------------------------------------------------------------------------
@@ -101,7 +101,7 @@ async def test_preparation_then_ordinary_launch_do_not_contaminate(monkeypatch, 
 
 
 def _run_hook(env, event):
-    hook = os.path.join(os.path.dirname(claude_client.__file__), "cc_permission_hook.py")
+    hook = str(claude_client.ROOT / "cc_permission_hook.py")
     return subprocess.run(
         [sys.executable, hook],
         input=json.dumps(event).encode("utf-8"),
@@ -213,6 +213,9 @@ class _FakeACPProc:
 
 
 def _goose_prep_result(monkeypatch, capabilities=None):
+    from unittest.mock import AsyncMock
+    from exo.providers import openrouter_client
+    monkeypatch.setattr(openrouter_client, 'ensure_budget_available', AsyncMock(return_value={}))
     procs = []
 
     async def fake_exec(*cmd, **kwargs):
@@ -273,6 +276,9 @@ async def test_goose_preparation_proceeds_on_zero_tool_handshake(monkeypatch):
 
 
 async def test_goose_ordinary_launch_keeps_its_tools(monkeypatch):
+    from unittest.mock import AsyncMock
+    from exo.providers import openrouter_client
+    monkeypatch.setattr(openrouter_client, 'ensure_budget_available', AsyncMock(return_value={}))
     procs = []
 
     async def fake_exec(*cmd, **kwargs):
@@ -352,7 +358,7 @@ async def test_transport_without_attestation_is_unverified(monkeypatch, tmp_path
     """A provider event that only echoes a model label is request evidence,
     never effective-model evidence: the transport reports an unverified
     attestation and preparation rejects it."""
-    import context_preparation
+    from exo.context import context_preparation
 
     payload = json.dumps({
         "objective": "x", "constraints": "", "decisions": "",
@@ -378,7 +384,7 @@ async def test_transport_without_attestation_is_unverified(monkeypatch, tmp_path
 
 async def test_transport_attestation_only_from_provider_event(monkeypatch, tmp_path):
     """The accepted attestation must originate in the provider event."""
-    import context_preparation
+    from exo.context import context_preparation
     attestation = {"status": "verified", "effective_model": "test-model",
                    "launch_model": "test-model"}
 

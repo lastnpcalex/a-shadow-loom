@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 import uvicorn
 
-import database as db
+from exo.core import database as db
 import server
-from event_router import SubscriptionRouter
+from exo.runtime.event_router import SubscriptionRouter
 from tests.test_fullstack_queue_isolation import _free_port, _eventually
 
 
@@ -55,7 +55,7 @@ async def test_native_goose_codex_roundtrip_and_followups(tmp_database, tmp_path
                         "After the checkpoint, state the project code and current status only. Do not call tools.", False))
     measurements = []
     if overflow:
-        from local_context_guard import LocalContextGuard
+        from exo.context.local_context_guard import LocalContextGuard
         probe = LocalContextGuard(server.config.llama_host_url())
         try:
             capacity = await probe.capacity(server.config.llama_model)
@@ -77,7 +77,7 @@ async def test_native_goose_codex_roundtrip_and_followups(tmp_database, tmp_path
             cap = await guard.capacity(payload.get('model'))
             reserve = int(payload.get('max_completion_tokens', payload.get('max_tokens', 8192)) or 8192)
             limit = cap - reserve - max(256, cap // 10)
-            from replay_budget import ReplayBudgetExceeded
+            from exo.context.replay_budget import ReplayBudgetExceeded
             try:
                 prepared = await original_prepare(guard, payload, anthropic=anthropic)
             except ReplayBudgetExceeded:

@@ -96,7 +96,7 @@ def test_read_hook_consults_shared_policy_instead_of_auto_allowing(monkeypatch):
 
 @pytest.mark.parametrize("tool_name", ["ExitPlanMode", "exit_plan_mode"])
 async def test_exit_plan_mode_not_auto_allowed_under_trust_review(tmp_path, monkeypatch, tool_name):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await db.create_conversation("Plan trust review test", mode="claude", project_dir=str(tmp_path))

@@ -5,8 +5,8 @@ import json
 import time
 import pytest
 
-import database as db
-from agent_supervisor import AgentSupervisor
+from exo.core import database as db
+from exo.runtime.agent_supervisor import AgentSupervisor
 
 
 @pytest.mark.parametrize('selector', ['local', 'inherit', 'goose'])
@@ -73,7 +73,7 @@ async def test_nested_local_work_preserves_delegation_without_deadlocking(tmp_da
 
 
 def test_spawn_agent_inherits_harness_instead_of_silently_forcing_local(monkeypatch):
-    import mcp_loom_agents
+    from exo.mcp import mcp_loom_agents
 
     captured = {}
     monkeypatch.setenv("LOOM_CONV_ID", "42")
@@ -96,7 +96,7 @@ def test_spawn_agent_inherits_harness_instead_of_silently_forcing_local(monkeypa
 
 
 def test_agent_control_uses_top_level_parent_identity_but_nested_caller_wins(monkeypatch):
-    import mcp_loom_agents
+    from exo.mcp import mcp_loom_agents
     monkeypatch.setenv("LOOM_CONV_ID", "42")
     monkeypatch.setenv("LOOM_PARENT_RUN_ID", "gen:9")
     monkeypatch.delenv("LOOM_AGENT_RUN_ID", raising=False)

@@ -8,6 +8,14 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def offline_openrouter_budget_status(monkeypatch):
+    from unittest.mock import AsyncMock
+    from exo.providers import openrouter_client
+    monkeypatch.setattr(openrouter_client, 'current_key_status',
+                        AsyncMock(return_value={'usage_weekly': 0, 'usage_monthly': 0}))
+
+
+@pytest.fixture(autouse=True)
 async def drain_adapter_background_tasks(tmp_database):
     """Finish this fixture's idle/queue callbacks before its database closes."""
     import server
@@ -31,8 +39,8 @@ async def _create_goose_adapter_test_conversation(db, title, **kwargs):
 
 
 async def test_goose_launch_inherits_page_and_scope_from_generation_task(monkeypatch, tmp_path):
-    import goose_client
-    import replay_budget
+    from exo.providers import goose_client
+    from exo.context import replay_budget
     from unittest.mock import AsyncMock
     monkeypatch.setattr(goose_client, "_goose_env", lambda *args: {})
     monkeypatch.setattr(replay_budget, "check_fresh_payload", AsyncMock())
@@ -56,7 +64,7 @@ async def test_goose_launch_inherits_page_and_scope_from_generation_task(monkeyp
 
 
 async def test_goose_permission_bridge_forwards_generation_scope(monkeypatch):
-    import goose_client
+    from exo.providers import goose_client
 
     captured = {}
 
@@ -112,7 +120,7 @@ async def test_goose_permission_bridge_forwards_generation_scope(monkeypatch):
 async def test_goose_permission_bridge_only_maps_user_deny_to_reject(
     monkeypatch, decision_source, expected_outcome
 ):
-    import goose_client
+    from exo.providers import goose_client
 
     captured = {}
 
@@ -164,7 +172,7 @@ async def test_goose_permission_bridge_only_maps_user_deny_to_reject(
 async def test_goose_permission_bridge_failure_is_cancelled_not_user_reject(
     monkeypatch,
 ):
-    import goose_client
+    from exo.providers import goose_client
 
     captured = {}
 
@@ -201,12 +209,12 @@ async def test_goose_permission_bridge_failure_is_cancelled_not_user_reject(
 
 
 def test_goose_model_parser_and_env_openrouter(monkeypatch):
-    import goose_client
+    from exo.providers import goose_client
 
     monkeypatch.setenv("GOOSE_FAST_MODEL", "google/gemini-2.5-flash")
     monkeypatch.delenv("LOOM_GOOSE_FAST_MODEL", raising=False)
-    monkeypatch.setattr("openrouter_client.api_key", lambda: "sk-or-test")
-    monkeypatch.setattr("openrouter_client.base_url", lambda: "https://openrouter.ai/api/v1")
+    monkeypatch.setattr('exo.providers.openrouter_client.api_key', lambda: "sk-or-test")
+    monkeypatch.setattr('exo.providers.openrouter_client.base_url', lambda: "https://openrouter.ai/api/v1")
 
     provider, model = goose_client.split_goose_model("goose:openrouter:z-ai/glm-5.2")
     assert provider == "openrouter"
@@ -225,11 +233,11 @@ def test_goose_model_parser_and_env_openrouter(monkeypatch):
 
 
 def test_goose_glm_53_flash_uses_exact_openrouter_slug(monkeypatch):
-    import goose_client
+    from exo.providers import goose_client
 
-    monkeypatch.setattr("openrouter_client.api_key", lambda: "sk-or-test")
+    monkeypatch.setattr('exo.providers.openrouter_client.api_key', lambda: "sk-or-test")
     monkeypatch.setattr(
-        "openrouter_client.base_url", lambda: "https://openrouter.ai/api/v1"
+        'exo.providers.openrouter_client.base_url', lambda: "https://openrouter.ai/api/v1"
     )
 
     selector = "goose:openrouter:z-ai/glm-5.3-flash"
@@ -242,12 +250,12 @@ def test_goose_glm_53_flash_uses_exact_openrouter_slug(monkeypatch):
 
 
 def test_goose_openrouter_fast_model_allows_loom_override(monkeypatch):
-    import goose_client
+    from exo.providers import goose_client
 
     monkeypatch.setenv("LOOM_GOOSE_FAST_MODEL", "moonshotai/kimi-k2.7-code")
-    monkeypatch.setattr("openrouter_client.api_key", lambda: "sk-or-test")
+    monkeypatch.setattr('exo.providers.openrouter_client.api_key', lambda: "sk-or-test")
     monkeypatch.setattr(
-        "openrouter_client.base_url", lambda: "https://openrouter.ai/api/v1"
+        'exo.providers.openrouter_client.base_url', lambda: "https://openrouter.ai/api/v1"
     )
 
     env = goose_client._goose_env(
@@ -259,11 +267,11 @@ def test_goose_openrouter_fast_model_allows_loom_override(monkeypatch):
 
 
 def test_goose_env_openrouter_merges_reasoning_effort(monkeypatch):
-    import goose_client
+    from exo.providers import goose_client
 
     monkeypatch.setenv("OPENROUTER_PARAMETERS", '{"plugins":[{"id":"web"}]}')
-    monkeypatch.setattr("openrouter_client.api_key", lambda: "sk-or-test")
-    monkeypatch.setattr("openrouter_client.base_url", lambda: "https://openrouter.ai/api/v1")
+    monkeypatch.setattr('exo.providers.openrouter_client.api_key', lambda: "sk-or-test")
+    monkeypatch.setattr('exo.providers.openrouter_client.base_url', lambda: "https://openrouter.ai/api/v1")
 
     env = goose_client._goose_env("goose:openrouter:deepseek/deepseek-v4-flash-0731", "approve", "max")
     params = json.loads(env["OPENROUTER_PARAMETERS"])
@@ -274,7 +282,7 @@ def test_goose_env_openrouter_merges_reasoning_effort(monkeypatch):
 
 def test_goose_prompt_blocks_include_native_images(tmp_path):
     import base64
-    import goose_client
+    from exo.providers import goose_client
 
     image = tmp_path / "sample.png"
     image.write_bytes(b"\x89PNG\r\n\x1a\nsample")
@@ -289,7 +297,7 @@ def test_goose_prompt_blocks_include_native_images(tmp_path):
 
 
 def test_goose_windows_app_path_resolves_to_embedded_cli(monkeypatch, tmp_path):
-    import goose_client
+    from exo.providers import goose_client
 
     install = tmp_path / "Goose"
     app_exe = install / "Goose.exe"
@@ -306,18 +314,18 @@ def test_goose_windows_app_path_resolves_to_embedded_cli(monkeypatch, tmp_path):
 
 
 def test_goose_acp_work_dir_is_absolute(monkeypatch, tmp_path):
-    import goose_client
+    from exo.providers import goose_client
 
     monkeypatch.chdir(tmp_path)
     assert goose_client._goose_work_dir(".") == str(tmp_path.resolve())
 
 
 def test_goose_auto_selector_sets_mode_without_changing_provider(monkeypatch):
-    import goose_client
+    from exo.providers import goose_client
 
     monkeypatch.delenv("LOOM_GOOSE_FAST_MODEL", raising=False)
-    monkeypatch.setattr("openrouter_client.api_key", lambda: "sk-or-test")
-    monkeypatch.setattr("openrouter_client.base_url", lambda: "https://openrouter.ai/api/v1")
+    monkeypatch.setattr('exo.providers.openrouter_client.api_key', lambda: "sk-or-test")
+    monkeypatch.setattr('exo.providers.openrouter_client.base_url', lambda: "https://openrouter.ai/api/v1")
 
     provider, model = goose_client.split_goose_model("goose:auto:openrouter:z-ai/glm-5.2")
     assert provider == "openrouter"
@@ -336,13 +344,13 @@ def test_goose_auto_selector_sets_mode_without_changing_provider(monkeypatch):
 
 
 def test_goose_model_parser_and_env_dream(monkeypatch):
-    import goose_client
+    from exo.providers import goose_client
 
     class Cfg:
         dream_host = "http://localhost:8787"
         dream_context_size = 131072
 
-    monkeypatch.setattr("config.config", Cfg())
+    monkeypatch.setattr('exo.core.config.config', Cfg())
     env = goose_client._goose_env("goose:dream:diffusiongemma-test", "chat")
     assert env["GOOSE_PROVIDER"] == "openai"
     assert env["GOOSE_MODEL"] == "diffusiongemma-test"
@@ -358,7 +366,7 @@ def test_goose_model_parser_and_env_dream(monkeypatch):
 
 
 def test_goose_dispatch_normalizes_acp_updates():
-    import goose_client
+    from exo.providers import goose_client
 
     state = {}
     assert goose_client.dispatch_session_update(
@@ -391,7 +399,7 @@ def test_goose_dispatch_normalizes_acp_updates():
 
 
 def test_goose_terminal_error_envelope_is_separated_from_partial_output():
-    import goose_client
+    from exo.providers import goose_client
 
     raw = (
         "Useful partial work."
@@ -410,8 +418,8 @@ def test_goose_terminal_error_envelope_is_separated_from_partial_output():
 
 
 def test_goose_native_compaction_error_envelope_is_not_an_answer():
-    import goose_client
-    from provider_contract import context_exhausted
+    from exo.providers import goose_client
+    from exo.context.provider_contract import context_exhausted
     detail = ('Request failed: Bad request (400): Loom local context admission failed: '
               'Local request still needs 90000 input tokens; budget is 80000. '
               'Current instructions/user input/tool calls were preserved. No inference request was sent..')
@@ -425,7 +433,7 @@ def test_goose_native_compaction_error_envelope_is_not_an_answer():
 
 @pytest.mark.asyncio
 async def test_goose_progress_reader_fails_boundedly():
-    import goose_client
+    from exo.providers import goose_client
 
     class SilentStream:
         async def readline(self):
@@ -440,7 +448,7 @@ async def test_goose_progress_reader_fails_boundedly():
 
 @pytest.mark.asyncio
 async def test_goose_acp_promotes_success_shaped_error_footer(monkeypatch, tmp_path):
-    import goose_client
+    from exo.providers import goose_client
 
     class FakeStdin:
         def __init__(self):
@@ -526,7 +534,7 @@ async def test_goose_acp_promotes_success_shaped_error_footer(monkeypatch, tmp_p
 @pytest.mark.asyncio
 async def test_goose_rpc_timeout_names_method():
     import asyncio
-    import goose_client
+    from exo.providers import goose_client
 
     class Stdin:
         def write(self, data):
@@ -570,7 +578,7 @@ def test_server_goose_models_are_in_main_picker():
 
 
 def test_goose_model_context_unwraps_provider_thresholds():
-    import model_context
+    from exo.core import model_context
 
     assert model_context.handoff_threshold("goose:openrouter:z-ai/glm-5.3-flash") == model_context.THRESHOLD_OPENROUTER_GLM_53_FLASH
     assert model_context.handoff_threshold("goose:openrouter:z-ai/glm-5.2") == model_context.THRESHOLD_OPENROUTER_GLM_52
@@ -598,7 +606,7 @@ def test_goose_selector_wraps_openrouter_and_local_models():
 
 @pytest.mark.asyncio
 async def test_goose_conversation_update_honors_explicit_harness_selector(tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -624,7 +632,7 @@ async def test_goose_conversation_update_honors_explicit_harness_selector(tmp_da
 
 @pytest.mark.asyncio
 async def test_goose_generation_keeps_explicit_local_goose_selector(monkeypatch, tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -665,7 +673,7 @@ async def test_goose_generation_keeps_explicit_local_goose_selector(monkeypatch,
 async def test_goose_generation_hands_explicit_openrouter_selector_to_claude_code(
     monkeypatch, tmp_database, tmp_path, parallel
 ):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -710,7 +718,7 @@ async def test_goose_generation_hands_explicit_openrouter_selector_to_claude_cod
 
 @pytest.mark.asyncio
 async def test_goose_resume_walk_skips_foreign_mode_session(monkeypatch, tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -760,7 +768,7 @@ async def test_goose_resume_walk_skips_foreign_mode_session(monkeypatch, tmp_dat
 async def test_goose_switch_back_replays_intervening_provider_turn(
     monkeypatch, tmp_database, tmp_path
 ):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -839,7 +847,7 @@ async def test_goose_switch_back_replays_intervening_provider_turn(
 
 @pytest.mark.asyncio
 async def test_goose_resume_walk_uses_same_mode_session(monkeypatch, tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -906,7 +914,7 @@ async def test_goose_resume_walk_uses_same_mode_session(monkeypatch, tmp_databas
 
 @pytest.mark.asyncio
 async def test_goose_resume_walk_skips_different_goose_model_session(monkeypatch, tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -966,7 +974,7 @@ async def test_goose_resume_walk_skips_different_goose_model_session(monkeypatch
 
 @pytest.mark.asyncio
 async def test_goose_auto_selector_overrides_conservative_permission_mode(monkeypatch, tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -1018,7 +1026,7 @@ async def test_goose_auto_selector_overrides_conservative_permission_mode(monkey
 @pytest.mark.asyncio
 @pytest.mark.parametrize("parallel", [False, True], ids=["serial", "parallel"])
 async def test_goose_generation_passes_selected_effort(monkeypatch, tmp_database, tmp_path, parallel):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -1076,7 +1084,7 @@ async def test_goose_generation_passes_selected_effort(monkeypatch, tmp_database
 
 @pytest.mark.asyncio
 async def test_goose_rejects_ambiguous_model_before_launch(monkeypatch, tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -1115,7 +1123,7 @@ async def test_goose_rejects_ambiguous_model_before_launch(monkeypatch, tmp_data
 
 @pytest.mark.asyncio
 async def test_goose_resume_turn_passes_latest_image_attachment(monkeypatch, tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     image = tmp_path / "sample.png"
@@ -1179,7 +1187,7 @@ async def test_goose_resume_turn_passes_latest_image_attachment(monkeypatch, tmp
 
 @pytest.mark.asyncio
 async def test_goose_finalizes_content_and_usage_tokens(monkeypatch, tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -1226,7 +1234,7 @@ async def test_goose_finalizes_content_and_usage_tokens(monkeypatch, tmp_databas
 async def test_goose_ams_error_footer_persists_partial_failure_without_replay(
     monkeypatch, tmp_database, tmp_path
 ):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -1313,7 +1321,7 @@ async def test_goose_ams_error_footer_persists_partial_failure_without_replay(
 async def test_goose_does_not_replay_resume_after_tool_activity_then_exception(
     monkeypatch, tmp_database, tmp_path
 ):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -1375,7 +1383,7 @@ async def test_goose_does_not_replay_resume_after_tool_activity_then_exception(
 
 @pytest.mark.asyncio
 async def test_goose_retries_when_resume_stream_raises(monkeypatch, tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -1432,7 +1440,7 @@ async def test_goose_retries_when_resume_stream_raises(monkeypatch, tmp_database
 
 @pytest.mark.asyncio
 async def test_goose_retries_empty_resumed_turn(monkeypatch, tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -1488,7 +1496,7 @@ async def test_goose_retries_empty_resumed_turn(monkeypatch, tmp_database, tmp_p
 @pytest.mark.asyncio
 async def test_goose_updates_live_snapshot_and_merges_thinking(monkeypatch, tmp_database, tmp_path):
     import asyncio
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -1547,7 +1555,7 @@ async def test_goose_updates_live_snapshot_and_merges_thinking(monkeypatch, tmp_
 @pytest.mark.asyncio
 async def test_goose_generation_does_not_persist_blank_exception(monkeypatch, tmp_database, tmp_path):
     import asyncio
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -1585,7 +1593,7 @@ async def test_goose_generation_does_not_persist_blank_exception(monkeypatch, tm
 
 @pytest.mark.asyncio
 async def test_goose_generation_does_not_persist_blank_error_event(monkeypatch, tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -1625,7 +1633,7 @@ async def test_goose_generation_does_not_persist_blank_error_event(monkeypatch, 
 
 @pytest.mark.asyncio
 async def test_goose_generation_empty_text_with_tools_recorded_as_partial_failed(monkeypatch, tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await _create_goose_adapter_test_conversation(
@@ -1682,7 +1690,7 @@ async def test_goose_generation_empty_text_with_tools_recorded_as_partial_failed
 
 def test_goose_session_context_limit_sync(tmp_path, monkeypatch):
     import sqlite3
-    import goose_client
+    from exo.providers import goose_client
 
     # SQLite's own context manager commits/rolls back; it does not close the
     # connection. Track actual handle release on update and early-return paths.

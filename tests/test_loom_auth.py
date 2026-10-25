@@ -4,7 +4,7 @@ import httpx
 import pytest
 from fastapi import FastAPI, WebSocket
 
-import loom_auth
+from exo.web import loom_auth
 
 DEFAULT_PAIRING_ENABLED = loom_auth.PAIRING_ENABLED
 

@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-import database as db
+from exo.core import database as db
 import server
 from search_space import SearchIndex, SearchOperator, SearchPolicyError, workspace_key
 from search_space.chat import SearchChat

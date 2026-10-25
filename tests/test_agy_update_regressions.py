@@ -1,9 +1,11 @@
+
+from tests.frontend_source import read_frontend_source
 import json
 from pathlib import Path
 
 import pytest
 
-import gemini_client
+from exo.providers import gemini_client
 
 
 @pytest.mark.parametrize("index", [0, 1, 2])
@@ -15,7 +17,7 @@ def test_agy_step_id_matches_hook_even_with_provider_tool_id(index):
     tools = [event for event in events if event["type"] in {"tool_start", "tool_input_delta", "tool_result"}]
     assert [event["type"] for event in tools] == ["tool_start", "tool_input_delta", "tool_result"]
     assert all(event["tool_id"] == str(index) for event in tools)
-    assert json.loads(tools[1]["json"]) == {"file_path": "C:/project/file.py"}
+    assert json.loads(tools[1]["json"]) == {"AbsolutePath": "C:/project/file.py", "file_path": "C:/project/file.py"}
 
 
 def test_agy_reasoning_uses_shared_text_contract():
@@ -33,7 +35,7 @@ def test_file_write_is_not_a_plan_approval_request(path):
 
 
 def test_plan_notification_does_not_send_a_competing_turn():
-    source = (Path(__file__).parents[1] / "static/chat.js").read_text(encoding="utf-8")
+    source = read_frontend_source(Path(__file__).parents[1] / 'static/chat.js')
     handler = source.split("case 'plan_ready':", 1)[1].split("case 'permission_request':", 1)[0]
     assert "renderPlanReady(" not in handler
     assert "sendMessage(" not in handler
@@ -87,7 +89,7 @@ async def test_agy_refresh_needs_no_anthropic_login_and_runs_off_event_loop(clie
 
 @pytest.mark.parametrize("tool,key", [("find_by_name", "SearchDirectory"), ("list_dir", "DirectoryPath")])
 def test_agy_directory_reads_preserve_permission_boundaries(tmp_path, tool, key):
-    from permission_policy import normalize_permission_request, ActionBoundary, ActionEffect
+    from exo.permissions.permission_policy import normalize_permission_request, ActionBoundary, ActionEffect
     import cc_permission_hook
 
     for path, boundary in [(tmp_path / "inside", ActionBoundary.WORKSPACE),

@@ -2,10 +2,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import context_runtime
-import database as db
-import local_context_guard
-from replay_budget import PayloadBudget
+from exo.context import context_runtime
+from exo.core import database as db
+from exo.context import local_context_guard
+from exo.context.replay_budget import PayloadBudget
 from tests.test_continuity_launch_matrix import SyntheticSummary
 
 

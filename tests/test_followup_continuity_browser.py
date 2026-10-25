@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import database as db
-import context_manager
+from exo.core import database as db
+from exo.context import context_manager
 import server
 from tests.test_queue_presentation_browser import queue_browser, playwright
 from tests.test_fullstack_queue_isolation import _eventually

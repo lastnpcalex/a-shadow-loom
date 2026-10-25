@@ -4,9 +4,9 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-import database as db
-from event_router import content_free_notification
-from machine_settings import FIELDS, TUNING_FIELDS, validate
+from exo.core import database as db
+from exo.runtime.event_router import content_free_notification
+from exo.core.machine_settings import FIELDS, TUNING_FIELDS, validate
 
 
 @pytest.mark.parametrize('saved,status', [({}, 409), ({'default_permission_profile': 'trusted'}, 409), ({'default_permission_profile': 'strict'}, 200)])
@@ -21,7 +21,7 @@ async def test_default_save_verifies_main_persistence(monkeypatch, saved, status
 
 @pytest.mark.parametrize('profile', ['strict', 'balanced', 'trusted', 'trust_review'])
 async def test_configured_default_only_affects_new_conversations(monkeypatch, tmp_path, profile):
-    from config import config
+    from exo.core.config import config
     existing = await db.create_conversation('Existing', mode='codex')
     monkeypatch.setattr(config, 'default_permission_profile', profile)
     assert validate({'default_permission_profile': profile}, FIELDS) == {'default_permission_profile': profile}
@@ -36,7 +36,7 @@ async def test_configured_default_only_affects_new_conversations(monkeypatch, tm
 
 
 def test_default_profile_config_persistence_and_validation(monkeypatch):
-    from config import Config
+    from exo.core.config import Config
     config = Config()
     saved = []
     monkeypatch.setattr(config, 'save', lambda: saved.append(config.to_dict()))

@@ -2,7 +2,7 @@
 import asyncio
 import json
 
-import database as db
+from exo.core import database as db
 from .index import workspace_key
 from .operator import SearchOperator, SearchPolicyError
 from .policy import Policy, may_read, tool_allowed, include_ancestor

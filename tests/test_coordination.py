@@ -14,8 +14,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import coordination as c
-import database as db
+from exo.runtime import coordination as c
+from exo.core import database as db
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "formal/coordination/generated/cases.json"

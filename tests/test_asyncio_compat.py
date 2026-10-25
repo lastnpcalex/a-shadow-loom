@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from asyncio_compat import install_windows_transport_cleanup
+from exo.core.asyncio_compat import install_windows_transport_cleanup
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows Proactor transport")

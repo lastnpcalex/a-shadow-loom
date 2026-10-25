@@ -2,14 +2,15 @@
 
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-import database as db
+from exo.core import database as db
 import server
-from agent_supervisor import AgentSupervisor, _scope_contains
+from exo.runtime.agent_supervisor import AgentSupervisor, _scope_contains
 
 
 async def wait_status(run_id, expected, timeout=4):
@@ -348,7 +349,7 @@ async def test_local_child_actual_cli_configuration_retains_tools_and_control(tm
     monkeypatch.setattr(server, '_recent_generations', {})
     calls = []
     hook_calls = []
-    import local_context_guard
+    from exo.context import local_context_guard
     guard_type = local_context_guard.LocalContextGuard
     guards = []
 
@@ -396,7 +397,12 @@ async def test_local_child_actual_cli_configuration_retains_tools_and_control(tm
     assert control_env["LOOM_CONV_ID"] == str(conv["id"])
     assert control_env["LOOM_CLIENT_INSTANCE_ID"] == "fixture-window"
     assert servers["loom-workspace"]["env"]["LOOM_PERMISSION_SCOPE"] == "agent:local-cli-fixture"
-    assert "Nested children inherit or narrow" in args[args.index("--append-system-prompt") + 1]
+    # The ~21K contract is passed by file so the command line stays under the
+    # Windows CreateProcess limit (WinError 206 otherwise).
+    assert "--append-system-prompt" not in args
+    contract = Path(args[args.index("--append-system-prompt-file") + 1]).read_text(encoding="utf-8")
+    assert "Nested children inherit or narrow" in contract
+    assert server.claude_client._command_line_length(list(args)) < 32_767
     env = kwargs["env"]
     assert guards[0].upstream == "http://127.0.0.1:19999"
     assert env["ANTHROPIC_BASE_URL"].startswith("http://127.0.0.1:")

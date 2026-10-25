@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import model_registry as registry
+from exo.core import model_registry as registry
 from tests.js_model_registry import evaluate
 
 
@@ -33,10 +33,10 @@ def canary_registry(monkeypatch):
 
 
 async def test_one_definition_drives_both_harnesses_and_weave(client, canary_registry, monkeypatch):
-    import goose_client
-    import model_context
-    import openrouter_client
-    import replay_budget
+    from exo.providers import goose_client
+    from exo.core import model_context
+    from exo.providers import openrouter_client
+    from exo.context import replay_budget
     import server
     slug = CANARY["id"]
     rows = (await client.get("/api/cc-models")).json()
@@ -79,8 +79,8 @@ async def test_one_definition_drives_both_harnesses_and_weave(client, canary_reg
 ])
 async def test_native_catalog_pins_supplement_discovery_and_supply_context(monkeypatch, client, backend, route, model_id):
     import server
-    import model_context
-    import replay_budget
+    from exo.core import model_context
+    from exo.context import replay_budget
     data = json.loads(CATALOG.read_text(encoding="utf-8"))
     data["models"].append({"backend": backend, "id": model_id, "label": "Fixture", "context_length": 120_000, "routes": [route]})
     catalog = registry.ModelRegistry(data)
@@ -106,7 +106,7 @@ async def test_native_catalog_pins_supplement_discovery_and_supply_context(monke
 
 
 async def test_runtime_and_native_resume_still_win_over_catalog(canary_registry, monkeypatch):
-    import replay_budget
+    from exo.context import replay_budget
     capacity, source = await replay_budget.context_capacity("registry-canary", "goose", runtime_context=32_768)
     assert capacity == 32_768 and source == "harness runtime context"
     monkeypatch.setattr(replay_budget, "context_capacity", AsyncMock(side_effect=AssertionError("native resume must not probe")))
@@ -155,7 +155,7 @@ def test_schema_rejects_invalid_metadata_and_route_collisions():
 
 
 async def test_unknown_openrouter_model_never_probes_local_context(monkeypatch):
-    import replay_budget
+    from exo.context import replay_budget
     monkeypatch.setattr(replay_budget, "_local_capacity", AsyncMock(side_effect=AssertionError("remote model must not probe llama-server")))
     assert await replay_budget.context_capacity("goose:chat:openrouter:unknown/model", "goose") == (200_000, "conservative provider fallback (runtime unavailable)")
 
@@ -192,7 +192,7 @@ def test_codex_picker_retains_catalog_pin_with_partial_discovery(monkeypatch):
 
 def test_codex_picker_tracks_cache_updates_after_startup_without_provider_call(monkeypatch, tmp_path):
     import server
-    import codex_client
+    from exo.providers import codex_client
     cache = tmp_path / '.codex' / 'models_cache.json'
     cache.parent.mkdir()
     monkeypatch.setenv('USERPROFILE', str(tmp_path))
@@ -248,7 +248,7 @@ async def test_pareto_model_group_in_picker(client, monkeypatch):
     assert [m["value"] for m in sonnet_models] == ["claude-sonnet-5-5[1m]"]
     assert sonnet_models[0]["effort"] == "medium"
     assert sonnet_models[0]["label"] == "Claude Sonnet 5.5 (Medium in CC, 1M)"
-    from model_context import is_1m_anthropic
+    from exo.core.model_context import is_1m_anthropic
     assert is_1m_anthropic(sonnet_models[0]["value"])
 
     # Verify routing

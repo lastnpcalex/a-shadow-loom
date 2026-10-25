@@ -5,9 +5,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import database as db
+from exo.core import database as db
 import server
-from canvas_workspace import add_canvas_notice, canvas_revision, ensure_canvas_workspace
+from exo.workspace.canvas_workspace import add_canvas_notice, canvas_revision, ensure_canvas_workspace
 
 
 async def test_enable_creates_guides_immediately_and_preserves_every_existing_file(client, tmp_path):
@@ -110,7 +110,7 @@ async def test_canvas_notice_reaches_actual_launch_payloads(mode, model, adapter
 
 
 async def test_child_notice_keeps_parent_canvas_and_restricted_scope(tmp_path, monkeypatch):
-    from agent_supervisor import AgentSupervisor
+    from exo.runtime.agent_supervisor import AgentSupervisor
     conv = await db.create_conversation('Child Canvas', mode='goose', project_dir=str(tmp_path))
     await db.update_conversation_fields(conv['id'], canvas_enabled=1)
     captured = []

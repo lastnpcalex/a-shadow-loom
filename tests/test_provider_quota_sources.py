@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-import provider_quota_sources as sources
-import provider_usage as usage
+from exo.providers import provider_quota_sources as sources
+from exo.providers import provider_usage as usage
 
 
 def claude_data():
@@ -60,7 +60,7 @@ def test_agy_summary_missing_invalid_or_disabled_fraction_is_not_zero(value):
 def test_agy_summary_rejects_unknown_mismatched_duplicate_and_malformed_buckets():
     data = agy_summary()
     buckets = data['groups'][0]['buckets']
-    buckets.extend([buckets[0].copy(), {'bucketId': 'unknown', 'window': '5h', 'remainingFraction': 1},
+    buckets.extend([buckets[0].copy(), {'bucketId': 'unknown', 'window': 'unknown', 'remainingFraction': 1},
                     {'bucketId': [], 'remainingFraction': 1}, None])
     assert len(sources.antigravity_quota_windows(data)) == 4
     buckets[1]['window'] = 'weekly'
@@ -79,6 +79,36 @@ def test_percent_fraction_and_reset_normalization():
     assert agy[1]['resets_at'] is None
     assert 'PRIVATE_FIXTURE' not in json.dumps([claude, agy])
     assert sources.timestamp('2026-10-05T01:30:00') is None
+
+
+def test_new_weekly_only_pool_is_preserved_without_inventing_a_five_hour_window():
+    data = agy_summary()
+    data['groups'].append({'displayName': 'Argon Models', 'buckets': [
+        {'bucketId': 'argon-weekly', 'window': 'weekly', 'remainingFraction': .09}]})
+    rows = sources.antigravity_quota_windows(data)
+    argon = [row for row in rows if row.get('pool_label') == 'Argon Models']
+    assert len(rows) == 5
+    assert len(argon) == 1
+    assert argon[0]['used_percent'] == 91
+    assert argon[0]['window_minutes'] == 10080
+    assert argon[0]['pool'] != 'google'
+    assert argon[0]['resets_at'] is None
+
+
+async def test_standard_host_complete_summary_wins_over_partial_daily_host(monkeypatch):
+    calls = []
+    monkeypatch.setattr(sources, 'antigravity_access_token', AsyncMock(return_value='FIXTURE_TOKEN'))
+
+    def handler(request):
+        calls.append(request.url.host)
+        data = agy_summary()
+        if request.url.host.startswith('daily-'):
+            data['groups'] = data['groups'][1:]
+        return httpx.Response(200, json=data)
+
+    client_factory(monkeypatch, handler)
+    assert len(sources.antigravity_quota_windows(await sources.read_legacy_antigravity_quota())) == 4
+    assert calls == ['cloudcode-pa.googleapis.com']
 
 
 @pytest.mark.parametrize('value', [None, True, '90', float('nan'), -1, 101])
@@ -129,14 +159,14 @@ async def test_readers_fixed_endpoints_no_generation_or_credential_writes(monkey
             assert request.headers['anthropic-beta'] == 'oauth-2025-04-20'
             return httpx.Response(200, json=claude_data())
         assert request.method == 'POST'
-        assert request.url.host == 'daily-cloudcode-pa.googleapis.com'
+        assert request.url.host == 'cloudcode-pa.googleapis.com'
         assert request.url.path == '/v1internal:retrieveUserQuotaSummary'
         assert json.loads(request.content) == {}
         return httpx.Response(200, json=agy_summary())
 
     client_factory(monkeypatch, handler)
-    assert sources.claude_quota_windows(await sources.read_claude_quota())[1]['used_percent'] == 99
-    assert sources.antigravity_quota_windows(await sources.read_antigravity_quota())[0]['used_percent'] == 20
+    assert sources.claude_quota_windows(await sources.read_legacy_claude_quota())[1]['used_percent'] == 99
+    assert sources.antigravity_quota_windows(await sources.read_legacy_antigravity_quota())[0]['used_percent'] == 20
     assert len(requests) == 2
 
 
@@ -151,7 +181,7 @@ async def test_auth_throttle_redirect_never_leaks_body_or_follows(monkeypatch, s
 
     client_factory(monkeypatch, handler)
     with pytest.raises(sources.QuotaReadError) as error:
-        await sources.read_claude_quota()
+        await sources.read_legacy_claude_quota()
     assert note in str(error.value) and 'PRIVATE_FIXTURE' not in str(error.value)
     assert len(calls) == 1
 
@@ -166,8 +196,8 @@ async def test_agy_fallback_uses_only_other_provider_host(monkeypatch):
         return httpx.Response(503) if len(calls) == 1 else httpx.Response(200, json=agy_summary())
 
     client_factory(monkeypatch, handler)
-    assert sources.antigravity_quota_windows(await sources.read_antigravity_quota())
-    assert calls == ['daily-cloudcode-pa.googleapis.com', 'cloudcode-pa.googleapis.com']
+    assert sources.antigravity_quota_windows(await sources.read_legacy_antigravity_quota())
+    assert calls == ['cloudcode-pa.googleapis.com', 'daily-cloudcode-pa.googleapis.com']
 
 
 @pytest.mark.parametrize('status', [401, 403, 429])
@@ -182,7 +212,7 @@ async def test_agy_auth_or_throttle_does_not_probe_second_host(monkeypatch, stat
 
     client_factory(monkeypatch, handler)
     with pytest.raises(sources.QuotaReadError):
-        await sources.read_antigravity_quota()
+        await sources.read_legacy_antigravity_quota()
     assert len(calls) == 1
 
 
@@ -259,7 +289,7 @@ async def test_agy_failed_renewal_does_not_return_expired_token(monkeypatch):
 
 @pytest.mark.parametrize('cancelled', [False, True])
 async def test_native_renewal_only_lists_models_and_always_cleans_up(monkeypatch, cancelled):
-    import gemini_client
+    from exo.providers import gemini_client
     proc = type('Proc', (), {'wait': AsyncMock(side_effect=asyncio.CancelledError() if cancelled else None,
                                               return_value=0)})()
     launch = AsyncMock(return_value=proc)
@@ -314,3 +344,61 @@ async def test_throttled_provider_waits_five_minutes(monkeypatch):
     clock[0] += 240
     await monitor.snapshot()
     assert agy.await_count == 2
+
+
+@pytest.mark.parametrize('header, expected', [
+    ('3373', 3373), ('7200', 7200), ('0', 300), ('-10', 300),
+    (None, 300), ('garbage', 300), ('nan', 300), ('inf', 300),
+    ('Thu, 01 Jan 1970 01:00:00 GMT', 2600),
+])
+async def test_quota_throttle_honors_safe_retry_after_without_leaking_body(monkeypatch, header, expected):
+    monkeypatch.setattr(sources.time, 'time', lambda: 1000)
+    monkeypatch.setattr(sources, 'access_token', lambda provider: 'PRIVATE_FIXTURE')
+    headers = {'retry-after': header} if header is not None else {}
+    client_factory(monkeypatch, lambda request: httpx.Response(429, headers=headers, text='PRIVATE_FIXTURE'))
+    with pytest.raises(sources.QuotaReadError) as error:
+        await sources.read_legacy_claude_quota()
+    assert error.value.retry_seconds == expected
+    assert error.value.throttled is True
+    assert 'PRIVATE_FIXTURE' not in str(error.value)
+
+
+async def test_claude_cooldown_blocks_refreshes_then_recovers_independently(monkeypatch):
+    clock = [1000]
+    monkeypatch.setattr(usage.time, 'time', lambda: clock[0])
+    codex = AsyncMock(return_value={'rateLimits': {'primary': {'usedPercent': 18}}})
+    claude = AsyncMock(return_value=claude_data())
+    monkeypatch.setattr(usage, 'read_codex_quota', codex)
+    monkeypatch.setattr(usage, 'read_claude_quota', claude)
+    monkeypatch.setattr(usage, 'read_antigravity_quota', AsyncMock(return_value=agy_data()))
+    monitor = usage.UsageMonitor()
+    await monitor.snapshot()
+    clock[0] += 300
+    claude.side_effect = sources.QuotaReadError('Throttled', retry_seconds=3373, throttled=True)
+    result = await monitor.snapshot()
+    assert result['providers'][1]['status'] == 'stale'
+    assert result['providers'][1]['observed_at'] == 1000
+    assert '57 minutes' in result['providers'][1]['note']
+    for _ in range(11):
+        clock[0] += 300
+        await monitor.snapshot()
+    assert claude.await_count == 2
+    assert codex.await_count == 13
+    clock[0] += 73
+    claude.side_effect = None
+    result = await monitor.snapshot()
+    assert claude.await_count == 3
+    assert result['providers'][1]['status'] == 'ok'
+    assert monitor.retry_seconds['claude'] == 300
+    assert 'claude' not in monitor.throttle_backoff
+
+
+async def test_repeated_throttling_backs_off_but_longer_provider_wait_wins():
+    monitor = usage.UsageMonitor()
+    reader = AsyncMock(side_effect=sources.QuotaReadError('Throttled', retry_seconds=300, throttled=True))
+    for expected in [300, 600, 1200, 2400, 3600, 3600]:
+        await monitor.refresh_subscription('claude', 'Claude Code', reader, sources.claude_quota_windows)
+        assert monitor.retry_seconds['claude'] == expected
+    reader.side_effect = sources.QuotaReadError('Throttled', retry_seconds=7200, throttled=True)
+    await monitor.refresh_subscription('claude', 'Claude Code', reader, sources.claude_quota_windows)
+    assert monitor.retry_seconds['claude'] == 7200

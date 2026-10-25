@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import database as db
-import context_runtime
-from continuity_engine import SummaryResult
-from replay_budget import PayloadBudget
+from exo.core import database as db
+from exo.context import context_runtime
+from exo.context.continuity_engine import SummaryResult
+from exo.context.replay_budget import PayloadBudget
 
 
 MODELS = {"claude": "claude-opus-4-6", "codex": "gpt-6-astra",

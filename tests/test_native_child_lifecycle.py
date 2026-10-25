@@ -7,10 +7,10 @@ import time
 import psutil
 import pytest
 
-import database as db
+from exo.core import database as db
 import server
-from agent_supervisor import AgentSupervisor
-from permission_commands import command_template, display_argv
+from exo.runtime.agent_supervisor import AgentSupervisor
+from exo.permissions.permission_commands import command_template, display_argv
 from tests.lifecycle_metrics import observe
 from tests.test_fullstack_queue_isolation import _eventually
 from tests.test_lifecycle_handoff_browser import lifecycle_browser  # shared isolated fixture
@@ -67,7 +67,7 @@ def command_task(harness, child=False):
 async def test_native_child_permission_outlives_parent(lifecycle_browser, harness, stop_action, tmp_path, monkeypatch, record_property):
     page, conv, client, workspace = lifecycle_browser
     if harness == "goose":
-        import openrouter_client
+        from exo.providers import openrouter_client
         if not openrouter_client.api_key():
             pytest.skip("No existing OpenRouter credentials")
     for key in ("LOOM_AGENT_RUN_ID", "LOOM_PARENT_RUN_ID", "LOOM_CLIENT_INSTANCE_ID", "LOOM_PERMISSION_SCOPE", "LOOM_CONV_ID"):

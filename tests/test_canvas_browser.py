@@ -1,4 +1,6 @@
 """Actual Canvas/SDK JavaScript and Chromium iframes; all HTTP stays in memory."""
+
+from tests.frontend_source import read_frontend_source
 import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -8,7 +10,7 @@ import pytest
 from playwright.async_api import async_playwright, expect
 
 STATIC = Path(__file__).resolve().parents[1] / 'static'
-CANVAS_JS = (STATIC / 'chat.js').read_text(encoding='utf-8').split('// ── Canvas ──', 1)[1].split('// ── Code Block Preview ──', 1)[0]
+CANVAS_JS = read_frontend_source(STATIC / 'chat.js').split('// ── Canvas ──', 1)[1].split('// ── Code Block Preview ──', 1)[0]
 
 
 @asynccontextmanager

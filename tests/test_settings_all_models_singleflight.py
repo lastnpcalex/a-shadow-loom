@@ -47,8 +47,8 @@ async def test_concurrent_callers_share_one_refresh(client):
         await gate.wait()
         return None
 
-    with patch("llama_client.health_check", new=AsyncMock(side_effect=fake_health_check)), \
-         patch("dream_client.health", new=AsyncMock(side_effect=fake_dream_health)):
+    with patch('exo.providers.llama_client.health_check', new=AsyncMock(side_effect=fake_health_check)), \
+         patch('exo.providers.dream_client.health', new=AsyncMock(side_effect=fake_dream_health)):
         # Fire several concurrent requests with a cold cache.
         n = 5
         task = asyncio.gather(*[client.get("/api/local/all-models") for _ in range(n)])
@@ -75,8 +75,8 @@ async def test_second_request_within_ttl_skips_refresh(client):
         llama_calls += 1
         return {"models": ["TestModel.gguf"], "model_name_map": {}}
 
-    with patch("llama_client.health_check", new=AsyncMock(side_effect=fake_health_check)), \
-         patch("dream_client.health", new=AsyncMock(return_value=None)):
+    with patch('exo.providers.llama_client.health_check', new=AsyncMock(side_effect=fake_health_check)), \
+         patch('exo.providers.dream_client.health', new=AsyncMock(return_value=None)):
         first = await client.get("/api/local/all-models")
         assert first.status_code == 200
         assert llama_calls == 1

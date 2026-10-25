@@ -11,7 +11,7 @@ import json
 import os
 import pytest
 
-import database as db
+from exo.core import database as db
 import server
 from tests.test_live_permission_acceptance import _approval_page
 from tests.test_permission_transport_acceptance import permission_listener
@@ -22,9 +22,9 @@ from tests.permission_acceptance_metrics import observe, unknown_count
 @pytest.mark.parametrize("harness", ["claude", "claude_openrouter", "antigravity"])
 async def test_native_model_permission_contract(harness, tmp_path, monkeypatch, record_property):
     from playwright.async_api import async_playwright
-    import claude_client
-    import gemini_client
-    import codex_client
+    from exo.providers import claude_client
+    from exo.providers import gemini_client
+    from exo.providers import codex_client
 
     if harness == "claude" and os.environ.get("LOOM_RUN_NATIVE_CLAUDE_SUBSCRIPTION_TEST") != "1":
         pytest.skip("Direct Anthropic subscription test requires its own explicit opt-in")

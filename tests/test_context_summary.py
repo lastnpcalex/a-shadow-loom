@@ -1,7 +1,7 @@
 import pytest
 
-from context_summary import BoundedSummarizer
-from continuity_engine import ContextLimit, SummaryResult
+from exo.context.context_summary import BoundedSummarizer
+from exo.context.continuity_engine import ContextLimit, SummaryResult
 
 
 class Backend:

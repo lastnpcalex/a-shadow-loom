@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import database as db
+from exo.core import database as db
 import server
 from tests.test_queue_presentation_browser import queue_browser, playwright
 
@@ -48,7 +48,7 @@ async def test_heartbeat_recovers_landed_turn_without_touching_queue_editor(queu
     # without opening the panel and disturbing the queue editor/scroll oracle.
     assert await page.locator('.first-token-time').text_content() == 'First response 0.3s'
     footer = await page.locator(f'.message[data-msg-id="{assistant["id"]}"] .message-footer').text_content()
-    assert '1.2k in / 56 out' in footer and 'Generation time 3.5s' in footer
+    assert '1.2k in / 56 out' in footer and 'Total turn time 3.5s' in footer
     assert await page.evaluate("""() => savedEditor.isConnected && savedEditor.value === 'Keep this unsaved queue revision'
         && savedEditor.selectionStart === 3 && savedEditor.selectionEnd === 8
         && JSON.stringify(State.loomCursor) === savedCursor

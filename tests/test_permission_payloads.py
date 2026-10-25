@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-from acp_permissions import permission_action, remember_tool_call
-from permission_policy import normalize_permission_request, decide, PermissionProfile
-from permission_rules import action_rule
-from permission_commands import display_argv
+from exo.permissions.acp_permissions import permission_action, remember_tool_call
+from exo.permissions.permission_policy import normalize_permission_request, decide, PermissionProfile
+from exo.permissions.permission_rules import action_rule
+from exo.permissions.permission_commands import display_argv
 
 
 def goose_wire(tool, args, call_id="fixture-call"):
@@ -63,7 +63,7 @@ def test_scoped_retrieval_hook_and_mismatched_acp_payload(tmp_path):
     ("shell", {"command": "git status --short"}, "execute", "ask", "auto_allow"),
 ])
 def test_goose_real_wire_identity_survives_permission_update(tmp_path, tool, args, effect, balanced, trusted):
-    import goose_client
+    from exo.providers import goose_client
     initial, request = goose_wire(tool, args)
     state = {}
     events = goose_client.dispatch_session_update(initial, state)
@@ -140,7 +140,7 @@ def test_hermes_typed_json_input_uses_same_decoder(tmp_path):
 
 
 def test_codex_array_command_preserves_arguments_and_rule(tmp_path):
-    from codex_client import _app_permission_payload
+    from exo.providers.codex_client import _app_permission_payload
     argv = ["python", "-m", "pytest", "tests/a file.py", "-q"]
     name, payload = _app_permission_payload("item/commandExecution/requestApproval", {"command": argv, "cwd": str(tmp_path)})
     assert payload["command_argv"] == argv
@@ -162,10 +162,10 @@ def test_claude_native_powershell_tool_is_execution_with_a_scoped_rule(tmp_path)
 
 
 def test_automatic_approval_is_not_extra_model_context():
-    from codex_client import _permission_feedback_text
+    from exo.providers.codex_client import _permission_feedback_text
     assert _permission_feedback_text({"allow": True, "decision_source": "loom_policy", "message": "Allowed by Loom branch rule."}, allow=True) == ""
     assert "reviewed" in _permission_feedback_text({"allow": True, "decision_source": "user", "feedback": "Use the reviewed target."}, allow=True)
-    code = Path("codex_client.py").read_text(encoding="utf-8")
+    code = Path('exo/providers/codex_client.py').read_text(encoding="utf-8")
     assert 'Approval request params:' not in code
     assert 'Approval response payload:' not in code
 

@@ -1,0 +1,283 @@
+# Maintained test ownership. Add/remove files here with every test change.
+# Stable paths preserve imports and node IDs; suites organize checks without moving fixtures.
+
+[suite.contracts]
+description = "Repository checks, shared agent instructions, and runtime conformance"
+native = false
+files = [
+  "tests/test_acceptance_status.py",
+  "tests/test_branding.py",
+  "tests/test_coordination.py",
+  "tests/test_loom_agent_prompt.py",
+  "tests/test_nested_agent_contract.py",
+  "tests/test_repository_checks.py",
+  "tests/test_retired_harnesses.py",
+]
+
+[suite.permissions]
+description = "Permission algebra, transports, UI, hooks, and workspace preservation"
+native = false
+files = [
+  "tests/test_codex_mcp_approval.py",
+  "tests/test_codex_permissions.py",
+  "tests/test_notification_permissions.py",
+  "tests/test_permission_enforcement.py",
+  "tests/test_permission_friction_audit.py",
+  "tests/test_permission_literal_reads.py",
+  "tests/test_permission_payloads.py",
+  "tests/test_permission_policy.py",
+  "tests/test_permission_preflight.py",
+  "tests/test_permission_reload_recovery.py",
+  "tests/test_permission_transport_acceptance.py",
+  "tests/test_permission_trust_review.py",
+  "tests/test_permission_ui.py",
+  "tests/test_permission_workflows.py",
+  "tests/test_workspace_integrity.py",
+  "tests/test_workspace_safety.py",
+]
+
+[suite.lifecycle]
+description = "Run ownership, queueing, children, recovery, cancellation, and teardown"
+native = false
+files = [
+  "tests/test_activity_recovery_scope.py",
+  "tests/test_admin_child_controls.py",
+  "tests/test_admin_child_controls_browser.py",
+  "tests/test_admin_instance_lifecycle.py",
+  "tests/test_admin_recovery_controls.py",
+  "tests/test_agent_access.py",
+  "tests/test_agent_activity_browser.py",
+  "tests/test_agent_event_batching.py",
+  "tests/test_agent_goals_layout.py",
+  "tests/test_agent_run_transitions.py",
+  "tests/test_agent_supervisor.py",
+  "tests/test_child_effort.py",
+  "tests/test_child_failed_recovery.py",
+  "tests/test_child_run_contract.py",
+  "tests/test_deferred_generation_teardown.py",
+  "tests/test_event_router.py",
+  "tests/test_failure_text.py",
+  "tests/test_fullstack_queue_isolation.py",
+  "tests/test_lifecycle_handoff_browser.py",
+  "tests/test_harness_stop_browser.py",
+  "tests/test_lifecycle_preflight.py",
+  "tests/test_parallel_agents.py",
+  "tests/test_queue_durable_topology.py",
+  "tests/test_queue_presentation_browser.py",
+  "tests/test_quota_pools_gap_browser.py",
+  "tests/test_run_ownership.py",
+  "tests/test_sensitive_subagent_repair.py",
+  "tests/test_sensitive_subagent_repair_browser.py",
+  "tests/test_server_shutdown_lifecycle.py",
+  "tests/test_turn_recovery_browser.py",
+  "tests/test_turn_telemetry_recovery.py",
+  "tests/test_usage_activity.py",
+  "tests/test_usage_activity_attribution.py",
+  "tests/test_usage_activity_chart.py",
+  "tests/test_usage_activity_children.py",
+  "tests/test_usage_activity_integration.py",
+]
+
+[suite.continuity]
+description = "Bounded context, checkpoints, preparation, handoff, and replay"
+native = false
+files = [
+  "tests/test_child_context.py",
+  "tests/test_context_checkpoints.py",
+  "tests/test_context_generation.py",
+  "tests/test_context_manual.py",
+  "tests/test_context_manual_browser.py",
+  "tests/test_context_retrieval_transport.py",
+  "tests/test_context_runtime.py",
+  "tests/test_context_summary.py",
+  "tests/test_continuity_engine.py",
+  "tests/test_continuity_launch_matrix.py",
+  "tests/test_followup_continuity_browser.py",
+  "tests/test_local_context_guard.py",
+  "tests/test_multichunk_coordinator_publishes_and_reuses_checkpoint.py",
+  "tests/test_portable_context_isolation.py",
+  "tests/test_portable_context_requirements.py",
+  "tests/test_portable_context_spec.py",
+  "tests/test_portable_context_trace_oracle.py",
+  "tests/test_preparation_deadline.py",
+  "tests/test_preparation_durable_resume.py",
+  "tests/test_preparation_tool_free.py",
+  "tests/test_production_binding.py",
+  "tests/test_provider_contract.py",
+  "tests/test_recovery_budget.py",
+  "tests/test_turn_context_recovery.py",
+]
+
+[suite.providers]
+description = "Harness adapters, model registry, attestation, quota, and routing"
+native = false
+files = [
+  "tests/test_claude_native_quota.py",
+  "tests/test_admin_openrouter.py",
+  "tests/test_agy_config_lock.py",
+  "tests/test_agy_hook_configuration.py",
+  "tests/test_agy_prompt_file.py",
+  "tests/test_agy_quota_and_stream_repair.py",
+  "tests/test_agy_update_regressions.py",
+  "tests/test_anthropic_dream_router.py",
+  "tests/test_anthropic_model_list.py",
+  "tests/test_claude_limit_preserves_stream.py",
+  "tests/test_claude_prompt_transport.py",
+  "tests/test_codex_admission_reserve.py",
+  "tests/test_codex_completion_recheck.py",
+  "tests/test_dream_claude_routing.py",
+  "tests/test_effort_preferences_browser.py",
+  "tests/test_goose_acp.py",
+  "tests/test_gemini_lifecycle.py",
+  "tests/test_image_generation.py",
+  "tests/test_model_attestation.py",
+  "tests/test_model_registry.py",
+  "tests/test_model_registry_browser.py",
+  "tests/test_model_role_label_browser.py",
+  "tests/test_model_selection_papercuts.py",
+  "tests/test_openrouter_admin_and_dream_gating.py",
+  "tests/test_openrouter_models.py",
+  "tests/test_provider_quota_sources.py",
+  "tests/test_provider_usage.py",
+  "tests/test_settings_all_models_singleflight.py",
+  "tests/test_umans_mode_whitelist.py",
+]
+
+[suite.storage]
+description = "Database, API, authentication, and resource routes"
+native = false
+files = [
+  "tests/test_admin_auth.py",
+  "tests/test_api.py",
+  "tests/test_asyncio_compat.py",
+  "tests/test_database.py",
+  "tests/test_database_concurrency.py",
+  "tests/test_loom_auth.py",
+  "tests/test_project_file_route.py",
+]
+
+[suite.extensions]
+description = "Generic extension registry, MCP attachments, and legacy migration"
+native = false
+files = [
+  "tests/admin_extensions.test.cjs",
+  "tests/test_admin_extensions.py",
+  "tests/test_extension_mcp.py",
+  "tests/test_managed_extensions.py",
+  "tests/test_operator_parity.py",
+  "tests/test_service_extension_boundary.py",
+]
+
+[suite.search]
+description = "Search Space, history scope, and search policy"
+native = false
+files = [
+  "tests/test_search_history.py",
+  "tests/test_search_history_mcp.py",
+  "tests/test_search_policy.py",
+  "tests/test_search_space.py",
+  "tests/test_search_space_browser.py",
+]
+
+[suite.roleplay]
+description = "Local generation, Weave, and OODA"
+native = false
+files = [
+  "tests/test_local_mode.py",
+  "tests/test_ooda_harness.py",
+  "tests/test_weave_runtime.py",
+  "tests/test_weave_sampling.py",
+  "tests/test_weave_settings_browser.py",
+]
+
+[suite.interface]
+description = "UI state, layout, rendering, notifications, and browser interaction"
+native = false
+files = [
+  "tests/browser_transport_report.test.cjs",
+  "tests/focus_handshake.test.cjs",
+  "tests/frontend_modules.test.cjs",
+  "tests/reconnect_resources.test.cjs",
+  "tests/test_admin_landed.py",
+  "tests/test_admin_landed_browser.py",
+  "tests/test_admin_layout_browser.py",
+  "tests/test_admin_named_instances.py",
+  "tests/test_admin_responsiveness.py",
+  "tests/test_admin_restart_browser.py",
+  "tests/test_admin_supervision.py",
+  "tests/test_admin_supervision_http.py",
+  "tests/test_adversarial_review.py",
+  "tests/test_braille_rendering.py",
+  "tests/test_branch_hover_geometry.py",
+  "tests/test_branch_sidebar_routes.py",
+  "tests/test_browser_resource_baseline.py",
+  "tests/test_canvas_browser.py",
+  "tests/test_canvas_contract.py",
+  "tests/test_canvas_links.py",
+  "tests/test_casual_chat.py",
+  "tests/test_chat_branch_action_browser.py",
+  "tests/test_chat_file_refs.py",
+  "tests/test_chat_presentations.py",
+  "tests/test_chat_presentations_browser.py",
+  "tests/test_chat_startup_canvas_browser.py",
+  "tests/test_chat_surfaces_folders_browser.py",
+  "tests/test_chat_workspace_browser.py",
+  "tests/test_exoloom_lettering_browser.py",
+  "tests/test_exoloom_mobile_browser.py",
+  "tests/test_exoloom_navigation_browser.py",
+  "tests/test_exoloom_redesign_browser.py",
+  "tests/test_frontend_modules.py",
+  "tests/test_generation_timer_browser.py",
+  "tests/test_latest_exohome_browser.py",
+  "tests/test_message_pins_notifications.py",
+  "tests/test_mobile_controls_review.py",
+  "tests/test_mobile_header_spacing.py",
+  "tests/test_mobile_landing_browser.py",
+  "tests/test_mobile_reconnect_load_browser.py",
+  "tests/test_named_looms_browser.py",
+  "tests/test_native_flourishes.py",
+  "tests/test_notification_clear_tabs.py",
+  "tests/test_notification_navigation_browser.py",
+  "tests/test_plan_approval_hook.py",
+  "tests/test_publication_ui_regressions.py",
+  "tests/test_regeneration_user_workflow.py",
+  "tests/test_send_picker_authority_browser.py",
+  "tests/test_settings_browser.py",
+  "tests/test_settings_refactor.py",
+  "tests/test_stream_presentation_order.py",
+  "tests/test_studio_editor.py",
+  "tests/test_studio_surfaces.py",
+  "tests/test_studio_workspace_surfaces.py",
+  "tests/test_terminal_navigation_browser.py",
+  "tests/test_thread_topology.py",
+  "tests/test_tree_send_static.py",
+  "tests/test_visual_settings.py",
+  "tests/test_visual_studio_browser.py",
+  "tests/test_visualization_changes_browser.py",
+  "tests/test_websocket_transport.py",
+  "tests/test_workspace_browser.py",
+  "tests/test_workspace_controls_browser.py",
+  "tests/test_workspace_layout_browser.py",
+  "tests/test_workspace_navigation_browser.py",
+  "tests/test_workspace_pins_browser.py",
+  "tests/transport_health.test.cjs",
+]
+
+[suite.native]
+description = "Explicit opt-in tests using real provider sessions or model services"
+native = true
+files = [
+  "tests/test_child_context_native.py",
+  "tests/test_child_crash_native.py",
+  "tests/test_context_retrieval_native.py",
+  "tests/test_context_summary_native.py",
+  "tests/test_continuity_native.py",
+  "tests/test_continuity_native_pairs.py",
+  "tests/test_dream_long_argument_probe.py",
+  "tests/test_live_permission_acceptance.py",
+  "tests/test_native_adversarial_review.py",
+  "tests/test_native_child_lifecycle.py",
+  "tests/test_native_delegation.py",
+  "tests/test_native_harness_permissions.py",
+  "tests/test_turn_context_recovery_native.py",
+]

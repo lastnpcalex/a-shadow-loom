@@ -4,6 +4,22 @@
     let lastAttempt = 0;
     const status = document.getElementById('settings-openrouter-status');
     const money = value => typeof value === 'number' && Number.isFinite(value) ? `$${value.toFixed(2)}` : 'Unavailable';
+    // OpenRouter windows reset at 00:00 UTC: daily each day, weekly on Monday, monthly on the 1st.
+    function resetText(period) {
+        const now = new Date(), y = now.getUTCFullYear(), m = now.getUTCMonth(), d = now.getUTCDate();
+        const next = period === 'daily' ? new Date(Date.UTC(y, m, d + 1))
+            : period === 'weekly' ? new Date(Date.UTC(y, m, d + (8 - (now.getUTCDay() || 7))))
+            : new Date(Date.UTC(y, m + 1, 1));
+        let minutes = Math.max(1, Math.ceil((next - now) / 60000));
+        const days = Math.floor(minutes / 1440), hours = Math.floor(minutes % 1440 / 60);
+        minutes %= 60;
+        const span = days ? `${days}d ${hours}h` : hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+        return `Resets in ${span} · ${next.toLocaleString([], {weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'})}`;
+    }
+    setInterval(() => {
+        if (document.hidden) return;
+        document.querySelectorAll('#settings-openrouter-periods .openrouter-reset').forEach(el => { el.textContent = resetText(el.dataset.resetPeriod); });
+    }, 60000);
     async function refresh(force = false) {
         if (loading || (!force && Date.now() - lastAttempt < 60000)) return;
         loading = true; lastAttempt = Date.now();
@@ -22,6 +38,9 @@
             for (const [period, label] of [['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly']]) {
                 const card = document.createElement('section'); card.className = 'quota-provider';
                 const heading = document.createElement('h3'); heading.textContent = label;
+                heading.title = period === 'daily'
+                    ? 'Resets daily at 00:00 UTC (5:00 PM PDT / 4:00 PM PST)'
+                    : period === 'weekly' ? 'Resets weekly at 00:00 UTC' : 'Resets monthly at 00:00 UTC';
                 const spend = document.createElement('p'); spend.textContent = `${money(key[`usage_${period}`])} used`;
                 const providerCap = key.limit_reset === period && typeof key.limit === 'number';
                 const budget = data.limits?.[`${period}_limit_usd`];
@@ -35,7 +54,9 @@
                 const remaining = useKeyCap ? key.limit_remaining : typeof cap === 'number' && cap > 0 && typeof used === 'number' ? cap - used : null;
                 const left = document.createElement('small');
                 left.textContent = typeof remaining === 'number' ? `${money(remaining)} remaining` : 'Remaining unavailable';
-                card.append(heading, spend, limit, left); periods.appendChild(card);
+                const reset = document.createElement('small'); reset.className = 'openrouter-reset'; reset.dataset.resetPeriod = period;
+                reset.textContent = resetText(period);
+                card.append(heading, spend, limit, left, reset); periods.appendChild(card);
                 if (localBudget && providerCap) {
                     const provider = document.createElement('small');
                     provider.textContent = `OpenRouter key cap: ${money(key.limit)}; ${money(key.limit_remaining)} remaining`;

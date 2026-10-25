@@ -8,7 +8,7 @@ import httpx
 import pytest
 from playwright.async_api import async_playwright, expect
 
-import provider_usage as usage
+from exo.providers import provider_usage as usage
 
 
 @pytest.fixture(autouse=True)
@@ -132,7 +132,7 @@ class FakeStdin:
 
 @pytest.mark.parametrize('failure', [False, True])
 async def test_rpc_only_handshake_and_quota_always_cleans_up(monkeypatch, failure):
-    import codex_client
+    from exo.providers import codex_client
     stdout = asyncio.StreamReader()
     responses = [{'id': 1, 'result': {}}, {'method': 'notification', 'params': {}},
                  {'id': 77, 'method': 'tool/approval', 'params': {}},
@@ -159,7 +159,7 @@ async def test_rpc_only_handshake_and_quota_always_cleans_up(monkeypatch, failur
 
 
 async def test_rpc_cancellation_still_cleans_up(monkeypatch):
-    import codex_client
+    from exo.providers import codex_client
     proc = type('Proc', (), {'stdin': FakeStdin(), 'stdout': asyncio.StreamReader()})()
     monkeypatch.setattr(usage.asyncio, 'create_subprocess_exec', AsyncMock(return_value=proc))
     cleanup = AsyncMock()
@@ -308,6 +308,17 @@ async def test_admin_agy_representatives_and_extension_diagnostics():
             await expect(pool).to_contain_text('5-hour')
             await expect(pool).to_contain_text('Weekly')
         assert await cards.locator('progress').evaluate_all('(els) => els.map(el => Number(el.value))') == [20, 90, 0, 51]
+        # Synthetic future-pool fixture: a weekly-only Argon allowance must
+        # survive both normalization and the shared admin/main card renderer.
+        data['providers'][0]['windows'].append({
+            'label': 'Argon Models: Weekly', 'pool': 'provider:argon', 'pool_label': 'Argon Models',
+            'window_minutes': 10080, 'used_percent': 91, 'resets_at': now + 600})
+        await page.locator('#btn-provider-usage-refresh').click()
+        argon = cards.locator('.quota-provider').nth(2)
+        await expect(argon).to_contain_text('Argon Models')
+        await expect(argon).to_contain_text('Weekly')
+        await expect(argon).not_to_contain_text('5-hour')
+        await expect(argon.locator('progress')).to_have_attribute('value', '91')
         # Both the main popup and admin use this renderer; preserve both windows
         # in narrow layouts too.
         await page.set_viewport_size({'width': 390, 'height': 844})

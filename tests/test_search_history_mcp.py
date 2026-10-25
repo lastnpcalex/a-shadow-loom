@@ -10,11 +10,11 @@ import uvicorn
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-import database as db
+from exo.core import database as db
 import server
-import codex_client
-import goose_client
-import gemini_client
+from exo.providers import codex_client
+from exo.providers import goose_client
+from exo.providers import gemini_client
 from search_space import workspace_key
 from search_space.scopes import resolve_scope
 from tests.test_search_history import history_index, conversation
@@ -89,9 +89,9 @@ async def test_all_harness_mcp_transports_search_own_workspace_only(tmp_path, hi
 @pytest.mark.parametrize("flag,local", [(None,False),("use_llama",True),("use_dream",True),
                                        ("use_umans",False),("use_openrouter",False)])
 async def test_claude_launch_really_passes_the_history_capability(tmp_path, monkeypatch, flag, local):
-    import claude_client
-    import local_context_guard
-    import context_runtime
+    from exo.providers import claude_client
+    from exo.context import local_context_guard
+    from exo.context import context_runtime
     from unittest.mock import AsyncMock
     captured = {}
     class StopLaunch(Exception):
@@ -110,6 +110,10 @@ async def test_claude_launch_really_passes_the_history_capability(tmp_path, monk
     monkeypatch.setattr(asyncio, "create_subprocess_exec", launch)
     monkeypatch.setenv("UMANS_API_KEY", "fixture-key")
     monkeypatch.setattr(claude_client.openrouter_client, "api_key", lambda: "fixture-key")
+    # The OpenRouter route verifies the key's budget over the network first; a
+    # fixture key must never reach openrouter.ai.
+    monkeypatch.setattr(claude_client.openrouter_client, "ensure_budget_available",
+                        AsyncMock(return_value={}))
     with pytest.raises(StopLaunch):
         await claude_client.run_claude("fixture", str(tmp_path), conv_id=42, **({flag:True} if flag else {}))
     token = captured["servers"]["loom-agent-control"]["env"]["LOOM_HISTORY_TOKEN"]
@@ -120,7 +124,9 @@ async def test_claude_launch_really_passes_the_history_capability(tmp_path, monk
     ("previous",False,"session/load"),("previous",True,"session/fork")])
 async def test_goose_session_handshake_renews_history_capability(tmp_path, monkeypatch, resume, fork, method):
     from unittest.mock import AsyncMock
-    import context_runtime
+    from exo.context import context_runtime
+    from exo.providers import openrouter_client
+    monkeypatch.setattr(openrouter_client, 'ensure_budget_available', AsyncMock(return_value={}))
     captured = {}
     class Input:
         def close(self): pass

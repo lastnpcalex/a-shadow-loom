@@ -3,33 +3,64 @@ import asyncio
 import json
 
 import pytest
-import context_preparation as prep
-import context_runtime
-import replay_budget
-from preparation_errors import PreparationCapacityError
+from exo.context import context_preparation as prep
+from exo.context import context_runtime
+from exo.context import replay_budget
+from exo.context.preparation_errors import PreparationCapacityError
 
 
-async def test_workspace_deadline_never_launches_provider(monkeypatch, tmp_path):
+async def test_snapshot_timeout_launches_without_recovery(monkeypatch, tmp_path):
+    """A recovery snapshot is a safety net: on timeout the agent still launches,
+    and the abandoned capture is told to stop so it cannot record agent edits."""
     import threading
     import server
     from unittest.mock import AsyncMock
     release = threading.Event()
-    def slow_snapshot(*args, **kwargs):
+    seen = {}
+    def slow_snapshot(*args, stop_event=None, deadline=None, **kwargs):
+        seen['stop_event'], seen['deadline'] = stop_event, deadline
         release.wait(2)
-    monkeypatch.setattr(server.config, 'context_preparation_timeout_seconds', .03)
+    monkeypatch.setattr(server.config, 'workspace_snapshot_timeout_seconds', .03)
     monkeypatch.setattr(server.db, 'get_conversation', AsyncMock(return_value={
         'id': 1, 'mode': 'codex', 'project_dir': str(tmp_path), 'canvas_enabled': False,
     }))
     monkeypatch.setattr(server, 'capture_workspace_snapshot', slow_snapshot)
     provider = AsyncMock()
+    finalize = []
     monkeypatch.setattr(server, '_handle_generation', provider)
-    monkeypatch.setattr(server, '_ws_send', AsyncMock())
+    monkeypatch.setattr(server, 'finalize_workspace_snapshot', finalize.append)
+    sent = AsyncMock()
+    monkeypatch.setattr(server, '_ws_send', sent)
     try:
-        with pytest.raises(TimeoutError, match='provider was not launched'):
-            await server._handle_generation_with_workspace_safety(None, 1, {'parent_id': 1})
-        provider.assert_not_awaited()
+        await server._handle_generation_with_workspace_safety(None, 1, {'parent_id': 1})
+        provider.assert_awaited_once()
+        assert seen['stop_event'].is_set()
+        assert seen['deadline'] is not None
+        assert finalize == []  # no snapshot, no change report
+        texts = [c.args[1].get('text', '') for c in sent.call_args_list]
+        assert any('recovery unavailable' in t and 'timed out' in t for t in texts)
     finally:
         release.set()
+
+
+async def test_snapshot_budget_is_independent_of_history_budget(monkeypatch, tmp_path):
+    import server
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(server.config, 'context_preparation_timeout_seconds', .001)
+    monkeypatch.setattr(server.config, 'workspace_snapshot_timeout_seconds', 5)
+    monkeypatch.setattr(server.db, 'get_conversation', AsyncMock(return_value={
+        'id': 1, 'mode': 'codex', 'project_dir': str(tmp_path), 'canvas_enabled': False,
+    }))
+    import time
+    def quick_snapshot(*args, **kwargs):
+        time.sleep(.05)  # longer than the history budget, well within the snapshot budget
+        return None
+    monkeypatch.setattr(server, 'capture_workspace_snapshot', quick_snapshot)
+    provider = AsyncMock()
+    monkeypatch.setattr(server, '_handle_generation', provider)
+    monkeypatch.setattr(server, '_ws_send', AsyncMock())
+    await server._handle_generation_with_workspace_safety(None, 1, {'parent_id': 1})
+    provider.assert_awaited_once()
 
 
 def test_destination_uses_configured_budget(monkeypatch):

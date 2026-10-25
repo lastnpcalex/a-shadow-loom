@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def _registered_slugs() -> set[str]:
-    import openrouter_client
+    from exo.providers import openrouter_client
 
     return {
         openrouter_client.model_slug(m["name"]) for m in openrouter_client.DEFAULT_MODELS
@@ -29,8 +29,8 @@ def _registered_slugs() -> set[str]:
 
 def test_registered_slugs_are_recognized_everywhere():
     """Every curated slug must be classified as OpenRouter by both classifiers."""
-    import model_context
-    import openrouter_client
+    from exo.core import model_context
+    from exo.providers import openrouter_client
 
     slugs = _registered_slugs()
     assert slugs, "no OpenRouter models registered"
@@ -59,7 +59,7 @@ def test_registered_slugs_appear_in_cc_model_picker():
 
 def test_registered_slugs_have_explicit_handoff_thresholds():
     """A slug with no threshold silently inherits the 200k Anthropic default."""
-    import model_context
+    from exo.core import model_context
 
     for slug in _registered_slugs():
         threshold = model_context.handoff_threshold(f"openrouter:{slug}")
@@ -69,7 +69,7 @@ def test_registered_slugs_have_explicit_handoff_thresholds():
 
 
 def test_glm_53_flash_routes_through_openrouter_and_goose():
-    import goose_client
+    from exo.providers import goose_client
     import server
 
     slug = "z-ai/glm-5.3-flash"
@@ -102,7 +102,7 @@ def test_openrouter_stream_sends_reasoning_on_the_thinking_channel(monkeypatch):
     """
     import asyncio
 
-    import llama_client
+    from exo.providers import llama_client
 
     class FakeStreamResponse:
         status_code = 200
@@ -151,8 +151,8 @@ def test_openrouter_stream_sends_reasoning_on_the_thinking_channel(monkeypatch):
     assert "secret plan" not in visible
 
 
-async def test_openrouter_budget_preflight_uses_short_lived_key_cache(monkeypatch):
-    import openrouter_client
+async def test_openrouter_budget_preflight_requires_fresh_status(monkeypatch):
+    from exo.providers import openrouter_client
 
     calls = 0
 
@@ -188,11 +188,60 @@ async def test_openrouter_budget_preflight_uses_short_lived_key_cache(monkeypatc
     await openrouter_client.ensure_budget_available(projected_cost_usd=0.01)
     await openrouter_client.ensure_budget_available(projected_cost_usd=0.01)
 
-    assert calls == 1
+    assert calls == 2
 
 
 async def _noop_async(*args, **kwargs):
     return None
+
+
+@pytest.mark.parametrize('harness', ['goose', 'claude'])
+@pytest.mark.parametrize('resume', [False, True])
+@pytest.mark.parametrize('preparation', [False, True])
+async def test_openrouter_agent_launch_blocks_over_budget_before_side_effects(monkeypatch, harness, resume, preparation):
+    from unittest.mock import AsyncMock
+    from exo.providers import claude_client
+    from exo.providers import goose_client
+    from exo.providers import openrouter_client as router
+
+    monkeypatch.setattr(router.config, 'openrouter_weekly_limit_usd', 10)
+    monkeypatch.setattr(router.config, 'openrouter_monthly_limit_usd', 40)
+    status = AsyncMock(return_value={'usage_weekly': 12.18, 'usage_monthly': 16.17})
+    monkeypatch.setattr(router, 'current_key_status', status)
+    launch = AsyncMock(side_effect=AssertionError('Must not start a provider'))
+    monkeypatch.setattr(claude_client.asyncio, 'create_subprocess_exec', launch)
+    monkeypatch.setattr(claude_client, '_configure_permission_hook', lambda *args: pytest.fail('Must gate before file writes'))
+    with pytest.raises(router.OpenRouterBudgetError, match='weekly budget reached'):
+        if harness == 'claude':
+            await claude_client.run_claude('fixture', '.', use_openrouter=True,
+                resume_session_id='fixture' if resume else None, preparation=preparation)
+        else:
+            await goose_client.run_goose('fixture', model='goose:openrouter:z-ai/glm-5.3-flash',
+                resume_session_id='fixture' if resume else None, preparation=preparation, agent_run_id='child')
+    launch.assert_not_awaited()
+    status.assert_awaited_once_with(use_cache=False)
+
+
+@pytest.mark.parametrize('missing', [None, 'bad', float('nan'), float('inf'), True, -1])
+async def test_openrouter_budget_unknown_usage_fails_closed(monkeypatch, missing):
+    from exo.providers import openrouter_client as router
+    monkeypatch.setattr(router.config, 'openrouter_weekly_limit_usd', 10)
+    with pytest.raises(router.OpenRouterBudgetError, match='cannot be verified'):
+        await router.ensure_budget_available(status={'usage_weekly': missing, 'usage_monthly': 0})
+
+
+async def test_openrouter_monthly_and_provider_caps_and_under_budget(monkeypatch):
+    from exo.providers import openrouter_client as router
+    monkeypatch.setattr(router.config, 'openrouter_weekly_limit_usd', 10)
+    monkeypatch.setattr(router.config, 'openrouter_monthly_limit_usd', 40)
+    status = {'usage_weekly': 1, 'usage_monthly': 39.99}
+    with pytest.raises(router.OpenRouterBudgetError, match='monthly budget reached'):
+        await router.ensure_budget_available(status=status, projected_cost_usd=.02)
+    status.update(usage_monthly=2, limit=50, limit_remaining=0)
+    with pytest.raises(router.OpenRouterBudgetError, match='key spending limit reached'):
+        await router.ensure_budget_available(status=status)
+    status['limit_remaining'] = 10
+    assert await router.ensure_budget_available(status=status, projected_cost_usd=.01) == status
 
 
 @pytest.mark.skipif(
@@ -203,7 +252,7 @@ def test_registered_slugs_exist_upstream():
     """Catches invented/misremembered slugs before they fail at generation time."""
     import httpx
 
-    import openrouter_client
+    from exo.providers import openrouter_client
 
     catalog = httpx.get("https://openrouter.ai/api/v1/models", timeout=60).json()
     available = {m["id"] for m in catalog.get("data", [])}

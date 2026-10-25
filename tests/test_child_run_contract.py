@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import database as db
+from exo.core import database as db
 import server
-from agent_supervisor import AgentSupervisor, AgentTeardownError
-from event_router import SubscriptionRouter
+from exo.runtime.agent_supervisor import AgentSupervisor, AgentTeardownError
+from exo.runtime.event_router import SubscriptionRouter
 
 
 @pytest.mark.parametrize("events,expected", [
@@ -226,11 +226,14 @@ async def test_child_permission_waiter_exists_before_delivery_and_recovers(monke
 
 @pytest.mark.parametrize("alive", [True, False])
 async def test_restart_retains_only_unverified_process_scopes(monkeypatch, alive):
-    import agent_supervisor
+    from exo.runtime import agent_supervisor
     conv = await db.create_conversation("Restart fixture")
     run = await db.create_agent_run("restart-fixture", conv["id"], "task")
-    await db.update_agent_run(run["run_id"], status="running", pid=987654321)
+    await db.update_agent_run(run["run_id"], status="running", pid=987654321, pid_create_time=1000.0)
     monkeypatch.setattr(agent_supervisor.psutil, "pid_exists", lambda pid: alive)
+    # Identity is (pid, create_time); the recorded provider is still the live process.
+    from types import SimpleNamespace
+    monkeypatch.setattr(agent_supervisor.psutil, "Process", lambda pid: SimpleNamespace(create_time=lambda: 1000.0))
     supervisor = AgentSupervisor()
     await supervisor.start()
     try:

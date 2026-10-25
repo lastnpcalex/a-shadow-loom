@@ -16,6 +16,16 @@ Choose **Settings → Appearance → Exoloom** for the animated portal black hol
 
 Hermes, its Dream Space mode, and Prometheus are retired. Existing conversations and model labels remain readable. To continue one, explicitly choose and save a supported harness/model in conversation settings. The external Hermes installation and personal state are not removed. The Dream model server and its Claude Code/Goose/Weave routes remain supported.
 
+## Contents
+
+- [Repository index](INDEX.md) and [agent map](AGENTS.md)
+- [Provider lanes](#six-spaces-multiple-provider-lanes)
+- [Fresh-machine setup](#fresh-machine-setup)
+- [Project structure](#project-structure)
+- [Configuration](#configuration)
+- [Validation](#validation)
+- [Documentation index](docs/AGENTS.md)
+
 ## Project status and implementation model
 
 EX umbra Omnia is an active experimental project. The harnesses in this repo are
@@ -155,6 +165,15 @@ Each step appears as a collapsible tool block in the conversation, so you can se
 3. **Tier 3 (Branch Deltas)** — state changes are saved as deltas on each assistant message. Different branches see different state; navigating a branch reconstructs base cards plus deltas along the path.
 
 State cards are editable inline — click any field to edit, changes auto-save, the model reads them next turn.
+
+### Extension operators
+
+A registered extension can declare an operator profile with its instructions and
+supported providers. Operator conversations strip file and shell mutation tools
+and attach only approved operator MCPs. Domain-specific engines belong in
+their own workspaces and are not bundled or automatically attached.
+ComfyUI uses the generic service registry;
+see its [manifest template](extensions/comfyui/README.md).
 
 ## How the harnesses interoperate
 
@@ -319,7 +338,7 @@ sensitive workspace forces the complete request through llama-server and fails
 closed if the local server is unavailable. This classification controls only
 cross-conversation indexing/search, not which models may operate in ordinary
 branches. The FTS index stays in machine-local state outside the repository and
-is namespaced by the active Loom database. See [SEARCH_SPACE.md](SEARCH_SPACE.md)
+is namespaced by the active Loom database. See [SEARCH_SPACE.md](docs/features/SEARCH_SPACE.md)
 for the threat boundary and current retrieval limitations.
 
 ## Interactive Canvas
@@ -332,7 +351,7 @@ The canvas appears as a **meta-root node** in the tree visualization — a glowi
 - Progressive LOD — the thumbnail blurs as you zoom out, with a pulsing beacon at maximum zoom
 - Zero-config — enabling Canvas creates missing `index.html`, `CLAUDE.md`, `CANVAS_GUIDE.md`, and `.gitignore` files; it preserves existing content. All tool-capable harnesses, including Goose, receive a short path notice. No separate app server is required
 
-Canvas sends use normal branch, queue, and permission rules; they do not implicitly start parallel work. The standalone slug is a viewer without a chat cursor: open the conversation in Loom to send SDK messages. Refresh scans are metadata-only and capped at 2,048 entries; see [CANVAS_GUIDE.md](CANVAS_GUIDE.md) for limitations. Canvas pages are trusted same-origin project code, not isolated untrusted content.
+Canvas sends use normal branch, queue, and permission rules; they do not implicitly start parallel work. The standalone slug is a viewer without a chat cursor: open the conversation in Loom to send SDK messages. Refresh scans are metadata-only and capped at 2,048 entries; see [CANVAS_GUIDE.md](docs/features/CANVAS_GUIDE.md) for limitations. Canvas pages are trusted same-origin project code, not isolated untrusted content.
 
 ### Canvas SDK
 
@@ -384,13 +403,18 @@ All modes share the same conversation infrastructure:
 - **Claude fork-every-turn** — Claude Code generations use `--resume <parent_session> --fork-session`. Each assistant message gets its own immutable native session snapshot.
 - **Shared resume contract** — every provider stops at the nearest prior assistant boundary. Foreign, legacy-unscoped, unverified failed, empty, or incompatible boundaries rebuild from Loom history instead of reviving an older session. A failed turn can continue natively on the next user-directed turn only with matching session/harness/model evidence and a confirmed transient-failure terminal response. Ambiguous exits and invalid/context-overflow sessions still rebuild. Codex, Claude Code, and Goose expose this terminal evidence; adapters without it remain conservative.
 - **Partial-failure recovery** — partial text and captured tool outcomes remain available on rebuild, including an explicit warning for tools without a captured result. Loom does not automatically replay a failed attempt after text, thinking, or tool activity. Failed turns remain failed for queue scheduling; queued successors stay paused. An empty rejected native resume can fall back once to a fresh, budgeted replay.
-- **Fresh payload admission** — `replay_budget.py` estimates the complete rendered prompt and supplied instructions, plus tool/hidden-instruction, attachment, output and tokenizer reserves. Local llama launches prefer the live per-slot `/props` capacity; remote launches use available harness configuration or model metadata with labeled conservative fallbacks. Hidden CLI/MCP schemas are reserved estimates, not exact tokenizer counts or verified model limits. Oversized replays compact a compatible source when available or stop before sending the model prompt, with an actionable capacity error; history is never silently truncated to fit. Normal native resumes/forks bypass this preflight entirely. Weave's chat-completion context handling is unchanged.
+- **Fresh payload admission** — `exo/context/replay_budget.py` estimates the complete rendered prompt and supplied instructions, plus tool/hidden-instruction, attachment, output and tokenizer reserves. Local llama launches prefer the live per-slot `/props` capacity; remote launches use available harness configuration or model metadata with labeled conservative fallbacks. Hidden CLI/MCP schemas are reserved estimates, not exact tokenizer counts or verified model limits. Oversized replays compact a compatible source when available or stop before sending the model prompt, with an actionable capacity error; history is never silently truncated to fit. Normal native resumes/forks bypass this preflight entirely. Weave's chat-completion context handling is unchanged.
 - **Progressive drafts** — a draft message is created immediately, updated as text, thinking, tools, usage, and model attestation arrive, then finalized on stream end.
 - **Reconnect recovery** — active in-memory generation snapshots rebuild the visible stream after WebSocket reconnects. Persisted database drafts preserve completed partial output across process failure, but the terminated provider process itself is not resumed after a host restart.
 
 ## Admin dashboard
 
 A separate admin server (`admin_server.py`, port 3002) runs a single-page dashboard for operating the whole stack:
+
+**Overview → Add Loom instance** creates a named Loom with separate storage,
+workspace settings and browser appearance. Braid and Weave can be disabled.
+The same Admin manages its lifecycle; see [Named Looms](docs/features/NAMED_LOOMS.md) for
+workspace copying and the application-isolation boundary.
 
 - **Overview** — instance and model-server lifecycle controls, database storage, live CPU/RAM/VRAM specs, and an Activity shortcut.
 - **OpenRouter monitoring** in Overview — daily, weekly, and monthly API-key spend,
@@ -405,7 +429,7 @@ A separate admin server (`admin_server.py`, port 3002) runs a single-page dashbo
 - **Extensions** — register a manifest path from another workspace and manage it
   without adding a bespoke EXO service card. The registry stores a reference,
   not a copy; Start/Stop/Update use the owning workspace's argument-array
-  commands and verified process identity. See [EXTENSIONS.md](EXTENSIONS.md).
+  commands and verified process identity. See [EXTENSIONS.md](docs/features/EXTENSIONS.md).
 - **Guide** — operating reference. The unused Terminal, Tools, and Cron tabs are removed; their backend APIs and any scheduled jobs are not deleted or stopped.
 
 Activity polls metadata rather than conversation transcripts, preserves notes and expanded request details, and disables last-known requests when an instance is unreachable. It never changes another tab's cursor. Admin approvals are privileged operations: keep the admin on a trusted network/access-controlled proxy. Same-origin admin requests relay through loopback-only main-server endpoints; this is not a new public authentication system.
@@ -465,7 +489,7 @@ For Braid, Weave, and Goose local targets, point `llama_server_exe` and
 `config.json`, select a model, and launch llama-server from Loom or the admin
 dashboard.
 
-Loom injects the bundled `mcp_web_tools.py` server into supported local,
+Loom injects the bundled `exo/mcp/mcp_web_tools.py` server into supported local,
 Goose and operator sessions. A global `claude mcp add` registration is
 not required.
 
@@ -488,52 +512,54 @@ installation:
 - `config.json` and machine-specific executable/model paths
 - Loom SQLite databases, uploads, generated canvases, characters, personas, and lore
 - SSL certificates, GGUF/model weights, llama-server, Dream, Goose, Codex, Claude, and `agy` installations
+- extension-owned repositories and their manifest configuration
 
 Copy secrets through an appropriate secure channel, not through Git.
 
 ## Project structure
 
-```
-server.py              -- FastAPI server, WebSocket streaming, REST endpoints
-database.py            -- SQLite schema, message tree CRUD, branch management
-config.py              -- Configuration (llama-server, context budget, SSL, generation)
-prompt_engine.py       -- System prompt assembly, repetition detection, style nudges
-context_manager.py     -- Token counting, context window management
-ooda_harness.py        -- OODA loop: XML parser, state executors, prompt builder
-character_loader.py    -- Parse/save character, persona, and lore .md files
-llama_client.py        -- llama-server client (OpenAI-compatible chat + vision)
-claude_client.py       -- Claude Code CLI subprocess wrapper, NDJSON stream parser
-codex_client.py        -- ChatGPT Codex app-server wrapper
-gemini_client.py       -- Antigravity (agy) subprocess wrapper
-goose_client.py        -- Goose ACP client and permission bridge
-dream_client.py        -- Dream sidecar client
-openrouter_client.py   -- Direct OpenRouter client, secrets, usage, and limits
-provider_contract.py   -- Cross-provider native-session boundary rules
-workspace_safety.py    -- External recovery snapshots and post-turn change reports
-exo_state.py           -- External machine-state paths shared by modular subsystems
-managed_extensions.py  -- Workspace-owned extension manifests and process lifecycle
-search_space/          -- Policy, external FTS index, and locked search operator
-cc_permission_hook.py  -- PreToolUse hook for browser-based permission prompts
-mcp_loom_workspace.py  -- Loom-gated file, shell, and sensitive-read MCP tools
-mcp_search_space.py    -- Locked, workspace-scoped Search Space MCP facade
-mcp_web_tools.py       -- MCP stdio server: web_search + web_fetch for local models
-admin_server.py        -- Admin dashboard: instances, model servers, permission supervision
-static/
-  index.html           -- Single-page app shell
-  app.js               -- State management, home view, character/persona/lore CRUD
-  chat.js              -- WebSocket chat, message rendering, streaming, branching
-  tree.js              -- Interactive tree visualization
-  style.css            -- Glassmorphism, cyan/purple palette
-  blackhole.js         -- Schwarzschild raytracer (pre-compiled GLSL)
-  admin/               -- Admin dashboard SPA
+Use the [root table of contents](INDEX.md) to navigate the repository. Agent
+maps live in `AGENTS.md` at the root and in each major subsystem.
 
-characters/            -- Character definition files (.md)
-personas/              -- User persona files (.md)
-lore/                  -- Lore/history context files (.md)
-certs/                 -- SSL certificates (auto-detected, gitignored)
+```text
+server.py / admin_server.py   Main and Admin HTTP entry points
+cc_permission_hook.py        Native harness permission-hook entry point
+instance_runtime.py          Named-instance launcher
+exo/                        Backend packages, grouped by responsibility
+  core/                     Config, database and model registry
+  providers/                Provider CLI/protocol adapters
+  runtime/                  Run events, children and coordination
+  context/                  Budgets, continuity, checkpoints and recovery
+  permissions/              Policy, rules and normalization
+  workspace/                Preservation, Canvas and content helpers
+  web/                      Auth, named instances and UI settings
+  roleplay/                 Weave, OODA and prompt assembly
+  metrics/                  Usage accounting and charts
+  extensions/               Generic registered extension management
+  mcp/                      Stdio MCP entry points
+  validation/               Acceptance identity and report storage
+docs/                       Development, feature and operations guides
+  architecture/             System and run/branch invariants
+  features/                 Maintained subsystem guides
+  operations/               Setup, administration and acceptance
+  agents/                   Bundled agent/Backstage instructions
+  archive/                  Historical plans, reviews and bug reports
+static/                     Plain frontend scripts, styles and assets
+tests/ / formal/ / tools/    Maintained tests, pinned proofs and checks
+extensions/                 Standalone service packages and templates
+search_space/               Workspace disclosure policy and search index
 ```
+
+Configuration and data paths retain their existing meanings. Runtime config,
+databases, certificates, uploads and personal `ExoHome/` extensions are ignored.
+The local Pareto explorer belongs to ExoHome and is not part of a product clone.
+An already-running development checkout may retain ignored legacy root copies
+for its loaded hosts. New code and edits belong in the packaged source paths.
 
 ## Configuration
+
+For event tracing and module responsibilities, see the
+[frontend source map](docs/frontend.md).
 
 Persisted settings are adjustable from the UI (gear icon) or by editing the
 gitignored `config.json`. Important source defaults include:
@@ -687,25 +713,28 @@ Characters, personas, and lore can also be created, edited, and imported/exporte
 ## Validation
 
 For isolated queue/tab/handoff/child acceptance and responsiveness measurements,
-see [Lifecycle preflight](LIFECYCLE_PREFLIGHT.md). The separate
-[permission preflight](PERMISSION_POLICY.md#pre-deployment-acceptance) checks
+see [Lifecycle preflight](docs/operations/LIFECYCLE_PREFLIGHT.md). The separate
+[permission preflight](docs/features/PERMISSION_POLICY.md#pre-deployment-acceptance) checks
 cross-harness approval behavior. Neither runner deploys code or restarts Loom.
 
-Run the complete test suite with:
+Use the maintained test suites and proof inventory described in
+[Developing Loom](docs/development.md). Every test belongs to one suite in
+`tests/suites.toml`; every Lean project and exact oracle is registered in
+`formal/projects.toml`. Missing inventory entries fail checks.
 
-```bash
-python -m pytest
+```powershell
+C:\Python314\python.exe tools/check.py audit
+C:\Python314\python.exe tools/check.py syntax
+C:\Python314\python.exe tools/check.py test
+C:\Python314\python.exe tools/check.py formal
 ```
 
-JavaScript files have no build step and can be syntax-checked directly:
-
-```bash
-node --check static/app.js
-node --check static/chat.js
-node --check static/tree.js
-```
-
-that repository are not repaired by reinstalling Loom.
+`test` runs offline Python/browser and Node suites with disposable state. Native
+model tests remain explicit opt-ins and are separate evidence. Proof checks
+compile pinned Lean toolchains with warnings as errors and compare generated
+oracles without overwriting them. CI runs inventory, syntax, offline suites,
+proofs, and isolated acceptance on pushes and pull requests. Branch protection
+must require these jobs to make them a merge gate.
 
 ## Credits
 

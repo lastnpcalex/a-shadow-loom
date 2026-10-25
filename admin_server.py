@@ -12,6 +12,7 @@ Usage:
 """
 
 import asyncio
+import contextvars
 import importlib
 import json
 import math
@@ -27,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from asyncio_compat import install_windows_transport_cleanup
+from exo.core.asyncio_compat import install_windows_transport_cleanup
 
 install_windows_transport_cleanup()
 
@@ -36,10 +37,11 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 import uvicorn
 import httpx
 import io
-from managed_extensions import ExtensionError, ExtensionRegistry
-import loom_auth
-import admin_auth
-from acceptance_status import evaluate_acceptance, read_published_report, source_identity
+from exo.extensions.managed_extensions import ExtensionError, ExtensionRegistry
+from exo.web import loom_auth
+from exo.web import admin_auth
+from exo.web import loom_instances
+from exo.validation.acceptance_status import evaluate_acceptance, read_published_report, source_identity
 
 
 def _run_subprocess(cmd, **kwargs):
@@ -52,7 +54,7 @@ def _run_subprocess(cmd, **kwargs):
 # with whatever the operator has saved in config.json. Falls back gracefully
 # if the import fails (admin still works, just without config-driven tuning).
 try:
-    from config import config as _loom_config
+    from exo.core.config import config as _loom_config
 except Exception as _cfg_err:
     print(f"[ADMIN] Could not import Loom config ({_cfg_err}); using env-only defaults")
     _loom_config = None
@@ -101,6 +103,7 @@ INSTANCES = {
     "main": {"port": 3000, "label": "Main Loom", "db": "loom.db"},
     "test": {"port": 3001, "label": "Test Server", "db": "loom_test.db"},
 }
+INSTANCES.update(loom_instances.read_registry())
 
 
 async def _relay_to_main(path: str, *, method: str = "POST", timeout: float = 3.0) -> dict | None:
@@ -407,6 +410,15 @@ def _collect_instance_processes(name: str) -> _InstanceProcessDiscovery:
                 and conn.laddr
                 and int(conn.laddr.port) == port
             ):
+                if INSTANCES[name].get("data_root"):
+                    listener = psutil.Process(conn.pid)
+                    runtime = (Path(__file__).parent / "instance_runtime.py").resolve()
+                    cwd = Path(listener.cwd()).resolve()
+                    commands = {Path(part).resolve() for part in listener.cmdline()
+                                if str(part).endswith("instance_runtime.py")}
+                    if runtime not in commands or cwd != Path(INSTANCES[name]["data_root"]).resolve():
+                        errors.append(f"port {port} belongs to a different service; lifecycle action refused")
+                        continue
                 identity = _process_identity(conn.pid, fail_closed=True)
                 if identity:
                     identities[identity[0]] = identity
@@ -418,13 +430,13 @@ def _collect_instance_processes(name: str) -> _InstanceProcessDiscovery:
 
     try:
         target_db = os.path.normcase(str(_instance_db_path(name)))
-        server_py = os.path.normcase(str((Path(__file__).parent / "server.py").resolve()))
+        server_py = os.path.normcase(str((Path(__file__).parent / ("instance_runtime.py" if INSTANCES[name].get("data_root") else "server.py")).resolve()))
         for proc in psutil.process_iter(["pid", "cmdline", "cwd"]):
             try:
                 cwd = Path(proc.info.get("cwd") or Path(__file__).parent)
                 command_paths = set()
                 for part in proc.info.get("cmdline") or []:
-                    if not str(part).lower().endswith("server.py"):
+                    if not str(part).lower().endswith(("server.py", "instance_runtime.py")):
                         continue
                     candidate = Path(str(part))
                     if not candidate.is_absolute():
@@ -512,6 +524,8 @@ async def _stop_instance_and_verify(name: str) -> dict:
     port = int(INSTANCES[name]["port"])
     captured_handle = _child_procs.get(name)
     discovery = _collect_instance_processes(name)
+    if INSTANCES[name].get("data_root") and not discovery.complete:
+        raise RuntimeError("Named Loom ownership could not be verified: " + "; ".join(discovery.errors))
     identities = list(discovery.identities)
     reachable = False
     try:
@@ -579,12 +593,48 @@ async def _stop_instance_and_verify(name: str) -> dict:
 # the POST still executes but the browser can't read the response, so the UI
 # reported "error contacting admin" for actions that actually succeeded.
 from fastapi.middleware.cors import CORSMiddleware
+
+
+_CORS_REQUEST_HOST = contextvars.ContextVar("admin_cors_request_host", default=None)
+
+
+class InstanceCORSMiddleware(CORSMiddleware):
+    """Admit only Loom instance pages served from the host this request targets."""
+
+    async def __call__(self, scope, receive, send):
+        host = None
+        if scope.get("type") == "http":
+            raw = dict(scope.get("headers") or []).get(b"host", b"").decode("latin-1")
+            from urllib.parse import urlsplit
+            try:
+                host = urlsplit(f"//{raw}").hostname if raw else None
+            except ValueError:
+                host = None
+        token = _CORS_REQUEST_HOST.set(host)
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            _CORS_REQUEST_HOST.reset(token)
+
+    def is_allowed_origin(self, origin):
+        from urllib.parse import urlsplit
+        try:
+            parsed = urlsplit(origin)
+            request_host = _CORS_REQUEST_HOST.get()
+            return (parsed.scheme in {"https", "http"} and bool(parsed.hostname)
+                    and not parsed.username and not parsed.password
+                    # Same host only: a foreign site on an instance port is not Loom.
+                    and request_host is not None
+                    and parsed.hostname.casefold() == request_host.casefold()
+                    and parsed.port in ({int(p) for p in _CORS_PORTS} | {int(i["port"]) for i in INSTANCES.values()}))
+        except ValueError:
+            return False
 # Only Loom instance pages (same host, instance ports) may call the admin API,
 # and they must send the independent Admin cookie (credentials: 'include').
 _CORS_PORTS = sorted({str(info["port"]) for info in INSTANCES.values()}
                      | {os.getenv("LOOM_PORT", "3000")})
 app.add_middleware(
-    CORSMiddleware,
+    InstanceCORSMiddleware,
     allow_origin_regex=rf"^https?://[^/:]+:({'|'.join(_CORS_PORTS)})$",
     allow_credentials=True,
     allow_methods=["*"],
@@ -592,7 +642,7 @@ app.add_middleware(
 )
 # Installed after CORS so it is the outermost layer: network gate first, then
 # independent password + TOTP sessions for every admin route.
-admin_auth.install(app, instance_ports=_CORS_PORTS)
+admin_auth.install(app, instance_ports=lambda: {int(p) for p in _CORS_PORTS} | {i["port"] for i in INSTANCES.values()})
 
 
 async def check_instance(name: str, info: dict) -> dict:
@@ -605,6 +655,7 @@ async def check_instance(name: str, info: dict) -> dict:
         "db": info["db"],
         "status": "offline",
         "pid": None,
+        **({key: info[key] for key in ("data_root", "workspace_root", "enable_braid", "enable_weave", "theme")} if info.get("data_root") else {}),
     }
     # Try HTTPS first (main server uses SSL), then HTTP
     for scheme in ("https", "http"):
@@ -886,95 +937,8 @@ async def api_llama_models():
 
 
 
-COMFYUI_URL = "http://127.0.0.1:8188"
 
-
-@app.post("/tools/comfyui-status")
-async def tool_comfyui_status():
-    """Check if ComfyUI is running and show system/device info."""
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(f"{COMFYUI_URL}/system_stats")
-        if resp.status_code == 200:
-            data = resp.json()
-            lines = ["ComfyUI is RUNNING on port 8188", ""]
-            sys_info = data.get("system", {})
-            if sys_info:
-                lines.append(f"OS: {sys_info.get('os', '?')}")
-                lines.append(f"Python: {sys_info.get('python_version', '?')}")
-                lines.append(f"Embedded Python: {sys_info.get('embedded_python', '?')}")
-            devices = data.get("devices", [])
-            for i, dev in enumerate(devices):
-                lines.append(f"\nDevice {i}: {dev.get('name', '?')}")
-                lines.append(f"  Type: {dev.get('type', '?')}")
-                vram_total = dev.get('vram_total', 0)
-                vram_free = dev.get('vram_free', 0)
-                vram_used = vram_total - vram_free
-                if vram_total:
-                    lines.append(f"  VRAM: {vram_used / 1e9:.1f} / {vram_total / 1e9:.1f} GB used")
-                torch_vram = dev.get('torch_vram_total', 0)
-                torch_free = dev.get('torch_vram_free', 0)
-                if torch_vram:
-                    lines.append(f"  Torch VRAM: {(torch_vram - torch_free) / 1e9:.1f} / {torch_vram / 1e9:.1f} GB used")
-            return JSONResponse({"status": "ok", "output": "\n".join(lines)})
-        else:
-            return JSONResponse({"status": "error", "output": f"ComfyUI responded with status {resp.status_code}"})
-    except httpx.ConnectError:
-        return JSONResponse({"status": "ok", "output": "ComfyUI is NOT running (port 8188 not responding)"})
-    except Exception as e:
-        return JSONResponse({"status": "error", "output": f"Error checking ComfyUI: {e}"})
-
-
-@app.post("/tools/comfyui-free")
-async def tool_comfyui_free():
-    """Free ComfyUI VRAM by unloading models and freeing memory."""
-    lines = []
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            # Get before stats
-            try:
-                before = await client.get(f"{COMFYUI_URL}/system_stats")
-                if before.status_code == 200:
-                    devs = before.json().get("devices", [])
-                    for dev in devs:
-                        vt = dev.get("vram_total", 0)
-                        vf = dev.get("vram_free", 0)
-                        if vt:
-                            lines.append(f"Before: {(vt - vf) / 1e9:.1f} / {vt / 1e9:.1f} GB VRAM used")
-            except Exception:
-                pass
-
-            # Call /free to unload models and free memory
-            resp = await client.post(
-                f"{COMFYUI_URL}/free",
-                json={"unload_models": True, "free_memory": True},
-            )
-            if resp.status_code == 200:
-                lines.append("Sent free request (unload_models + free_memory)")
-            else:
-                lines.append(f"Free request returned status {resp.status_code}")
-
-            # Get after stats
-            try:
-                after = await client.get(f"{COMFYUI_URL}/system_stats")
-                if after.status_code == 200:
-                    devs = after.json().get("devices", [])
-                    for dev in devs:
-                        vt = dev.get("vram_total", 0)
-                        vf = dev.get("vram_free", 0)
-                        if vt:
-                            lines.append(f"After:  {(vt - vf) / 1e9:.1f} / {vt / 1e9:.1f} GB VRAM used")
-            except Exception:
-                pass
-        return JSONResponse({"status": "ok", "output": "\n".join(lines)})
-
-    except httpx.ConnectError:
-        return JSONResponse({"status": "error", "output": "ComfyUI is not running (port 8188 not responding)"})
-    except Exception as e:
-        return JSONResponse({"status": "error", "output": f"Error: {e}"})
-
-
-# ── Llama Server / ComfyUI process control ────────────────────────────────────
+# ── Llama Server process control ──────────────────────────────────────────────
 # Tracked launches go in _child_procs under fixed keys so stop knows which
 # proc to kill if we started it. Stop also taskkills by image name as a
 # fallback (covers desktop-app-launched / pre-existing instances).
@@ -985,15 +949,6 @@ LLAMA_SERVER_EXE = os.getenv(
 )
 LLAMA_MODELS_DIR = os.getenv("LLAMA_MODELS_DIR", r"C:\LlamaServer\models")
 LLAMA_PORT = 11434
-
-COMFYUI_LAUNCH_CMD = os.getenv(
-    "COMFYUI_LAUNCH_CMD",
-    "py -3.12 main.py --listen --use-pytorch-cross-attention",
-)
-COMFYUI_LAUNCH_CWD = os.getenv(
-    "COMFYUI_LAUNCH_CWD",
-    r"C:\ComfyUI2\ComfyUI",
-)
 
 
 # ── Per-model configuration ────────────────────────────────────────────────
@@ -1172,8 +1127,6 @@ def _spawn_detached(cmd: str, cwd: str | None = None, log_name: str | None = Non
     if log_name is None:
         if "llama-server" in cmd.lower():
             log_name = "llama_admin.log"
-        elif "comfyui" in cmd.lower() or "comfy" in cmd.lower():
-            log_name = "comfyui_admin.log"
 
     log_dir = Path(__file__).parent
     if log_name:
@@ -1385,7 +1338,7 @@ async def tool_llama_unload():
 
     llama-server loads the GGUF at process startup, so the reliable unload path
     is to terminate the process. This endpoint exists as a clearer dashboard
-    action for temporarily handing the GPU to ComfyUI.
+    action for temporarily handing the GPU to another workload.
     """
     response = await tool_llama_stop()
     payload = json.loads(response.body.decode("utf-8"))
@@ -2010,31 +1963,6 @@ async def api_memory_services():
         "gpu_unattributed_mb": dream_summary.get("device_unattributed_mb", 0),
     })
 
-    comfy_up = False
-    comfy_gpu_mb = 0
-    try:
-        async with httpx.AsyncClient(timeout=2.0) as client:
-            r = await client.get(f"{COMFYUI_URL}/system_stats")
-        if r.status_code == 200:
-            comfy_up = True
-            for dev in r.json().get("devices", []):
-                if isinstance(dev, dict):
-                    comfy_gpu_mb += max(0, int(dev.get("vram_total", 0)) - int(dev.get("vram_free", 0)))
-            comfy_gpu_mb = int(comfy_gpu_mb / 1048576)
-    except Exception:
-        pass
-    comfy_pids = await asyncio.to_thread(_pids_by_signature, "comfyui", "main.py")
-    services.append({
-        "key": "comfy",
-        "state": "ready" if comfy_up else "off",
-        "loaded": [],
-        "pids": comfy_pids,
-        "gpu_mb": comfy_gpu_mb,
-        "active_ram_mb": await asyncio.to_thread(_working_set_for_pids, comfy_pids),
-        "reserved_ram_mb": 0,
-        "cache_mb": 0,
-        "release_action": "Unload stops ComfyUI.",
-    })
 
     return JSONResponse({"services": services})
 
@@ -2136,156 +2064,6 @@ async def tool_dream_status():
         f"Idle: {idle_secs}s (auto-unload after {(_loom_config.dream_idle_timeout_min if _loom_config else 10)} min)",
     ])
     return JSONResponse({"status": "ok", "output": "\n".join(lines)})
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-@app.post("/tools/comfyui-start")
-async def tool_comfyui_start():
-    """Launch ComfyUI if not already running."""
-    try:
-        async with httpx.AsyncClient(timeout=2.0) as client:
-            r = await client.get(f"{COMFYUI_URL}/system_stats")
-            if r.status_code == 200:
-                return JSONResponse({"status": "ok", "output": "ComfyUI is already running on :8188"})
-    except Exception:
-        pass
-    try:
-        proc = _spawn_detached(COMFYUI_LAUNCH_CMD, cwd=COMFYUI_LAUNCH_CWD, log_name="comfyui_admin.log")
-        _child_procs["comfyui"] = proc
-        # Wait briefly for it to become reachable (ComfyUI cold-starts can be slow)
-        for i in range(30):
-            await asyncio.sleep(1)
-            try:
-                async with httpx.AsyncClient(timeout=2.0) as client:
-                    r = await client.get(f"{COMFYUI_URL}/system_stats")
-                    if r.status_code == 200:
-                        return JSONResponse({
-                            "status": "ok",
-                            "output": f"ComfyUI launched and ready after {i+1}s (PID {proc.pid}).",
-                        })
-            except Exception:
-                continue
-        return JSONResponse({
-            "status": "ok",
-            "output": f"ComfyUI launched (PID {proc.pid}) but not responding after 30s. Cold-start may need more time — try ComfyUI Status in a moment.",
-        })
-    except Exception as e:
-        return JSONResponse({
-            "status": "error",
-            "output": f"Failed to launch ComfyUI: {e}\n\nCommand: {COMFYUI_LAUNCH_CMD}\nCWD: {COMFYUI_LAUNCH_CWD}\nSet env COMFYUI_LAUNCH_CMD or COMFYUI_LAUNCH_CWD to override.",
-        })
-
-
-@app.post("/tools/comfyui-stop")
-async def tool_comfyui_stop():
-    """Kill ComfyUI: terminate tracked proc + taskkill any python.exe in the
-    portable ComfyUI directory tree (matches by command-line). Falls back to
-    just terminating the tracked handle if WMIC isn't available."""
-    lines = []
-    proc = _child_procs.pop("comfyui", None)
-    if proc and proc.poll() is None:
-        try:
-            proc.terminate()
-            lines.append(f"Terminated tracked ComfyUI proc (PID {proc.pid}).")
-        except Exception as e:
-            lines.append(f"Failed to terminate tracked proc: {e}")
-    # Best-effort: kill main.py-launched python.exe (covers portable .bat).
-    # wmic.exe was removed in modern Windows 11 — use PowerShell instead.
-    try:
-        ps_script = (
-            "$procs = Get-CimInstance Win32_Process -Filter \"Name LIKE 'python%'\" | "
-            "Where-Object { $_.CommandLine -like '*main.py*--listen*' }; "
-            "if ($procs) { foreach ($p in $procs) { Stop-Process -Id $p.ProcessId -Force; "
-            "Write-Output (\"Killed PID \" + $p.ProcessId) } } "
-            "else { Write-Output 'no-match' }"
-        )
-        r = _run_subprocess(
-            ["powershell", "-NoProfile", "-Command", ps_script],
-            capture_output=True, text=True, timeout=15,
-        )
-        out = (r.stdout or r.stderr or "").strip()
-        if out and out != "no-match":
-            lines.append(out[:500])
-        elif out == "no-match":
-            lines.append("No untracked ComfyUI python.exe found.")
-    except Exception as e:
-        lines.append(f"PowerShell fallback failed: {e}")
-    return JSONResponse({"status": "ok", "output": "\n".join(lines) or "No ComfyUI processes found."})
-
-
-@app.get("/tools/comfyui-log")
-async def tool_comfyui_log(lines: int = 80):
-    """Return the last N lines of comfyui_admin.log, plus diagnostics."""
-    log_dir = Path(__file__).parent
-    log_path = log_dir / "comfyui_admin.log"
-    out = [
-        f"Log path:    {log_path}",
-        f"Log exists:  {log_path.exists()}",
-        f"Launch cmd:  {COMFYUI_LAUNCH_CMD}",
-        f"Launch cwd:  {COMFYUI_LAUNCH_CWD}",
-        f"CWD exists:  {Path(COMFYUI_LAUNCH_CWD).exists()}",
-        f"Tracked proc: {_child_procs.get('comfyui')}",
-        "",
-    ]
-    proc = _child_procs.get("comfyui")
-    if proc:
-        out.append(f"Process poll: {proc.poll()} (None = still running)")
-    if log_path.exists():
-        try:
-            text = log_path.read_text(encoding="utf-8", errors="replace")
-            tail = "\n".join(text.splitlines()[-lines:])
-            out.append(f"=== last {lines} lines ===")
-            out.append(tail)
-        except Exception as e:
-            out.append(f"Failed to read log: {e}")
-    return JSONResponse({"status": "ok", "output": "\n".join(out)})
-
-
-@app.post("/tools/comfyui-fix-deps")
-async def tool_comfyui_fix_deps():
-    """Run pip upgrade for huggingface-hub and transformers in the ComfyUI Python env."""
-    try:
-        r = await asyncio.to_thread(
-            _run_subprocess,
-            ["py", "-3.12", "-m", "pip", "install", "huggingface-hub>=0.34.0", "transformers", "-U"],
-            capture_output=True, text=True, timeout=180, cwd=COMFYUI_LAUNCH_CWD,
-        )
-        out = (r.stdout or "") + (r.stderr or "")
-        status = "ok" if r.returncode == 0 else "error"
-        return JSONResponse({"status": status, "output": out.strip() or f"exit {r.returncode}"})
-    except Exception as e:
-        return JSONResponse({"status": "error", "output": str(e)})
 
 
 @app.post("/tools/disk-usage")
@@ -2766,13 +2544,23 @@ async def api_extension_unregister(extension_id: str):
             return JSONResponse({"error": str(exc)}, status_code=409)
 
 
+_EXTENSION_ACTIONS = {
+    "start": "start",
+    "stop": "stop",
+    "update": "update",
+    "start-dashboard": "start_dashboard",
+    "stop-dashboard": "stop_dashboard",
+}
+
+
 @app.post("/api/extensions/{extension_id}/{action}")
 async def api_extension_action(extension_id: str, action: str):
-    if action not in {"start", "stop", "update"}:
+    method_name = _EXTENSION_ACTIONS.get(action)
+    if not method_name:
         return JSONResponse({"error": "Unknown extension action"}, status_code=404)
     async with _extension_lock(extension_id):
         try:
-            result = await asyncio.to_thread(getattr(_extension_registry, action), extension_id)
+            result = await asyncio.to_thread(getattr(_extension_registry, method_name), extension_id)
             return JSONResponse({"result": result})
         except ExtensionError as exc:
             return JSONResponse({"error": str(exc)}, status_code=409)
@@ -2788,12 +2576,79 @@ async def api_meta():
     return JSONResponse({
         "admin_port": ADMIN_PORT,
         "llama_port": _get_llama_port(),
-        
-        "comfy_port": 8188,
         "main_port": INSTANCES["main"]["port"],
         "test_port": INSTANCES["test"]["port"],
         "ttyd": {"port": TTYD_PORT, "host": TTYD_HOST, "ssl": bool(cert)},
     })
+
+
+@app.get("/api/instances/options")
+async def api_instance_options():
+    ports = await asyncio.to_thread(_extension_registry.inspect_ports)
+    used = _reserved_instance_ports()
+    return JSONResponse({"available_ports": [p for p in ports["available_ports"] if p not in used],
+                         "registry_errors": ports["registry_errors"]})
+
+
+def _sync_instances():
+    """Sync in-memory INSTANCES with the on-disk registry so that background
+    or asynchronous additions/modifications are immediately reflected."""
+    try:
+        registered = loom_instances.read_registry()
+        for name, info in registered.items():
+            if name not in INSTANCES:
+                INSTANCES[name] = info
+            else:
+                for k in ("label", "port", "theme", "enable_braid", "enable_weave", "data_root", "workspace_root", "db"):
+                    if k in info:
+                        INSTANCES[name][k] = info[k]
+        for name in list(INSTANCES.keys()):
+            if name not in ("main", "test") and name not in registered:
+                del INSTANCES[name]
+    except Exception:
+        pass
+
+
+def _reserved_instance_ports():
+    _sync_instances()
+    return {info["port"] for info in INSTANCES.values()} | {
+        ADMIN_PORT, _get_llama_port(), TTYD_PORT, _dream_port()}
+
+
+@app.post("/api/instances")
+async def api_add_instance(data: dict = Body(...)):
+    try:
+        port = data.get("port")
+        if type(port) is not int or not 1024 <= port <= 65535:
+            raise ValueError("Choose a port between 1024 and 65535")
+        ports = await asyncio.to_thread(_extension_registry.inspect_ports, [port])
+        if port not in ports["available_ports"]:
+            raise ValueError("Port is occupied, claimed by an extension, or could not be verified")
+        task = asyncio.create_task(
+            asyncio.to_thread(loom_instances.create_instance, data,
+                occupied_ports=_reserved_instance_ports())
+        )
+        try:
+            name, info = await asyncio.shield(task)
+            INSTANCES[name] = info
+            return JSONResponse({"name": name, **info}, status_code=201)
+        except asyncio.CancelledError:
+            task.add_done_callback(lambda t: _sync_instances() if not t.cancelled() and not t.exception() else None)
+            raise
+    except (ValueError, OSError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+
+@app.put("/api/instances/{name}")
+async def api_edit_instance(name: str, data: dict = Body(...)):
+    if name in {"main", "test"}:
+        return JSONResponse({"error": "Main and Test retain their built-in identities"}, status_code=400)
+    try:
+        info = await asyncio.to_thread(loom_instances.update_instance, name, data)
+        INSTANCES[name] = info
+        return JSONResponse({"name": name, **info})
+    except (ValueError, OSError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
 
 
 @app.get("/api/ports-status")
@@ -2803,8 +2658,6 @@ async def api_ports_status():
         "main": INSTANCES["main"]["port"],
         "test": INSTANCES["test"]["port"],
         "llama": _get_llama_port(),
-        
-        "comfy": 8188,
         "ttyd": TTYD_PORT,
         "dream": _dream_port(),
     }
@@ -2910,6 +2763,7 @@ async def api_admin_status():
 
 @app.get("/api/status")
 async def api_status():
+    _sync_instances()
     statuses = await asyncio.gather(
         *[check_instance(name, info) for name, info in INSTANCES.items()]
     )
@@ -3127,13 +2981,13 @@ _machine_settings_lock = asyncio.Lock()
 
 @app.get("/api/visual-settings")
 async def api_visual_settings():
-    from visual_settings import load, schema
+    from exo.web.visual_settings import load, schema
     return JSONResponse({"values":load(),"fields":schema(),"main_port":_main_port()},headers={"Cache-Control":"no-store"})
 
 
 @app.post("/api/visual-settings")
 async def api_save_visual_settings(data: dict):
-    from visual_settings import save
+    from exo.web.visual_settings import save
     try:
         return {"values":save(data)}
     except ValueError as error:
@@ -3142,7 +2996,7 @@ async def api_save_visual_settings(data: dict):
 
 @app.get("/api/machine-settings")
 async def api_machine_settings():
-    from machine_settings import FIELDS, TUNING_FIELDS, schema
+    from exo.core.machine_settings import FIELDS, TUNING_FIELDS, schema
     port = _main_port()
     if not port:
         return JSONResponse({"error": "Main EXO is not configured."}, status_code=503)
@@ -3162,7 +3016,7 @@ async def api_machine_settings():
 
 @app.post("/api/machine-settings")
 async def api_save_machine_settings(data: dict):
-    from machine_settings import FIELDS, TUNING_FIELDS, validate
+    from exo.core.machine_settings import FIELDS, TUNING_FIELDS, validate
     port = _main_port()
     if not port:
         return JSONResponse({"error": "Main EXO is not configured."}, status_code=503)
@@ -3344,7 +3198,8 @@ async def _supervision_snapshot(name: str, info: dict) -> dict:
                     "scheme": scheme, "available": True,
                     "generations": data["generations"], "permissions": data["permissions"],
                     # Missing history from an older main is not an empty inbox.
-                    "landed": data.get("landed"), "landed_limit": data.get("landed_limit")}
+                    "landed": data.get("landed"), "landed_limit": data.get("landed_limit"),
+                    "child_history": data.get("child_history")}
         except (httpx.HTTPError, ValueError):
             continue
     _supervision_schemes.pop(name, None)
@@ -3399,6 +3254,21 @@ async def api_supervision_kill(instance: str, draft_id: int, request: Request):
     # Include relay/DB overhead; a timeout is ambiguous and is never replayed.
     return await _supervision_action(instance, f"/api/generations/{draft_id}/kill", request,
                                      timeout=35.0)
+
+
+@app.post("/api/supervision/{instance}/agent-runs/{run_id}/{action}")
+async def api_supervision_child_action(instance: str, run_id: str, action: str, request: Request, payload: dict | None = Body(None)):
+    if not _supervision_browser_authorized(request):
+        return JSONResponse({"detail": "Same-origin admin action required"}, status_code=403)
+    if action not in ("cancel", "resume"):
+        return JSONResponse({"detail": f"Invalid action: {action}"}, status_code=400)
+    return await _supervision_action(
+        instance,
+        f"/api/admin/agent-runs/{quote(run_id.removeprefix('agent:'), safe='')}/{action}",
+        request,
+        payload if payload is not None else {},
+        timeout=35.0 if action == "cancel" else 10.0,
+    )
 
 
 @app.post("/api/generations-proxy/{draft_msg_id}/kill")
@@ -3574,12 +3444,21 @@ async def _start_instance_locked(name: str) -> JSONResponse:
     env = os.environ.copy()
     env["LOOM_PORT"] = str(port)
     env["LOOM_DB"] = info["db"]
+    if info.get("data_root"):
+        claims = await asyncio.to_thread(_extension_registry.inspect_ports, [port])
+        if port not in claims["available_ports"]:
+            return JSONResponse({"error": "Instance port is unavailable or claimed by an extension"}, status_code=409)
+        env = loom_instances.launch_environment(name, info, env, relay_key=loom_auth.secret_file())
 
     # Determine the server.py path — for test, use worktree if available
     server_dir = Path(__file__).parent
     server_py = server_dir / "server.py"
+    if info.get("data_root"):
+        server_py = server_dir / "instance_runtime.py"
 
     log_file = server_dir / f"{name}_server.log"
+    if info.get("data_root"):
+        log_file = Path(info["data_root"]) / "logs" / "server.log"
     log_handle = open(log_file, "a")
     proc = subprocess.Popen(
         [sys.executable, str(server_py)],
@@ -3589,12 +3468,14 @@ async def _start_instance_locked(name: str) -> JSONResponse:
         stderr=log_handle,
         creationflags=0x08000000 | 0x00000200, # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
     )
+    # The child holds its own inherited handle; keeping Admin's copy open
+    # locked the log on Windows until Admin exited.
+    log_handle.close()
     _child_procs[name] = proc
 
     # Verify the process didn't crash immediately
     await asyncio.sleep(2)
     if proc.poll() is not None:
-        log_handle.close()
         return JSONResponse(
             {"error": f"{name} crashed on startup (exit code {proc.returncode}). Check {log_file.name}"},
             status_code=500,

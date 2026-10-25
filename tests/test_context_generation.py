@@ -1,9 +1,9 @@
 """Regression tests for branch-scoped local generation context."""
 
-import database as db
-import context_manager
-from context_manager import get_context_for_generation
-from prompt_engine import assemble_prompt
+from exo.core import database as db
+from exo.context import context_manager
+from exo.context.context_manager import get_context_for_generation
+from exo.roleplay.prompt_engine import assemble_prompt
 
 
 async def test_explicit_leaf_context_ignores_stale_active_branch():
@@ -48,7 +48,7 @@ async def test_assembled_prompt_keeps_system_role_at_start_only():
     assert [m["role"] for m in messages] == ["system", "user", "assistant"]
 
 
-async def test_explicit_leaf_context_still_uses_compacted_summary():
+async def test_legacy_summary_cannot_authorize_silently_dropping_history():
     conv = await db.create_conversation("Compacted branch")
     root = await db.add_message(conv["id"], "user", "root " * 300)
     current = root
@@ -78,8 +78,8 @@ async def test_explicit_leaf_context_still_uses_compacted_summary():
         context_manager.config.max_context_tokens = original_budget
         context_manager.config.verbatim_window = original_window
 
-    assert context["was_compactified"] is True
-    assert context["summary"] == "Saved compact summary"
+    assert context["was_compactified"] is False
+    assert context["summary"] is None
     assert [m["id"] for m in context["verbatim_messages"]] == [
-        m["id"] for m in branch[-3:]
+        m["id"] for m in branch
     ]

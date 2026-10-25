@@ -25,7 +25,9 @@ import pytest
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 # app-sync-conflict.js is an OneDrive-sync artifact, not the live file — excluded.
-UI_JS_FILES = [STATIC_DIR / "app.js", STATIC_DIR / "chat.js"]
+UI_JS_FILES = [STATIC_DIR / "app.js", STATIC_DIR / "chat.js",
+               *sorted((STATIC_DIR / "ui").glob("*.js")),
+               *sorted((STATIC_DIR / "chat").glob("*.js"))]
 
 # A line is a "CC-family whitelist" if it mentions both claude and gemini mode
 # literals. The umans-eligible set is the same CC family the server rewrites to.

@@ -1,5 +1,7 @@
 """Static UI invariants for tree-level branch sends."""
 
+from tests.frontend_source import read_frontend_source
+
 import re
 from pathlib import Path
 
@@ -8,8 +10,8 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def test_tree_view_composer_creates_a_server_owned_root_thread():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
 
     tree_view = re.search(
         r"else if \(view === 'tree'\) \{(?P<body>.*?)\n\s*\} else if \(view === 'chat'\)",
@@ -33,7 +35,7 @@ def test_tree_view_composer_creates_a_server_owned_root_thread():
 
 
 def test_new_thread_send_has_explicit_root_topology():
-    source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    source = read_frontend_source(REPO / 'static' / 'chat.js')
 
     assert "let isNewRootThread = isNewConversationThread(sendConvId)" in source
     assert "send_intent: isNewRootThread ? 'new_thread' : 'continue'" in source
@@ -44,7 +46,7 @@ def test_new_thread_send_has_explicit_root_topology():
 
 
 def test_chat_send_uses_visible_leaf_as_parent():
-    source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    source = read_frontend_source(REPO / 'static' / 'chat.js')
     assert "const visibleLeafAtStart = _currentVisibleLeafId()" in source
     assert "targetParentId = visibleLeafAtStart || null" in source
     assert "await _messageTopologyContract(" in source
@@ -56,8 +58,8 @@ def test_chat_send_uses_visible_leaf_as_parent():
 
 
 def test_composer_and_send_route_are_bound_to_the_exact_viewport():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
     send_body = re.search(
         r"async function sendMessage\(\) \{(?P<body>.*?)\n\}\n\nasync function cancelQueuedMessage",
         chat_source,
@@ -77,9 +79,9 @@ def test_composer_and_send_route_are_bound_to_the_exact_viewport():
 
 
 def test_queued_message_follows_running_assistant_instead_of_branching():
-    source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    source = read_frontend_source(REPO / 'static' / 'chat.js')
     server_source = (REPO / "server.py").read_text(encoding="utf-8")
-    database_source = (REPO / "database.py").read_text(encoding="utf-8")
+    database_source = (REPO / 'exo/core/database.py').read_text(encoding="utf-8")
 
     assert "function _activeQueueParentId()" in source
     assert "State._followingDraftMsgId" in source
@@ -103,7 +105,7 @@ def test_queued_message_follows_running_assistant_instead_of_branching():
 
 
 def test_conversation_load_always_releases_blocking_overlay():
-    source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    source = read_frontend_source(REPO / 'static' / 'app.js')
     start = source.index("async function loadConversation(")
     end = source.index("async function createConversation()", start)
     body = source[start:end]
@@ -120,7 +122,7 @@ def test_parallel_ws_generate_requires_explicit_parent():
 
 
 def test_stale_manual_generate_preserves_exact_route_across_reconnect():
-    source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    source = read_frontend_source(REPO / 'static' / 'chat.js')
     match = re.search(r"function _triggerParallelGenerate\(.*?(?P<body>\{.*?)\n\}\n", source, re.S)
     assert match, "acknowledged generation launch function not found"
     body = match.group("body")
@@ -145,7 +147,7 @@ def test_tree_keeps_run_control_without_obsolete_prompt_button():
 
 def test_chat_layout_keeps_composer_and_latest_control_aligned():
     source = (REPO / "static" / "style.css").read_text(encoding="utf-8")
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
 
     assert "#view-chat {\n    flex-direction: column;\n    position: relative;" in source
     assert "left: 50%;" in source
@@ -158,8 +160,8 @@ def test_chat_layout_keeps_composer_and_latest_control_aligned():
 
 def test_large_tree_refreshes_are_single_flight_and_initial_data_is_marked_fresh():
     tree_source = (REPO / "static" / "tree.js").read_text(encoding="utf-8")
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
 
     assert "treeFetchConvId: null" in tree_source
     assert "TREE.treeFetchConvId === convId" in tree_source
@@ -170,7 +172,7 @@ def test_large_tree_refreshes_are_single_flight_and_initial_data_is_marked_fresh
 
 
 def test_tree_run_uses_exact_branch_snapshot_for_stream_parent():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
 
     assert "async function switchToBranch(leafId, scrollToMsgId, options = {})" in chat_source
     assert "options.exact" in chat_source
@@ -181,7 +183,7 @@ def test_tree_run_uses_exact_branch_snapshot_for_stream_parent():
 
 def test_branch_path_bar_navigates_exactly_and_loads_conversation_scoped_pins():
     index_source = (REPO / "static" / "index.html").read_text(encoding="utf-8")
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
 
     assert 'id="branch-path-input"' in index_source
     assert 'id="btn-pin-current-branch"' in index_source
@@ -193,7 +195,7 @@ def test_branch_path_bar_navigates_exactly_and_loads_conversation_scoped_pins():
 
 
 def test_pinning_live_draft_refreshes_branch_path_map_before_rendering():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
 
     assert "async function refreshBranchPinPath(messageId)" in app_source
     assert "await API.get(`/api/conversations/${convId}/tree`)" in app_source
@@ -202,7 +204,7 @@ def test_pinning_live_draft_refreshes_branch_path_map_before_rendering():
 
 
 def test_copied_root_breadcrumb_keeps_its_resolvable_computed_label():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
 
     assert "label: rootLabel, displayLabel: 'root'" in app_source
     assert "const fullPath = messageBranchPath(lastMsg.id)" in app_source
@@ -216,7 +218,7 @@ def test_tree_delete_confirm_uses_loom_modal():
 
 
 def test_main_ui_uses_loom_confirm_instead_of_native_confirm():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
     tree_source = (REPO / "static" / "tree.js").read_text(encoding="utf-8")
 
     assert "function showLoomConfirm" in app_source
@@ -226,7 +228,7 @@ def test_main_ui_uses_loom_confirm_instead_of_native_confirm():
 
 def test_parallel_agents_same_checkout_ui_is_explicit():
     index_source = (REPO / "static" / "index.html").read_text(encoding="utf-8")
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
 
     assert 'id="parallel-agents-enabled"' in index_source
     assert 'id="cfg-parallel-agents-enabled"' in index_source
@@ -235,8 +237,8 @@ def test_parallel_agents_same_checkout_ui_is_explicit():
 
 
 def test_parallel_branch_loading_keeps_an_exact_window_cursor():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
 
     assert "sessionStorage.setItem(_tabBranchKey(convId), String(leafId))" in app_source
     assert "if (remembered) return remembered" in app_source
@@ -249,7 +251,7 @@ def test_parallel_branch_loading_keeps_an_exact_window_cursor():
 
 
 def test_parallel_reconnect_uses_only_server_authorized_snapshot_content():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
 
     assert "Object.prototype.hasOwnProperty.call(s, 'full_text')" in chat_source
     assert "if (snap.run_id) {" in chat_source
@@ -259,7 +261,7 @@ def test_parallel_reconnect_uses_only_server_authorized_snapshot_content():
 
 
 def test_parallel_stream_ownership_never_uses_visible_leaf_as_authority():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
 
     assert "const windowOwnership = _generationWindowOwnership(data)" in chat_source
     assert "data.type === 'stream_start' || data.type === 'generation_preparing'" in chat_source
@@ -270,7 +272,7 @@ def test_parallel_stream_ownership_never_uses_visible_leaf_as_authority():
 
 
 def test_parallel_generation_events_are_scoped_to_exact_run_subscriptions():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
     server_source = (REPO / "server.py").read_text(encoding="utf-8")
 
     assert "const _loomClientInstanceId" in chat_source
@@ -292,7 +294,7 @@ def test_parallel_generation_events_are_scoped_to_exact_run_subscriptions():
 
 
 def test_search_ignores_stale_async_results():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
     tree_source = (REPO / "static" / "tree.js").read_text(encoding="utf-8")
 
     assert "let _homeSearchRequestSeq = 0" in app_source
@@ -302,7 +304,7 @@ def test_search_ignores_stale_async_results():
 
 
 def test_conversations_can_open_in_independent_addressable_windows():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
 
     assert 'class="char-action-btn conv-window-btn"' in app_source
     assert "conversationWindowUrl(conv.id, { newThread: parallelAgents })" in app_source
@@ -320,8 +322,8 @@ def test_conversations_can_open_in_independent_addressable_windows():
 
 
 def test_new_thread_cursor_survives_reconnect_without_following_global_active_branch():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
     index_source = (REPO / "static" / "index.html").read_text(encoding="utf-8")
 
     assert 'id="btn-new-thread"' in index_source
@@ -334,8 +336,8 @@ def test_new_thread_cursor_survives_reconnect_without_following_global_active_br
 
 
 def test_new_thread_cursor_invalidates_stale_conversation_and_branch_loads():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
 
     assert "let _conversationLoadRequestSeq = 0" in app_source
     assert "const requestSeq = ++_conversationLoadRequestSeq" in app_source
@@ -348,7 +350,7 @@ def test_new_thread_cursor_invalidates_stale_conversation_and_branch_loads():
 
 
 def test_parallel_stream_finalization_remembers_assistant_draft():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
 
     assert "rememberConversationLeaf(State.currentConvId, data.draft_msg_id)" in chat_source
     assert "rememberConversationLeaf(State.currentConvId, snap.draft_msg_id)" not in chat_source
@@ -358,7 +360,7 @@ def test_parallel_stream_finalization_remembers_assistant_draft():
 
 
 def test_parallel_permission_prompts_are_generation_scoped():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
 
     assert "'permission_request', 'generation_idle'" in chat_source
     assert "function _permissionBelongsToVisibleBranch(data)" in chat_source
@@ -375,7 +377,7 @@ def test_parallel_permission_prompts_are_generation_scoped():
 
 
 def test_parallel_cancel_is_generation_scoped():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
 
     assert "const genId = State._followingGenId ?? _pendingLaunch?.genId" in chat_source
     assert "if (genId != null) msg.gen_id = genId" in chat_source
@@ -386,7 +388,7 @@ def test_parallel_cancel_is_generation_scoped():
 
 
 def test_cancel_and_interrupt_have_distinct_controls_and_events():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
 
     assert "const action = disposition === 'interrupt' ? 'interrupt' : 'cancel'" in chat_source
     assert "function interruptGeneration()" in chat_source
@@ -398,7 +400,7 @@ def test_cancel_and_interrupt_have_distinct_controls_and_events():
 
 
 def test_turn_preparation_is_inline_cancellable_and_visible_in_the_browser_tab():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
     index_source = (REPO / "static" / "index.html").read_text(encoding="utf-8")
 
     assert "case 'generation_preparing':" in chat_source
@@ -407,7 +409,7 @@ def test_turn_preparation_is_inline_cancellable_and_visible_in_the_browser_tab()
     assert "_pendingLaunch?.genId" in chat_source
     assert "Cancel launch" in chat_source
     assert "conversationTitle ? `EXO: ${conversationTitle}` : 'EX umbra Omnia'" in chat_source
-    assert "document.title = base;" in chat_source
+    assert "document.title = State.config?.instance ? `${State.config.instance.label} · ${base}` : base;" in chat_source
     assert "document.title = `${glyph} ${base}`" not in chat_source
     assert "setBrowserTabState('permission')" in chat_source
     assert "setBrowserTabState('done')" in chat_source
@@ -420,7 +422,7 @@ def test_turn_preparation_is_inline_cancellable_and_visible_in_the_browser_tab()
 
 
 def test_nonempty_thinking_clears_waiting_for_first_token():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
     start = chat_source.index("case 'thinking_chunk':")
     end = chat_source.index("case 'usage':", start)
     thinking_case = chat_source[start:end]
@@ -430,7 +432,7 @@ def test_nonempty_thinking_clears_waiting_for_first_token():
 
 
 def test_clotho_pre_output_status_transitions_to_looming():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
     style_source = (REPO / "static" / "style.css").read_text(encoding="utf-8")
     index_source = (REPO / "static" / "index.html").read_text(encoding="utf-8")
 
@@ -465,7 +467,7 @@ def test_clotho_pre_output_status_transitions_to_looming():
 
 
 def test_parallel_activity_tray_uses_exact_branches_without_stream_subscription():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
     style_source = (REPO / "static" / "style.css").read_text(encoding="utf-8")
     index_source = (REPO / "static" / "index.html").read_text(encoding="utf-8")
 
@@ -487,7 +489,7 @@ def test_parallel_activity_tray_uses_exact_branches_without_stream_subscription(
 
 
 def test_subagent_manager_is_a_compact_composer_popover_not_a_chat_row():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
     style_source = (REPO / "static" / "style.css").read_text(encoding="utf-8")
     index_source = (REPO / "static" / "index.html").read_text(encoding="utf-8")
 
@@ -518,7 +520,7 @@ def test_subagent_manager_is_a_compact_composer_popover_not_a_chat_row():
 
 
 def test_true_mobile_turn_controls_and_keyboard_viewport_are_additive():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
     style_source = (REPO / "static" / "style.css").read_text(encoding="utf-8")
     index_source = (REPO / "static" / "index.html").read_text(encoding="utf-8")
 

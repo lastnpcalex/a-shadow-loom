@@ -1,6 +1,6 @@
 """Isolation guarantees for the run-scoped WebSocket event bus."""
 
-from event_router import (
+from exo.runtime.event_router import (
     EventSequencer,
     LoomEventEnvelope,
     SubscriptionRouter,
@@ -162,7 +162,7 @@ async def test_server_send_does_not_cross_windows_or_conversations(tmp_database)
 
 
 async def test_server_child_event_reaches_prefixed_reconnect_subscription(tmp_database):
-    import database as db
+    from exo.core import database as db
     import server
 
     class WebSocket:

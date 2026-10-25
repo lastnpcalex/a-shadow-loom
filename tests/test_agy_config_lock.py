@@ -2,7 +2,7 @@
 
 import asyncio
 
-import gemini_client
+from exo.providers import gemini_client
 
 
 class _SilentProc:

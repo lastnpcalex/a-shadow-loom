@@ -63,11 +63,14 @@ def test_missing_or_broken_result_does_not_pass(tmp_path):
 
 
 def test_runner_does_not_inherit_live_scope_or_subscription_opt_in(monkeypatch):
-    for name in ("LOOM_DB", "LOOM_AGENT_RUN_ID", "LOOM_PERMISSION_SCOPE", "LOOM_PORT", "PYTEST_ADDOPTS",
+    protected = ("LOOM_DB", "LOOM_AGENT_RUN_ID", "LOOM_PERMISSION_SCOPE", "LOOM_PORT", "PYTEST_ADDOPTS",
+                 "LOOM_OPERATOR_MODE", "LOOM_INSTANCE_ID", "LOOM_DATA_ROOT", "LOOM_WORKSPACE_ROOT",
+                 "LOOM_INSTANCE_REGISTRY", "LOOM_MACHINE_RELAY_KEY", "LOOM_HISTORY_TOKEN")
+    for name in (*protected,
                  "LOOM_RUN_NATIVE_CLAUDE_SUBSCRIPTION_TEST", "LOOM_RUN_LIVE_CODEX_PERMISSION_TEST"):
         monkeypatch.setenv(name, "PRIVATE")
     env = preflight.test_environment(False, False)
-    assert not any(env.get(n) == "PRIVATE" for n in ("LOOM_DB", "LOOM_AGENT_RUN_ID", "LOOM_PERMISSION_SCOPE", "LOOM_PORT", "PYTEST_ADDOPTS"))
+    assert not any(env.get(n) == "PRIVATE" for n in protected)
     assert "LOOM_RUN_NATIVE_CLAUDE_SUBSCRIPTION_TEST" not in env
     assert "LOOM_RUN_LIVE_CODEX_PERMISSION_TEST" not in env
     assert "LOOM_NATIVE_AGY_TRUST_TEST_HOOKS" not in env
@@ -81,6 +84,30 @@ def test_requires_project_hook_consent_and_new_artifacts(tmp_path):
         preflight.main(["--output-dir", str(tmp_path)])
 
 
+def test_source_identity_covers_split_frontend_and_check_inventory(tmp_path, monkeypatch):
+    import subprocess
+    from pathlib import Path
+
+    monkeypatch.setattr(preflight, "ROOT", tmp_path)
+    monkeypatch.setattr(subprocess, "run", lambda *args, **kwargs:
+                        subprocess.CompletedProcess(args[0], 0, stdout="a" * 40))
+    # Fixed core inputs have synthetic bytes; the files under test use disk.
+    read_bytes = Path.read_bytes
+    monkeypatch.setattr(Path, "read_bytes", lambda path:
+                        read_bytes(path) if path.is_file() else b"fixture core source")
+    previous = preflight.source_identity()["tested_source_sha256"]
+    for name in ("static/chat/permissions.js", "static/ui/model-controls.js",
+                 "static/app.js", "tests/suites.toml", "formal/projects.toml",
+                 "tools/check.py", "requirements-test.txt", ".github/workflows/checks.yml"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for text in ("first", "changed"):
+            path.write_text(text, encoding="utf-8")
+            current = preflight.source_identity()["tested_source_sha256"]
+            assert current != previous, name
+            previous = current
+
+
 def test_duplicate_metric_cases_are_not_complete_coverage():
     stage = {"passed": True, "observations": [row(), row()]}
     preflight.require_coverage(stage)
@@ -89,7 +116,7 @@ def test_duplicate_metric_cases_are_not_complete_coverage():
 
 async def test_manual_reply_without_policy_metadata_is_not_unknown(tmp_path, monkeypatch):
     import asyncio
-    import database as db
+    from exo.core import database as db
     import server
     from tests.permission_acceptance_metrics import unknown_count
     from tests.test_permission_enforcement import wait_pending

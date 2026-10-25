@@ -21,8 +21,8 @@ import httpx
 import pytest
 import uvicorn
 
-import database as db
-from event_router import SubscriptionRouter
+from exo.core import database as db
+from exo.runtime.event_router import SubscriptionRouter
 from tests.lifecycle_metrics import arm_turn_probe, install_turn_probe, observe, turn_metrics
 
 
@@ -807,7 +807,7 @@ async def test_real_browser_can_cancel_visible_prelaunch_without_losing_prompt(
 ):
     """Workspace preparation is immediate UI state and remains cancellable."""
     import server
-    from agent_supervisor import AgentSupervisor
+    from exo.runtime.agent_supervisor import AgentSupervisor
 
     isolate_model_discovery()
     capture_started = threading.Event()
@@ -893,7 +893,10 @@ async def test_real_browser_can_cancel_visible_prelaunch_without_losing_prompt(
             )
             response.raise_for_status()
             conv = response.json()
-            long_agent_task = "Review the current UI without changing files. " * 20
+            # The renderer bounds the summary to 140 characters before CSS
+            # lays it out. Wide glyphs ensure that excerpt still overflows
+            # across installed/fallback fonts; ordinary prose can fit entirely.
+            long_agent_task = "W" * 180 + " Review the current UI without changing files." * 20
             await db.create_agent_run(
                 "browser-agent-manager-run",
                 conv["id"],
@@ -952,7 +955,7 @@ async def test_real_browser_can_cancel_visible_prelaunch_without_losing_prompt(
                 assert agent_manager_ui["inAgentPane"] is True
                 assert agent_manager_ui["width"] <= 1072
                 assert agent_manager_ui["width"] <= agent_manager_ui["viewportWidth"] - 32
-                assert agent_manager_ui["taskIsTruncated"] is True
+                assert agent_manager_ui["taskIsTruncated"] is True, agent_manager_ui
                 await page.locator(".agent-run-card > summary").click()
                 await page.locator('.agent-task-details > summary').click()
                 assert long_agent_task.strip() in await page.locator(".agent-full-task").inner_text()
@@ -1032,14 +1035,21 @@ async def test_real_browser_can_cancel_visible_prelaunch_without_losing_prompt(
                 live_card = page.locator(
                     f'.agent-run-card:has([data-agent-cancel="{child_run["run_id"]}"])'
                 )
-                await live_card.locator(":scope > summary").click()
                 await page.wait_for_function(
                     "text => document.querySelector('#agent-manager-panel')?.textContent.includes(text)",
                     arg="live child output",
                 )
                 # New page identity recovers the pending child request only
-                # after subscribing to that child. Denial feedback reaches the
+                # after subscribing to that child. The replayed request
+                # auto-opens its card, so open the card only if it is still
+                # closed: clicking the summary of an open card would collapse
+                # it and hide the review button. Denial feedback reaches the
                 # bridge, and resolved UUIDs cannot resurrect on late replay.
+                await page.locator(
+                    f'.agent-run-card[data-run-id="{child_run["run_id"]}"][data-status="permission"]'
+                ).wait_for(state="attached")
+                if await live_card.get_attribute("open") is None:
+                    await live_card.locator(":scope > summary").click()
                 await live_card.locator("[data-agent-permission]").wait_for(state="visible")
                 await live_card.locator("[data-agent-permission]").click()
                 notification = page.locator(".notif-permission:not(.notif-resolved)")
@@ -1286,7 +1296,7 @@ async def test_live_codex_queue_transitions_only_after_process_exit(
 async def test_live_goose_queue_transitions_only_after_process_exit(
     tmp_database, tmp_path, monkeypatch, stop_action, continuity, record_property
 ):
-    import openrouter_client
+    from exo.providers import openrouter_client
     if not openrouter_client.api_key():
         pytest.skip("No existing OpenRouter credentials")
     await _native_queue_lifecycle(tmp_path, monkeypatch, stop_action, continuity, record_property, "goose")

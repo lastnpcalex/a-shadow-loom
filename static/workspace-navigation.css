@@ -8,8 +8,6 @@
 #chat-workspace-body > #workspace-agent-pane { order: 6; }
 #workspace-controls-right { flex-wrap: wrap; max-width: 100%; }
 #workspace-controls-left, #workspace-controls-right { align-self: flex-start; }
-html:not(.true-mobile) #workspace-controls-right::after { content: ''; flex-basis: 100%; order: 1; }
-html:not(.true-mobile) #workspace-controls-right #workspace-goals { order: 2; margin-left: auto; }
 #workspace-controls-right #workspace-toggle-right { margin-left: 0; }
 #workspace-left-header #breadcrumb-trail,
 #workspace-left-header #branch-nav-bar { display: none; }

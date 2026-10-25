@@ -14,7 +14,7 @@ import uuid
 import pytest
 from fastapi import Body, HTTPException
 
-import database as db
+from exo.core import database as db
 import server
 from tests.test_context_retrieval_transport import retrieval_listener
 

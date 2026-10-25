@@ -1,4 +1,6 @@
 """Elapsed reply time across turns, thinking, and missing reconnect clocks."""
+from exo.core import database as db
+
 from tests.test_queue_presentation_browser import queue_browser
 
 
@@ -45,3 +47,24 @@ async def test_preparing_new_run_does_not_inherit_previous_clock(queue_browser):
         return {fresh, preserved};
     }""")
     assert result == dict(fresh=True, preserved=True)
+
+
+async def test_expanded_turn_duration_uses_full_turn_and_survives_reload(queue_browser):
+    page, conv, assistant, queued = queue_browser
+    await db.update_message_content(assistant["id"], generation_ms=75000, time_to_first_token_ms=250,
+                                    turn_lifecycle_state="completed")
+    saved = await db.get_message(assistant["id"])
+    await page.evaluate("""msg => {
+        appendStreamingMessage();
+        _streamStartTime = Date.now() - 1000;
+        // The provider reports a shorter duration than the turn (e.g. retries
+        // and tool waits). A reconnected browser also has a shorter live clock.
+        finalizeStreamingMessage(msg, {duration_ms: 2000});
+    }""", saved)
+    footer = page.locator(f'.message[data-msg-id="{assistant["id"]}"] .message-telemetry')
+    await footer.locator('summary').click()
+    assert await footer.locator('.generation-time').inner_text() == 'Total turn time 01:15'
+    assert await footer.locator('.first-token-time').inner_text() == 'First response 0.3s'
+    await page.reload(wait_until="domcontentloaded")
+    await footer.locator('summary').click()
+    assert await footer.locator('.generation-time').inner_text() == 'Total turn time 01:15'

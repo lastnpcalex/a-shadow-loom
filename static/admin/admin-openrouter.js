@@ -12,6 +12,25 @@ function openRouterMoney(value) {
     return n === null ? 'Unavailable' : `$${n.toFixed(2)}`;
 }
 
+// OpenRouter windows reset at 00:00 UTC: daily each day, weekly on Monday, monthly on the 1st.
+function openRouterNextReset(period, now = new Date()) {
+    const y = now.getUTCFullYear(), m = now.getUTCMonth(), d = now.getUTCDate();
+    if (period === 'daily') return new Date(Date.UTC(y, m, d + 1));
+    if (period === 'weekly') return new Date(Date.UTC(y, m, d + (8 - (now.getUTCDay() || 7))));
+    return new Date(Date.UTC(y, m + 1, 1));
+}
+
+function openRouterResetText(period) {
+    const now = new Date();
+    const next = openRouterNextReset(period, now);
+    let minutes = Math.max(1, Math.ceil((next - now) / 60000));
+    const days = Math.floor(minutes / 1440);
+    const hours = Math.floor(minutes % 1440 / 60);
+    minutes %= 60;
+    const span = days ? `${days}d ${hours}h` : hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+    return `Resets in ${span} · ${next.toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`;
+}
+
 function renderOpenRouter(snapshot) {
     const key = snapshot.current_key || {};
     const limits = snapshot.limits || {};
@@ -35,8 +54,9 @@ function renderOpenRouter(snapshot) {
                 ? ` · ${remaining < 0 ? openRouterMoney(-remaining) + ' over' : openRouterMoney(remaining) + ' left'}` : ''}`;
         const byok = openRouterNumber(key[`byok_usage_${period}`]);
         return `<div class="openrouter-period${percent >= 100 ? ' exhausted' : percent >= 80 ? ' nearing' : ''}" data-period="${period}">
-            <h3>${label}</h3><div class="openrouter-spend">${openRouterMoney(used)}</div>
+            <h3 title="${period === 'daily' ? 'Resets daily at 00:00 UTC (5:00 PM PDT / 4:00 PM PST)' : period === 'weekly' ? 'Resets weekly at 00:00 UTC' : 'Resets monthly at 00:00 UTC'}">${label}</h3><div class="openrouter-spend">${openRouterMoney(used)}</div>
             <div class="openrouter-budget">${esc(budget)}</div>
+            <div class="empty-note openrouter-reset" data-reset-period="${period}">${esc(openRouterResetText(period))}</div>
             ${providerCap && localLimit > 0 ? `<div class="empty-note">OpenRouter key cap: ${openRouterMoney(keyLimit)} · ${openRouterMoney(key.limit_remaining)} left</div>` : ''}
             ${percent !== null ? `<div class="openrouter-meter" role="progressbar" aria-label="${label} ${capLabel}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(1)}"><span style="width:${percent}%"></span></div>` : ''}
             ${byok > 0 ? `<div class="empty-note">BYOK: ${openRouterMoney(byok)} (separate)</div>` : ''}
@@ -96,6 +116,13 @@ async function loadOpenRouterUsage({ force = false } = {}) {
         button.disabled = false;
     }
 }
+
+setInterval(() => {
+    if (document.hidden) return;
+    document.querySelectorAll('.openrouter-reset[data-reset-period]').forEach(el => {
+        el.textContent = openRouterResetText(el.dataset.resetPeriod);
+    });
+}, 60000);
 
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden) loadOpenRouterUsage();

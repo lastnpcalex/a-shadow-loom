@@ -16,7 +16,7 @@ import json
 from contextlib import contextmanager
 from typing import Iterable
 
-from exo_state import state_path
+from exo.core.exo_state import state_path
 from .embeddings import LocalEmbeddings, EmbeddingsUnavailable, chunks
 from .policy import include_ancestor
 

@@ -7,11 +7,11 @@ import asyncio
 
 import pytest
 
-import database as db
+from exo.core import database as db
 import server
-from acp_permissions import permission_action, remember_tool_call
+from exo.permissions.acp_permissions import permission_action, remember_tool_call
 from cc_permission_hook import normalize_tool_args, normalize_tool_name
-from codex_client import _app_permission_payload
+from exo.providers.codex_client import _app_permission_payload
 from tests.permission_acceptance_metrics import observe
 from tests.test_live_permission_acceptance import _answer
 from tests.test_permission_payloads import goose_wire

@@ -1,5 +1,7 @@
 """Cross-provider Loom user-contract invariants."""
 
+from tests.frontend_source import read_frontend_source
+
 import asyncio
 import json
 from pathlib import Path
@@ -34,7 +36,7 @@ async def _wait_until(predicate, *, timeout=3.0):
 
 @pytest.mark.parametrize("target_mode", ["claude", "codex", "gemini", "goose", "hermes", "dream"])
 def test_session_contract_resumes_only_the_nearest_compatible_assistant(target_mode):
-    from provider_contract import select_resume_session
+    from exo.context.provider_contract import select_resume_session
 
     decision = select_resume_session(
         [
@@ -51,7 +53,7 @@ def test_session_contract_resumes_only_the_nearest_compatible_assistant(target_m
 
 
 def test_continuity_notice_distinguishes_resume_and_harness_handoff():
-    from provider_contract import add_continuity_notice, select_resume_session
+    from exo.context.provider_contract import add_continuity_notice, select_resume_session
 
     resumed_branch = [
         _assistant(1, "goose", "goose-1", "goose:openrouter:z-ai/glm-5.3-flash"),
@@ -79,7 +81,7 @@ def test_continuity_notice_distinguishes_resume_and_harness_handoff():
 
 
 def test_continuity_notice_names_model_handoff():
-    from provider_contract import add_continuity_notice, select_resume_session
+    from exo.context.provider_contract import add_continuity_notice, select_resume_session
 
     branch = [
         _assistant(1, "goose", "goose-1", "goose:openrouter:z-ai/glm-5.2"),
@@ -105,7 +107,7 @@ def test_continuity_notice_names_model_handoff():
 
 
 def test_permission_feedback_notice_is_branch_local_and_xml_safe():
-    from provider_contract import add_permission_feedback_notice
+    from exo.context.provider_contract import add_permission_feedback_notice
 
     prompt = add_permission_feedback_notice(
         "current task",
@@ -128,7 +130,7 @@ def test_permission_feedback_notice_is_branch_local_and_xml_safe():
 
 
 def test_partial_provider_failure_never_implicitly_resumes_native_session():
-    from provider_contract import select_resume_session
+    from exo.context.provider_contract import select_resume_session
 
     branch = [
         {"id": 1, "role": "user", "content": "do the work"},
@@ -158,7 +160,7 @@ def test_partial_provider_failure_never_implicitly_resumes_native_session():
 async def test_acp_continuation_receives_feedback_from_its_immediate_parent_only(
     tmp_database,
 ):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await db.create_conversation("ACP feedback", mode="goose")
@@ -200,7 +202,7 @@ async def test_acp_continuation_receives_feedback_from_its_immediate_parent_only
 def test_session_contract_never_resurrects_a_session_across_a_to_b_to_a(
     target_mode, foreign_mode
 ):
-    from provider_contract import select_resume_session
+    from exo.context.provider_contract import select_resume_session
 
     decision = select_resume_session(
         [
@@ -218,7 +220,7 @@ def test_session_contract_never_resurrects_a_session_across_a_to_b_to_a(
 
 
 def test_session_contract_model_switch_and_legacy_rows_force_replay():
-    from provider_contract import select_resume_session
+    from exo.context.provider_contract import select_resume_session
 
     model_switch = select_resume_session(
         [_assistant(1, "goose", "old", model="goose:openrouter:model-a")],
@@ -238,7 +240,7 @@ def test_session_contract_model_switch_and_legacy_rows_force_replay():
 
 
 def test_session_contract_compact_and_invalid_assistant_turns_are_boundaries():
-    from provider_contract import select_resume_session
+    from exo.context.provider_contract import select_resume_session
 
     compact = select_resume_session(
         [
@@ -334,7 +336,7 @@ def test_provider_handoff_replay_keeps_tool_only_partial_turns():
 
 
 def test_model_picker_preserves_unlisted_selector_without_access_claim():
-    source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    source = read_frontend_source(REPO / 'static' / 'app.js')
 
     assert "prev = 'sonnet'" not in source
     assert "(not in discovered list)" in source
@@ -367,7 +369,7 @@ def test_unknown_selector_has_no_implicit_harness():
 
 @pytest.mark.asyncio
 async def test_conversation_update_rejects_unknown_selector(tmp_database):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await db.create_conversation("Selector Contract", mode="claude")
@@ -386,7 +388,7 @@ async def test_conversation_update_rejects_unknown_selector(tmp_database):
 async def test_shared_handler_switch_back_replays_intervening_codex_turn(
     monkeypatch, tmp_database, tmp_path
 ):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await db.create_conversation(
@@ -472,7 +474,7 @@ async def test_shared_handler_switch_back_replays_intervening_codex_turn(
 async def test_same_codex_native_continuation_neither_replays_nor_runs_handoff_gate(
     monkeypatch, tmp_database, tmp_path
 ):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await db.create_conversation(
@@ -555,7 +557,7 @@ async def test_same_codex_native_continuation_neither_replays_nor_runs_handoff_g
 async def test_compact_handoff_does_not_search_past_provider_boundary(
     monkeypatch, tmp_database, tmp_path
 ):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await db.create_conversation(
@@ -602,7 +604,7 @@ async def test_stop_before_first_token_preserves_queue_with_distinct_context_sem
     monkeypatch, tmp_database, tmp_path, disposition
 ):
     """Both stops preserve topology; only Interrupt preserves native context."""
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await db.create_conversation(
@@ -716,9 +718,9 @@ async def test_stop_before_first_token_preserves_queue_with_distinct_context_sem
 async def test_interrupt_retains_partial_tools_for_native_resume_while_cancel_discards_them(
     tmp_database,
 ):
-    import database as db
+    from exo.core import database as db
     import server
-    from provider_contract import select_resume_session
+    from exo.context.provider_contract import select_resume_session
 
     conv = await db.create_conversation("Stop semantics", mode="codex")
     blocks = [
@@ -774,7 +776,7 @@ async def test_interrupt_retains_partial_tools_for_native_resume_while_cancel_di
 
 
 def test_cancelled_no_work_placeholder_is_transparent_to_same_harness_resume():
-    from provider_contract import select_resume_session
+    from exo.context.provider_contract import select_resume_session
 
     branch = [
         {"id": 1, "role": "user", "content": "first"},
@@ -799,7 +801,7 @@ def test_cancelled_no_work_placeholder_is_transparent_to_same_harness_resume():
 
 
 def test_resume_rejected_recognizes_stream_limits_and_rollout_errors():
-    from provider_contract import resume_rejected
+    from exo.context.provider_contract import resume_rejected
 
     assert resume_rejected('Codex app-server launch failed: Codex app-server stdout failed: Separator is not found, and chunk exceed the limit')
     assert resume_rejected('no rollout found for thread id 01a0df8c-4247-7662-99b3-0d9c3c8b3216')
@@ -809,8 +811,19 @@ def test_resume_rejected_recognizes_stream_limits_and_rollout_errors():
     assert not resume_rejected('invalid tool arguments')
 
 
+@pytest.mark.parametrize('error,allowed', [
+    ('quota exceeded', True), ('too many requests', True),
+    ('usage limit exceeded', True), ('API error (attempt 1): request failed: stream idle timeout (5m0s): context deadline exceeded', True), ('quota exceeded: context window exceeded', False),
+    ('quota exceeded: session not found', False),
+])
+def test_quota_resume_requires_terminal_evidence_and_valid_session(error, allowed):
+    from exo.context.provider_contract import recovery_evidence
+    assert not recovery_evidence('session', 'codex', error)['can_resume']
+    assert recovery_evidence('session', 'codex', error, terminal_confirmed=True)['can_resume'] is allowed
+
+
 def test_codex_thread_request_sets_exclude_turns_on_resume_and_fork():
-    from codex_client import _codex_thread_request
+    from exo.providers.codex_client import _codex_thread_request
 
     # Fresh session: thread/start does not set excludeTurns
     method, params = _codex_thread_request(

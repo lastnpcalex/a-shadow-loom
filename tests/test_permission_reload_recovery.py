@@ -6,9 +6,9 @@ from types import SimpleNamespace
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-import database as db
+from exo.core import database as db
 import server
-from event_router import SubscriptionRouter
+from exo.runtime.event_router import SubscriptionRouter
 
 
 @pytest.mark.parametrize("action", ["subscribe_run", "request_snapshot", "ping"])

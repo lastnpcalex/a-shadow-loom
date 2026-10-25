@@ -1,4 +1,4 @@
-import database as db
+from exo.core import database as db
 from playwright.async_api import expect
 from tests.test_agent_activity_browser import activity_browser, open_conversation
 

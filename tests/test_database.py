@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 import aiosqlite
-import database as db
+from exo.core import database as db
 
 
 async def test_cancelled_multistatement_write_rolls_back_and_releases_lock():

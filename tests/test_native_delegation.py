@@ -8,10 +8,10 @@ import uuid
 import psutil
 import pytest
 
-import database as db
+from exo.core import database as db
 import server
-from agent_supervisor import AgentSupervisor
-from permission_commands import command_template, display_argv
+from exo.runtime.agent_supervisor import AgentSupervisor
+from exo.permissions.permission_commands import command_template, display_argv
 from tests.lifecycle_metrics import observe
 from tests.test_fullstack_queue_isolation import _eventually
 from tests.test_lifecycle_handoff_browser import lifecycle_browser
@@ -42,7 +42,7 @@ def tool_action(name):
 ], indirect=["lifecycle_browser"], ids=["codex-goose-codex", "goose-codex-goose"])
 async def test_models_delegate_nested_cross_harness(lifecycle_browser, root_harness, tmp_path, monkeypatch, record_property):
     page, conv, client, workspace = lifecycle_browser
-    import openrouter_client
+    from exo.providers import openrouter_client
     if not openrouter_client.api_key():
         pytest.skip("Existing OpenRouter credentials required")
     for key in ("LOOM_AGENT_RUN_ID", "LOOM_PARENT_RUN_ID", "LOOM_CLIENT_INSTANCE_ID", "LOOM_PERMISSION_SCOPE", "LOOM_CONV_ID"):

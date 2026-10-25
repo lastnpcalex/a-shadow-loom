@@ -1,0 +1,24 @@
+# Every Lean project and generated oracle belongs here. tools/check.py verifies
+# coverage, compiles pinned toolchains, and compares without overwriting sources.
+[project.permission_policy]
+build = "lake"
+oracles = [{entry = "loom_permission_fixtures", outputs = [{path = "generated/permission_cases.json"}]}]
+
+[project.coordination]
+build = "lake"
+oracles = [
+  {entry = "coordination_fixtures", outputs = [{path = "generated/cases.json"}, {path = "generated/cases.json.launch.json", suffix = ".launch.json"}]},
+  {entry = "recovery_fixtures", outputs = [{path = "generated/recovery.json"}]},
+]
+
+[project.agent_access]
+build = "lake"
+oracles = [{entry = "agent_access_fixtures", outputs = [{path = "cases.json"}]}]
+
+[project.search_space]
+build = "lake"
+oracles = [{entry = "search_fixtures", outputs = [{path = "cases.json"}]}]
+
+[project.portable_context]
+build = "lean"
+oracles = [{entry = "Model.lean", outputs = [{path = "cases.json"}]}]

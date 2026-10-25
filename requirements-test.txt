@@ -1,0 +1,24 @@
+# Isolated checks and controlled provider/browser fixtures; no model weights,
+# native provider installation, or llama-cpp build is needed for offline tests.
+pytest>=8.0
+pytest-asyncio>=0.23
+aiosqlite>=0.20
+httpx>=0.27
+fastapi>=0.115
+uvicorn[standard]>=0.45,<1
+python-multipart>=0.0.12
+psutil>=6
+websockets>=13
+playwright
+mcp>=1,<2
+pillow
+pyyaml
+requests>=2.34.2,<3
+certifi>=2026.10.19
+qrcode[pil]>=8
+ddgs>=9.12,<10
+trafilatura>=2
+fastembed==0.6.1
+cryptography
+tzdata
+huggingface-hub>=0.24

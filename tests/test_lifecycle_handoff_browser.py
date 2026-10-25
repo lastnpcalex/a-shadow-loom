@@ -9,10 +9,10 @@ import httpx
 import pytest
 import uvicorn
 
-import database as db
+from exo.core import database as db
 import server
-from agent_supervisor import AgentSupervisor
-from event_router import SubscriptionRouter
+from exo.runtime.agent_supervisor import AgentSupervisor
+from exo.runtime.event_router import SubscriptionRouter
 from tests.lifecycle_metrics import observe
 from tests.test_fullstack_queue_isolation import _ControlledProvider, _eventually, _free_port
 
@@ -25,7 +25,7 @@ async def lifecycle_browser(tmp_database, tmp_path, monkeypatch, request, isolat
         monkeypatch.setattr(server, name, {})
     monkeypatch.setattr(server, "_event_router", SubscriptionRouter())
     monkeypatch.setattr(server, "default_recovery_root", lambda: tmp_path / "recovery")
-    import context_manager
+    from exo.context import context_manager
     monkeypatch.setattr(context_manager, "update_rolling_summary", AsyncMock())
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -88,6 +88,9 @@ async def lifecycle_browser(tmp_database, tmp_path, monkeypatch, request, isolat
 async def test_browser_handoff_uses_canonical_branch_without_repositioning(lifecycle_browser, monkeypatch, record_property):
     page, conv, client, workspace = lifecycle_browser
     calls = []
+    navigations = []
+    page.on("framenavigated", lambda frame: navigations.append(frame.url) if frame == page.main_frame else None)
+    await page.evaluate("window._handoffDocumentPreserved = true")
 
     def launcher(harness):
         async def launch(prompt, *args, **kwargs):
@@ -120,7 +123,7 @@ async def test_browser_handoff_uses_canonical_branch_without_repositioning(lifec
         await page.wait_for_function("model => State.currentConv.cc_model === model", arg=model)
         assert await page.evaluate("JSON.stringify(State.loomCursor)") == cursor_before
         await page.locator("#user-input").fill(f"bounded fixture request {index}")
-        await page.evaluate("sendMessage()")
+        await page.locator("#btn-send").click()
         await _eventually(lambda: len(calls) == index + 1)
         try:
             await page.wait_for_function("text => !State.isStreaming && State.messages.some(m => m.content === text)",
@@ -153,6 +156,7 @@ async def test_browser_handoff_uses_canonical_branch_without_repositioning(lifec
             assert "loom_handoff" in calls[index]["prompt"]
             for prior in range(index):
                 assert f"retained-{calls[prior]['harness']}-{prior}" in calls[index]["prompt"]
+        assert await page.evaluate("window._handoffDocumentPreserved === true"), navigations
     assert len(await db.get_conversation_tree(conv["id"])) == 8
     observe(record_property, "handoff_browser", handoffs=2, launches=len(calls))
 
@@ -198,7 +202,9 @@ async def test_child_permission_survives_parent_stop_and_reconnect(lifecycle_bro
             assert await page.evaluate("JSON.stringify(State.loomCursor)") == cursor
             await page.locator("#btn-agent-manager").click()
             card = page.locator(f'.agent-run-card[data-run-id="{child["run_id"]}"]')
-            await card.locator(":scope > summary").click()
+            # Replayed permissions open their card automatically.
+            if await card.get_attribute('open') is None:
+                await card.locator(":scope > summary").click()
             await card.locator("[data-agent-permission]").click()
             notification = page.locator(".notif-permission:not(.notif-resolved)")
             await notification.locator(".permission-feedback-input").fill("Only this synthetic child")

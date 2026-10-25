@@ -8,9 +8,9 @@ from typing import Awaitable, Callable
 
 import httpx
 
-from config import config
-import llama_client
-import openrouter_client
+from exo.core.config import config
+from exo.providers import llama_client
+from exo.providers import openrouter_client
 from .index import SearchIndex
 from .policy import search_route
 

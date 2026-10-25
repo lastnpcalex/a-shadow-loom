@@ -8,10 +8,10 @@ import subprocess
 import time
 
 import pytest
-import workspace_safety as safety
-from workspace_fingerprint import file_fingerprint
+from exo.workspace import workspace_safety as safety
+from exo.workspace.workspace_fingerprint import file_fingerprint
 
-from workspace_safety import (
+from exo.workspace.workspace_safety import (
     capture_workspace_snapshot,
     default_recovery_root,
     finalize_workspace_snapshot,
@@ -373,6 +373,39 @@ def test_blob_publish_race_requires_identical_winner(tmp_path, monkeypatch, winn
             safety._store_blob(tmp_path, digest, data)
 
 
+def test_blob_publish_retries_until_competing_winner_is_complete(tmp_path, monkeypatch):
+    data = b"baseline"
+    digest = hashlib.sha256(data).hexdigest()
+    attempts = []
+
+    def competing_publish(source, destination):
+        attempts.append(destination)
+        if len(attempts) == 2:
+            destination.write_bytes(data)
+        raise PermissionError("Competing publisher is still completing")
+
+    monkeypatch.setattr(safety.os, "replace", competing_publish)
+    blob = safety._store_blob(tmp_path, digest, data)
+    assert len(attempts) == 2
+    assert Path(blob).read_bytes() == data
+    assert not list(tmp_path.rglob("*.tmp"))
+
+
+def test_blob_publish_retry_is_bounded_and_preserves_failure(tmp_path, monkeypatch):
+    data = b"baseline"
+    attempts = []
+
+    def denied(source, destination):
+        attempts.append(destination)
+        raise PermissionError("No complete recovery blob can be published")
+
+    monkeypatch.setattr(safety.os, "replace", denied)
+    with pytest.raises(PermissionError, match="No complete recovery blob"):
+        safety._store_blob(tmp_path, hashlib.sha256(data).hexdigest(), data)
+    assert len(attempts) == 4
+    assert not list(tmp_path.rglob("*.tmp"))
+
+
 def test_index_publish_failure_preserves_snapshot_and_cleans_temp(tmp_path, monkeypatch):
     workspace, recovery = tmp_path / "workspace", tmp_path / "recovery"
     workspace.mkdir()
@@ -411,15 +444,61 @@ def test_stale_index_cannot_hide_a_newer_file_version(tmp_path):
         assert Path(_manifest(snapshot)["files"]["feature.txt"]["recovery_blob"]).read_bytes() == expected
 
 
+def test_expired_deadline_writes_honest_partial_manifest(tmp_path, monkeypatch):
+    workspace, recovery = tmp_path / "workspace", tmp_path / "recovery"
+    workspace.mkdir()
+    monkeypatch.setattr(safety, "_git_bytes", lambda *_: None)
+    for name in ("a.txt", "b.txt"):
+        (workspace / name).write_bytes(b"before")
+    reads = []
+    original_read = safety._read_file
+    monkeypatch.setattr(safety, "_read_file", lambda p: reads.append(p) or original_read(p))
+    snap = capture_workspace_snapshot(workspace, recovery, conversation_id=1, generation_id=1,
+                                      deadline=time.monotonic() - 1)
+    manifest = _manifest(snap)
+    assert reads == []
+    assert snap.stats["deadline_reached"] is True
+    assert {s["reason"] for s in manifest["skipped"]} == {"snapshot_deadline"}
+    assert all(entry["sha256"] is None for entry in manifest["files"].values())
+
+
+def test_deadline_still_reuses_cached_copies_without_reading(tmp_path, monkeypatch):
+    workspace, recovery = tmp_path / "workspace", tmp_path / "recovery"
+    workspace.mkdir()
+    monkeypatch.setattr(safety, "_git_bytes", lambda *_: None)
+    (workspace / "cached.txt").write_bytes(b"warm")
+    _capture(workspace, recovery)
+    # Past the deadline nothing new is probed, so even warm files are skipped:
+    # coverage is reported, not guessed.
+    snap = capture_workspace_snapshot(workspace, recovery, conversation_id=1, generation_id=2,
+                                      deadline=time.monotonic() - 1)
+    assert snap.stats["bytes_read"] == 0
+    assert _manifest(snap)["skipped"][0]["reason"] == "snapshot_deadline"
+
+
+def test_stop_event_abandons_capture_without_manifest(tmp_path, monkeypatch):
+    import threading
+    workspace, recovery = tmp_path / "workspace", tmp_path / "recovery"
+    workspace.mkdir()
+    monkeypatch.setattr(safety, "_git_bytes", lambda *_: None)
+    (workspace / "feature.txt").write_bytes(b"before")
+    stop = threading.Event()
+    stop.set()
+    with pytest.raises(safety.SnapshotAbandoned):
+        capture_workspace_snapshot(workspace, recovery, conversation_id=1, generation_id=1, stop_event=stop)
+    assert not list(recovery.glob("snapshots/**/manifest.json"))
+
+
 @pytest.mark.parametrize("stats,expected", [
     (None, "recovery unavailable"),
+    ({"files_reused": 0, "skipped_count": 3, "deadline_reached": True}, "time limit reached"),
     ({"files_reused": 4, "skipped_count": 0}, "reused 4 files"),
     ({"files_reused": 4, "skipped_count": 2}, "recovery partial (2 files skipped"),
 ])
 async def test_launch_status_reports_actual_recovery_coverage(tmp_path, monkeypatch, stats, expected):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
-    import database as db
+    from exo.core import database as db
     import server
     conv = await db.create_conversation("Snapshot lifecycle fixture", mode="codex", project_dir=str(tmp_path))
     snapshot = SimpleNamespace(stats=stats) if stats is not None else None

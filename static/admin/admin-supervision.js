@@ -1,7 +1,9 @@
 // Admin-only metadata/approval surface. Never subscribes to or changes a chat cursor.
 const supervisionCards = new Map();
 const supervisionCancellations = new Map();
+const supervisionChildActions = new Map();
 const supervisionRunKey = (instance, draft) => JSON.stringify([instance, String(draft)]);
+const supervisionChildKey = (instance, runId) => JSON.stringify([instance, String(runId)]);
 let supervisionRefresh = null;
 let supervisionTimer = null;
 
@@ -16,20 +18,62 @@ function supervisionURL(instance, item, view, exact = true) {
     url.searchParams.set('conversation', String(item.conv_id));
     url.searchParams.set('view', view);
     if (exact && item.branch_id != null) url.searchParams.set('branch', String(item.branch_id));
+    if (exact && view === 'chat' && item.kind === 'child' && item.run_id) {
+        url.searchParams.set('agent_run', String(item.run_id).replace(/^agent:/, ''));
+    }
     return url.href;
 }
 
 function supervisionLinks(instance, item) {
     const link = (text, view, exact) => `<a class="btn btn-ghost" href="${esc(supervisionURL(instance, item, view, exact))}" target="_blank" rel="noopener">${esc(text)}</a>`;
     return link('Conversation #' + item.conv_id, 'tree', false)
-        + (item.branch_id != null ? link('Branch #' + item.branch_id, 'tree', true) + link('Chat', 'chat', true) : '');
+        + (item.branch_id != null ? link('Branch #' + item.branch_id, 'tree', true) + link('Chat', 'chat', true)
+            : (item.kind === 'child' ? link('Chat', 'chat', true) : ''));
 }
 
 function supervisionIdentity(instance, item) {
+    let extra = '';
+    if (item.queue_reason) {
+        const waitLabel = {
+            workspace_conflict: 'Waiting for workspace access',
+            inference_capacity: 'Waiting for inference capacity',
+            worker_capacity: 'Waiting for worker capacity',
+        }[item.queue_reason] || item.queue_reason;
+        extra += `<div class="activity-meta">${esc(waitLabel)}</div>`;
+    }
+    if (item.model_attestation && typeof item.model_attestation === 'object') {
+        const att = item.model_attestation;
+        const level = att.verification_level || 'unknown';
+        const status = att.status || 'unknown';
+        extra += `<div class="activity-meta">Model evidence: ${esc(level)} (${esc(status)})</div>`;
+    }
     return `<strong>${esc(item.title)}</strong>
         <div class="activity-meta">${esc(instance.label || instance.instance)} · ${esc(item.mode || item.source || '')} · ${esc(item.model || '')}</div>
         <div class="activity-path">${esc(item.project_dir || 'No workspace folder')}</div>
-        <div class="activity-meta">${esc(item.run_id || 'Conversation-scoped request')}</div>`;
+        <div class="activity-meta">${esc(item.run_id || 'Conversation-scoped request')}</div>`
+        + extra;
+}
+
+function getOrCreateChildHistoryCard() {
+    let card = document.getElementById('child-history-card');
+    if (!card) {
+        card = document.createElement('div');
+        card.className = 'card';
+        card.id = 'child-history-card';
+        card.innerHTML = `<div class="card-head">
+            <h2>Child history <span id="child-history-count" class="count"></span></h2>
+        </div>
+        <p class="empty-note">Recent child runs. Open Chat to review details or share a handoff.</p>
+        <div id="child-history-empty" class="empty-note">No recent child runs.</div>
+        <div id="child-history-list"></div>`;
+        const gensCard = document.getElementById('generations-list')?.closest('.card');
+        if (gensCard && gensCard.parentNode) {
+            gensCard.insertAdjacentElement('afterend', card);
+        } else {
+            document.getElementById('view-activity')?.appendChild(card);
+        }
+    }
+    return card;
 }
 
 function supervisionAge(value) {
@@ -118,7 +162,7 @@ function renderSupervision(data) {
                 supervisionCards.delete(key);
             }
         }
-        const liveDrafts = new Set((instance.generations || []).filter(item => item.draft_msg_id)
+        const liveDrafts = new Set((instance.generations || []).filter(item => item.kind !== 'child' && item.draft_msg_id)
             .map(item => supervisionRunKey(instance.instance, item.draft_msg_id)));
         for (const [key, pending] of supervisionCancellations) {
             if (pending.instance === instance.instance && !pending.inFlight && !liveDrafts.has(key)) {
@@ -126,23 +170,59 @@ function renderSupervision(data) {
                 showToast(`Turn #${pending.draft} is no longer active.`);
             }
         }
+        const liveChildren = new Set((instance.generations || []).filter(item => item.kind === 'child' && item.run_id)
+            .map(item => supervisionChildKey(instance.instance, item.run_id)));
+        for (const [key, pending] of supervisionChildActions) {
+            if (pending.instance === instance.instance && !pending.inFlight) {
+                if (pending.action === 'cancel' && !liveChildren.has(key)) {
+                    supervisionChildActions.delete(key);
+                    showToast(`Child ${pending.runId} is no longer listed as active.`);
+                }
+            }
+        }
         for (const item of instance.generations || []) {
             active++;
-            const key = supervisionRunKey(instance.instance, item.draft_msg_id);
-            let pending = supervisionCancellations.get(key);
-            // After an ambiguous failure, only a fresh owner snapshot may
-            // re-enable an explicit retry. Never replay the POST automatically.
-            if (pending?.phase === 'checking' && !pending.inFlight && item.status !== 'cancelling') {
-                supervisionCancellations.delete(key);
-                pending = null;
+            if (item.kind === 'child') {
+                const childKey = supervisionChildKey(instance.instance, item.run_id);
+                let pending = supervisionChildActions.get(childKey);
+                // After an ambiguous failure, only a fresh owner snapshot may
+                // re-enable an explicit retry. Never replay the POST automatically.
+                if (pending?.phase === 'checking' && !pending.inFlight && item.status !== 'cancelling' && item.status !== 'cancel_requested') {
+                    supervisionChildActions.delete(childKey);
+                    pending = null;
+                }
+                const isCancelling = pending?.action === 'cancel' || item.status === 'cancelling' || item.status === 'cancel_requested';
+                const isResuming = pending?.action === 'resume';
+                let childButtons = '';
+                if (isCancelling) {
+                    const cancelStatusText = item.status === 'cancel_requested' ? 'Cancel requested…' : 'Cancelling…';
+                    childButtons = `<button type="button" class="btn btn-warn" disabled>${esc(cancelStatusText)}</button>`;
+                } else {
+                    childButtons = `<button type="button" class="btn btn-warn" data-child-instance="${esc(instance.instance)}" data-child-run-id="${esc(item.run_id)}" data-child-conv-id="${esc(item.conv_id)}" data-child-action="cancel">Cancel child</button>`;
+                }
+                if (item.recovery_allowed) {
+                    childButtons += ` <button type="button" class="btn btn-cyan" data-child-instance="${esc(instance.instance)}" data-child-run-id="${esc(item.run_id)}" data-child-conv-id="${esc(item.conv_id)}" data-child-action="resume" ${isResuming ? 'disabled' : ''}>${isResuming ? 'Resuming…' : 'Resume child'}</button>`;
+                }
+                generationRows.push(`<article class="generation-card">
+                    <div class="activity-identity">${supervisionIdentity(instance, item)}</div>
+                    <div class="activity-meta">${esc(item.kind || 'child')} · ${esc(item.status)}${item.pid ? ' · PID ' + esc(item.pid) : ''}${supervisionAge(item.started_at)}</div>
+                    <div class="activity-links">${supervisionLinks(instance, item)}${childButtons}</div>
+                </article>`);
+            } else {
+                const key = supervisionRunKey(instance.instance, item.draft_msg_id);
+                let pending = supervisionCancellations.get(key);
+                if (pending?.phase === 'checking' && !pending.inFlight && item.status !== 'cancelling') {
+                    supervisionCancellations.delete(key);
+                    pending = null;
+                }
+                const stopping = pending || item.status === 'cancelling';
+                generationRows.push(`<article class="generation-card">
+                    <div class="activity-identity">${supervisionIdentity(instance, item)}</div>
+                    <div class="activity-meta">${esc(item.kind || 'generation')} · ${esc(item.status)}${item.pid ? ' · PID ' + esc(item.pid) : ''}${supervisionAge(item.started_at)}</div>
+                    <div class="activity-links">${supervisionLinks(instance, item)}
+                    ${item.draft_msg_id ? `<button type="button" class="btn btn-warn" data-kill-instance="${esc(instance.instance)}" data-draft="${esc(item.draft_msg_id)}" ${stopping ? 'disabled' : ''}>${stopping ? 'Cancelling…' : 'Cancel turn'}</button>` : ''}</div>
+                </article>`);
             }
-            const stopping = pending || item.status === 'cancelling';
-            generationRows.push(`<article class="generation-card">
-                <div class="activity-identity">${supervisionIdentity(instance, item)}</div>
-                <div class="activity-meta">${esc(item.kind || 'generation')} · ${esc(item.status)}${item.pid ? ' · PID ' + esc(item.pid) : ''}${supervisionAge(item.started_at)}</div>
-                <div class="activity-links">${supervisionLinks(instance, item)}
-                ${item.draft_msg_id ? `<button type="button" class="btn btn-warn" data-kill-instance="${esc(instance.instance)}" data-draft="${esc(item.draft_msg_id)}" ${stopping ? 'disabled' : ''}>${stopping ? 'Cancelling…' : 'Cancel turn'}</button>` : ''}</div>
-            </article>`);
         }
     }
     for (const card of supervisionCards.values()) {
@@ -153,6 +233,50 @@ function renderSupervision(data) {
         generations.innerHTML = html;
         generations._html = html;
         generations.querySelectorAll('[data-kill-instance]').forEach(button => button.addEventListener('click', () => cancelAdminGeneration(button)));
+        generations.querySelectorAll('[data-child-action]').forEach(button => button.addEventListener('click', () => triggerAdminChildAction(button)));
+    }
+    const hasChildHistory = instances.some(i => i.available && Array.isArray(i.child_history));
+    if (hasChildHistory) {
+        const historyCard = getOrCreateChildHistoryCard();
+        historyCard.hidden = false;
+        const historyRows = [];
+        let historyCount = 0;
+        for (const instance of instances) {
+            if (!instance.available || !Array.isArray(instance.child_history)) continue;
+            for (const item of instance.child_history) {
+                historyCount++;
+                const childKey = supervisionChildKey(instance.instance, item.run_id);
+                let pending = supervisionChildActions.get(childKey);
+                if (pending?.phase === 'checking' && !pending.inFlight && item.status !== 'cancelling' && item.status !== 'cancel_requested') {
+                    supervisionChildActions.delete(childKey);
+                    pending = null;
+                }
+                const isResuming = pending?.action === 'resume';
+                let resumeBtn = '';
+                if (item.recovery_allowed) {
+                    resumeBtn = ` <button type="button" class="btn btn-cyan" data-child-instance="${esc(instance.instance)}" data-child-run-id="${esc(item.run_id)}" data-child-conv-id="${esc(item.conv_id)}" data-child-action="resume" ${isResuming ? 'disabled' : ''}>${isResuming ? 'Resuming…' : 'Resume child'}</button>`;
+                }
+                historyRows.push(`<article class="generation-card">
+                    <div class="activity-identity">${supervisionIdentity(instance, item)}</div>
+                    <div class="activity-meta">${esc(item.kind || 'child')} · ${esc(item.status)}${item.pid ? ' · PID ' + esc(item.pid) : ''}${supervisionAge(item.completed_at || item.started_at)}</div>
+                    <div class="activity-links">${supervisionLinks(instance, item)}${resumeBtn}</div>
+                </article>`);
+            }
+        }
+        const historyList = document.getElementById('child-history-list');
+        const historyHtml = historyRows.join('');
+        if (historyList && historyList._html !== historyHtml) {
+            historyList.innerHTML = historyHtml;
+            historyList._html = historyHtml;
+            historyList.querySelectorAll('[data-child-action]').forEach(button => button.addEventListener('click', () => triggerAdminChildAction(button)));
+        }
+        const emptyEl = document.getElementById('child-history-empty');
+        if (emptyEl) emptyEl.hidden = historyCount > 0;
+        const countEl = document.getElementById('child-history-count');
+        if (countEl) countEl.textContent = historyCount ? `(${historyCount})` : '';
+    } else {
+        const historyCard = document.getElementById('child-history-card');
+        if (historyCard) historyCard.hidden = true;
     }
     document.getElementById('activity-status').textContent = errors.join(' · ');
     document.getElementById('permissions-empty').hidden = supervisionCards.size > 0;
@@ -226,6 +350,41 @@ async function cancelAdminGeneration(button) {
     }
 }
 
+async function triggerAdminChildAction(button) {
+    const instance = button.dataset.childInstance;
+    const runId = button.dataset.childRunId;
+    const convId = Number(button.dataset.childConvId);
+    const action = button.dataset.childAction;
+    if (!instance || !runId || !Number.isInteger(convId) || !['cancel', 'resume'].includes(action)) return;
+    const key = supervisionChildKey(instance, runId);
+    if (supervisionChildActions.has(key)) return;
+    const verb = action === 'cancel' ? 'Cancel' : 'Resume';
+    if (!await confirmDialog(`${verb} child ${runId} on ${instance}?`, `${verb} child`)) return;
+    if (supervisionChildActions.has(key)) return;
+    const pending = { instance, runId, convId, action, inFlight: true, phase: action === 'cancel' ? 'cancelling' : 'resuming' };
+    supervisionChildActions.set(key, pending);
+    button.disabled = true;
+    button.textContent = action === 'cancel' ? 'Cancelling…' : 'Resuming…';
+    try {
+        const response = await fetch(`/api/supervision/${encodeURIComponent(instance)}/agent-runs/${encodeURIComponent(runId)}/${encodeURIComponent(action)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Loom-Admin': '1' },
+            body: JSON.stringify({ conv_id: convId }),
+            signal: AbortSignal.timeout(action === 'cancel' ? 45000 : 15000),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || data.error || `${verb} response unavailable`);
+        pending.phase = 'checking';
+        showToast(action === 'cancel' ? 'Child cancellation requested…' : 'Child resumed.');
+    } catch (error) {
+        pending.phase = 'checking';
+        showToast(`Response unavailable; checking child state. No ${action} was retried.`);
+    } finally {
+        pending.inFlight = false;
+        await refreshSupervision();
+    }
+}
+
 function refreshSupervision() {
     if (supervisionRefresh) return supervisionRefresh;
     if (document.hidden) return Promise.resolve();
@@ -250,6 +409,12 @@ function refreshSupervision() {
             generations.querySelectorAll('button').forEach(button => { button.disabled = true; });
             // Re-enable controls on the next valid snapshot even if its HTML is otherwise identical.
             generations._html = null;
+            const historyList = document.getElementById('child-history-list');
+            if (historyList) {
+                historyList.querySelectorAll('.generation-card').forEach(card => card.classList.add('stale'));
+                historyList.querySelectorAll('button').forEach(button => { button.disabled = true; });
+                historyList._html = null;
+            }
             document.getElementById('permissions-empty').hidden = supervisionCards.size > 0;
             document.getElementById('permissions-empty').textContent = 'Permission status unavailable — not confirmed empty.';
             document.getElementById('generations-empty').hidden = generations.children.length > 0;

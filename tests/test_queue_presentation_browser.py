@@ -5,8 +5,8 @@ import json
 import pytest
 import uvicorn
 
-import database as db
-from event_router import SubscriptionRouter
+from exo.core import database as db
+from exo.runtime.event_router import SubscriptionRouter
 from tests.test_fullstack_queue_isolation import _eventually, _free_port
 
 playwright = pytest.importorskip("playwright.async_api")
@@ -74,7 +74,7 @@ async def pause_queue(page, conv, assistant):
 
 async def test_send_after_lost_stream_snapshot_keeps_linear_parent(queue_browser, monkeypatch):
     from unittest.mock import AsyncMock
-    import context_manager
+    from exo.context import context_manager
     page, conv, assistant, old_queue = queue_browser
     monkeypatch.setattr(context_manager, "update_rolling_summary", AsyncMock())
     await db.delete_branch(old_queue["id"])

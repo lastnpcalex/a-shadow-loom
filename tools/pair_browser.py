@@ -21,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import loom_auth  # noqa: E402
+from exo.web import loom_auth  # noqa: E402
 
 
 def request_code(port: int, *, recovery: bool = False) -> tuple[str, dict]:

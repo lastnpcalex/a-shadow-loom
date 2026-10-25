@@ -7,6 +7,12 @@ from tests.test_lifecycle_handoff_browser import lifecycle_browser
 
 async def test_idle_raytracer_cost_and_visibility_signal(lifecycle_browser, record_property):
     page, conv, client, workspace = lifecycle_browser
+    # Named-instance defaults can select Studio's flat background. Measure the
+    # requested legacy raytracer explicitly in this disposable browser profile.
+    await page.evaluate("""() => {
+        EXOAppearance.apply({...EXOAppearance.snapshot(), theme: 'legacy'}, false);
+        LoomBlackhole.enable();
+    }""")
     await page.wait_for_function("document.querySelector('#blackhole-container canvas') !== null", timeout=30_000)
     cdp = await page.context.new_cdp_session(page)
     await cdp.send("Performance.enable")

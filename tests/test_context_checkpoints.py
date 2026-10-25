@@ -3,9 +3,9 @@ import asyncio
 
 import pytest
 
-import database as db
-from context_checkpoints import SQLiteCheckpointStore, issue_retrieval_scope, retrieve
-from continuity_engine import BranchSnapshot, Checkpoint, fingerprint
+from exo.core import database as db
+from exo.context.context_checkpoints import SQLiteCheckpointStore, issue_retrieval_scope, retrieve
+from exo.context.continuity_engine import BranchSnapshot, Checkpoint, fingerprint
 
 
 async def saved_branch():
@@ -51,7 +51,7 @@ async def test_retrieval_scope_is_exact_and_paginated(tmp_database):
 
 
 async def test_expired_scope_cannot_retrieve(tmp_database, monkeypatch):
-    import context_checkpoints
+    from exo.context import context_checkpoints
     snapshot = await saved_branch()
     token = await issue_retrieval_scope(snapshot, ttl_seconds=1)
     now = context_checkpoints.time.time()
@@ -78,8 +78,8 @@ async def test_pre_owner_schema_migrates_without_losing_existing_scope(tmp_datab
 
 
 async def test_native_continuation_renews_expired_scope_without_replay(tmp_database, monkeypatch):
-    import context_checkpoints
-    import context_runtime
+    from exo.context import context_checkpoints
+    from exo.context import context_runtime
     from unittest.mock import AsyncMock
     snapshot = await saved_branch()
     old = await issue_retrieval_scope(snapshot, ttl_seconds=1)
@@ -98,8 +98,8 @@ async def test_native_continuation_renews_expired_scope_without_replay(tmp_datab
 
 @pytest.mark.parametrize("ending", ["completed", "cancelled", "restart"])
 async def test_long_turn_scope_lives_only_with_exact_owner(tmp_database, monkeypatch, ending):
-    import context_checkpoints
-    import context_scope_lifetime
+    from exo.context import context_checkpoints
+    from exo.context import context_scope_lifetime
     snapshot = await saved_branch()
     release = asyncio.Event()
     owner = asyncio.create_task(release.wait())

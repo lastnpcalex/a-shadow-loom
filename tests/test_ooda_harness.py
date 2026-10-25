@@ -2,7 +2,7 @@
 
 import json
 import pytest
-from ooda_harness import (
+from exo.roleplay.ooda_harness import (
     parse_ooda_block,
     repair_ooda_block,
     extract_post_ooda_prose,

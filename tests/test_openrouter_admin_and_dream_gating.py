@@ -9,7 +9,7 @@ import pytest
 
 
 def _write_overrides(tmp_path, monkeypatch, models):
-    import model_registry
+    from exo.core import model_registry
 
     path = tmp_path / "model_overrides.json"
     if models is None:
@@ -94,7 +94,7 @@ def test_save_writes_file_and_reloads(tmp_path, monkeypatch):
 
 
 async def test_models_endpoint_lists_openrouter(client, monkeypatch, tmp_path):
-    import model_registry
+    from exo.core import model_registry
 
     path = tmp_path / "model_overrides.json"
     path.write_text(json.dumps({"version": 1, "models": []}), encoding="utf-8")
@@ -108,7 +108,7 @@ async def test_models_endpoint_lists_openrouter(client, monkeypatch, tmp_path):
 
 
 async def test_models_endpoint_validates_before_reload(client, monkeypatch, tmp_path):
-    import model_registry
+    from exo.core import model_registry
 
     path = tmp_path / "model_overrides.json"
     path.write_text(json.dumps({"version": 1, "models": []}), encoding="utf-8")
@@ -140,7 +140,7 @@ async def test_cc_models_hides_dream_when_down(client, monkeypatch):
 
 
 async def test_all_models_omits_dream_when_down(client, monkeypatch):
-    import dream_client
+    from exo.providers import dream_client
     import server
 
     async def _down(host=None, timeout=2.0):

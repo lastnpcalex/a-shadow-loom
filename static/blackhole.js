@@ -33,21 +33,82 @@
             if (_rafId !== null) { cancelAnimationFrame(_rafId); _rafId = null; }
             window.AcidburnGalaxy?.stop();
             if (legacy) legacy.style.display = 'none';
+            container.style.display = '';
             EXOScene.apply(_appearance, _enabled);
             return true;
         }
         window.EXOScene?.clear();
+        container.style.display = '';
+        if (legacy) legacy.style.display = '';
+        return false;
+    }
+
+    function _handleStudio() {
+        if (_appearance.theme !== 'studio') return false;
+        window.EXOScene?.clear();
+        const legacy = container.querySelector(':scope > canvas');
+        if (_appearance.ambience === 'flat' || _appearance.ambience === 'braille') {
+            if (_rafId !== null) { cancelAnimationFrame(_rafId); _rafId = null; }
+            window.AcidburnGalaxy?.stop();
+            container.style.display = 'none';
+            return true;
+        }
+        container.style.display = '';
         if (legacy) legacy.style.display = '';
         return false;
     }
 
     // Public API for the settings toggle.
     window.LoomBlackhole = {
+        sampleBraille: function (width, height) {
+            const note = document.getElementById('braille-blackhole-status');
+            function status(message) { if (note && note.textContent !== message) note.textContent = message; }
+            if (!_enabled) { status('Enable Blackhole background in Appearance to render this scene.'); return null; }
+            if (_sampleError) { status(_sampleError); return null; }
+            if (!_started) _bootstrap();
+            if (!renderer) { status('Loading the Schwarzschild renderer…'); return null; }
+            // Bound GPU work/readback; each character samples exactly 2 × 4 rays.
+            const scale = Math.min(1, 480 / width, 320 / height);
+            width = Math.max(2, Math.floor(width * scale / 2) * 2);
+            height = Math.max(4, Math.floor(height * scale / 4) * 4);
+            try {
+                if (!_brailleTarget || _brailleTarget.width !== width || _brailleTarget.height !== height) {
+                    _brailleTarget?.dispose();
+                    _brailleTarget = new THREE.WebGLRenderTarget(width, height);
+                    _braillePixels = new Uint8Array(width * height * 4);
+                }
+                const still = _appearance.stationary || matchMedia('(prefers-reduced-motion: reduce)').matches;
+                observer.move(still ? 0 : getFrameDuration());
+                updateCamera();
+                updateUniforms();
+                _visualUniforms.resolution.value.set(width, height);
+                _visualUniforms.exoNeon.value = 0;
+                _visualUniforms.exoGrid.value = 0;
+                renderer.setRenderTarget(_brailleTarget);
+                renderer.render(scene, camera);
+                renderer.readRenderTargetPixels(_brailleTarget, 0, 0, width, height, _braillePixels);
+                status('Schwarzschild ray tracing → Braille dots · up to 15 fps. Palette colors are artistic.');
+                return {pixels: _braillePixels, width, height};
+            } catch (error) {
+                _sampleError = 'Black-hole Braille is unavailable: ' + error.message;
+                status(_sampleError);
+                return null;
+            } finally {
+                renderer.setRenderTarget(null);
+            }
+        },
         setAppearance: function (value) {
             _appearance = value;
+            if (value.theme !== 'studio' || value.ambience !== 'braille' || value.brailleScene !== 'blackhole') {
+                _brailleTarget?.dispose();
+                _brailleTarget = null;
+                _braillePixels = null;
+            }
             if (_useExoloom()) return;
+            if (_handleStudio()) return;
             if (_visualUniforms) {
-                _visualUniforms.exoTint.value.set(window.EXOAppearance.colors[value.color]);
+                var tint = window.EXOAppearance?.colors?.[value.color] || '#ffffff';
+                _visualUniforms.exoTint.value.set(tint);
                 _visualUniforms.exoNeon.value = value.color === 'original' ? 0 : 1;
                 _visualUniforms.exoGrid.value = value.grid ? 1 : 0;
             }
@@ -64,6 +125,7 @@
             try { localStorage.setItem('loom-blackhole-disabled', '0'); } catch {}
             container.style.display = '';
             if (_useExoloom()) return;
+            if (_handleStudio()) return;
             // First-time enable after page load: kick off the loader.
             if (!_started) { _bootstrap(); }
             else if (renderer) {
@@ -477,6 +539,7 @@ void main() {
     // ── Renderer ──
 
     var renderer, scene, camera, observer, updateUniforms;
+    var _brailleTarget = null, _braillePixels = null, _sampleError = '';
 
     function initRenderer() {
         observer = new Observer();
@@ -544,7 +607,7 @@ void main() {
         onWindowResize();
         window.addEventListener('resize', onWindowResize, false);
 
-        if (_enabled && !_useExoloom()) animate();
+        if (_enabled && !_useExoloom() && !_handleStudio()) animate();
         console.log('[Blackhole] Schwarzschild raytracer initialized');
     }
 
@@ -606,10 +669,11 @@ void main() {
             loadAcidburnGalaxy();
             loadTexture('spectra', '/static/img/spectra.png', THREE.LinearFilter);
         } catch (e) {
+            _sampleError = 'Black-hole Braille needs WebGL: ' + e.message;
             console.warn('[Blackhole] WebGL init failed, using CSS fallback:', e);
             container.style.background = 'radial-gradient(ellipse at 50% 50%, #0a0015 0%, #05000a 40%, #000 100%)';
         }
     }
 
-    if (_enabled && _appearance.theme !== 'exoloom') _bootstrap();
+    if (_enabled && _appearance.theme !== 'exoloom' && !_handleStudio()) _bootstrap();
 })();

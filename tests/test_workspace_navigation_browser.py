@@ -1,6 +1,6 @@
 from tests.test_agent_activity_browser import activity_browser, open_conversation
 from tests.test_exoloom_mobile_browser import mobile_browser
-import database as db
+from exo.core import database as db
 
 
 async def test_mobile_navigation_headers_and_leaves(mobile_browser, tmp_path):

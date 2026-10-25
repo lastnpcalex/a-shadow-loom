@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;600;700&family=Space+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/admin.css?v=15">
+    <link rel="stylesheet" href="/assets/admin.css?v=16">
     <link rel="stylesheet" href="/assets/provider-usage.css?v=3">
     <link rel="stylesheet" href="/assets/admin-activity.css?v=5">
     <link rel="stylesheet" href="/assets/admin-settings.css?v=1">
@@ -70,6 +70,26 @@
 
             <!-- ── Overview ─────────────────────────────────────────── -->
             <section id="view-overview" class="view active">
+                <div class="card">
+                    <div class="card-head"><h2>Named Looms</h2><button class="btn btn-cyan" id="btn-new-loom" type="button">Add Loom instance</button></div>
+                    <p class="empty-note">Each Loom has separate conversations, files, settings, and a workspace folder. Model services and provider accounts remain on this machine.</p>
+                    <form id="new-loom-form" hidden>
+                        <div class="machine-settings-grid">
+                            <label>Name <input class="select" name="label" required maxlength="80" placeholder="Work Loom"></label>
+                            <label>Storage folder (new) <input class="select" name="data_root" required placeholder="C:\LoomData\Work"></label>
+                            <label>Starting workspace folder (new) <input class="select" name="workspace_root" required placeholder="C:\Work\LoomWorkspace"></label>
+                            <label>Copy workspace files from (optional) <input class="select" name="copy_from" placeholder="Existing Work Agents folder"></label>
+                            <label>Port <select class="select" name="port" required></select></label>
+                            <label>Initial appearance <select class="select" name="theme"><option value="exoloom">ExoLoom</option><option value="legacy">Classic</option><option value="studio">Studio</option></select></label>
+                            <label><input type="checkbox" name="enable_braid"> Enable Braid</label>
+                            <label><input type="checkbox" name="enable_weave"> Enable Weave</label>
+                        </div>
+                        <p class="empty-note">Copies ordinary workspace files into the new destination; saved chats are not copied. Existing destinations and links/junctions are refused. Creation does not start a server.</p>
+                        <button class="btn btn-green" type="submit">Create Loom</button>
+                        <p id="new-loom-status" role="status" class="empty-note"></p>
+                    </form>
+                    <p class="empty-note">Initial appearance applies only to browsers without saved appearance settings. Styles customized inside a Loom are preserved.</p>
+                </div>
                 <div class="card" id="provider-usage-monitor">
                     <div class="card-head">
                         <h2>Subscription usage <span class="port-tag">Host accounts</span></h2>
@@ -80,6 +100,7 @@
                     <div id="provider-usage-status" class="empty-note" role="status">Usage has not been loaded.</div>
                 </div>
                 <div class="servers-grid">
+                    <div id="named-loom-cards"></div>
                     <div class="card server-card" data-server="main">
                         <div class="card-head">
                             <h2><span class="dot" id="dot-main"></span> Main EXO <span class="port-tag" id="main-port-tag"></span> <span id="main-managed-tag"></span></h2>
@@ -140,24 +161,6 @@
                         <pre class="server-out" id="out-dream"></pre>
                     </div>
 
-                    <div class="card server-card" data-server="comfy">
-                        <div class="card-head">
-                            <h2><span class="dot" id="dot-comfy"></span> ComfyUI <span class="port-tag">:8188</span></h2>
-                            <div class="head-actions" id="head-actions-comfy"></div>
-                        </div>
-                        <div class="action-row">
-                            <button class="btn btn-ghost" onclick="runTool('comfyui-status', {target:'out-comfy'})">Status</button>
-                            <button class="btn btn-ghost" onclick="runTool('comfyui-free', {target:'out-comfy'})">Release VRAM</button>
-                            <button class="btn btn-ghost" onclick="runTool('comfyui-log', {target:'out-comfy', method:'GET'})">Log</button>
-                            <button class="btn btn-ghost" onclick="runTool('comfyui-fix-deps', {target:'out-comfy'})">Fix deps</button>
-                        </div>
-                        <div id="comfy-memory-panel" class="memory-panel">
-                            <span class="memory-muted">Checking memory state...</span>
-                        </div>
-                        <pre class="server-out" id="out-comfy"></pre>
-                    </div>
-
-                    
                 </div>
 
                 <div class="card" id="acceptance-monitor">
@@ -386,10 +389,16 @@
   "workspace_root": ".",
   "cwd": ".",
   "start": {"command": ["python", "server.py"]},
+  "dashboard": {
+    "url": "http://127.0.0.1:8123/",
+    "label": "Open Dashboard",
+    "command": ["python", "dashboard.py"],
+    "cwd": "."
+  },
   "health": {"url": "http://127.0.0.1:8123/health"},
   "update": {"command": ["git", "pull", "--ff-only"]}
 }</pre>
-                    <p>Commands are argument arrays, never shell strings. Working directories stay inside the declared workspace. Health probes are loopback-only. Update and stop are explicit human actions.</p>
+                    <p>Commands are argument arrays, never shell strings. Working directories stay inside the declared workspace. Health and dashboard URLs are loopback-only; if <code>dashboard.command</code> is omitted, the link points to the main service's UI. Update and stop are explicit human actions.</p>
                 </div>
             </section>
             <!-- ── Guide ────────────────────────────────────────────── -->
@@ -402,9 +411,7 @@
                             <tr><td>Main Loom</td><td>:3000</td><td>The branching chat interface — all five conversation modes</td></tr>
                             <tr><td>Test Loom</td><td>:3001</td><td>Second instance against <code>loom_test.db</code></td></tr>
                             <tr><td>Admin (this page)</td><td>:3002</td><td>Service lifecycle, permissions and active runs</td></tr>
-                            
-                            
-                            <tr><td>ComfyUI</td><td>:8188</td><td>Image generation</td></tr>
+                            <tr><td>llama-server</td><td>:8000</td><td>llama.cpp serving the local GGUF — powers Braid, Goose, and Weave</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -415,13 +422,6 @@
                     <p>Everything shares one branching tree, one search index, one chat surface: highlight any message text to quote it in your next send; attach files; queue messages mid-generation; branch, fork, and regenerate without losing anything.</p>
                 </div>
 
-                
-
-                
-
-                
-
-                
             </section>
         </main>
     </div>
@@ -429,12 +429,12 @@
     <div id="toast"></div>
     <script src="/assets/admin-layout.js?v=1"></script>
     <script src="/assets/admin-landed.js?v=2"></script>
-    <script src="/assets/admin-supervision.js?v=4"></script>
-    <script src="/assets/admin-extensions.js?v=3"></script>
+    <script src="/assets/admin-supervision.js?v=5"></script>
+    <script src="/assets/admin-extensions.js?v=5"></script>
     <script src="/assets/admin-openrouter.js?v=3"></script>
     <script src="/assets/admin-activity.js?v=7"></script>
     <script src="/assets/admin-security.js?v=1"></script>
-    <script src="/assets/admin.js?v=25"></script>
+    <script src="/assets/admin.js?v=26"></script>
     <script src="/assets/provider-usage.js?v=6"></script>
     <script src="/assets/admin-settings.js?v=5"></script>
     <script src="/assets/admin-visual.js?v=1"></script>

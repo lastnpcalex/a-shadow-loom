@@ -27,7 +27,7 @@ _lock = threading.Lock()
 
 def issue_scope(conversation_id: int, workspace: str, *, local: bool = False,
                 run_id: str | None = None, client_instance_id: str | None = None) -> str:
-    import database as db
+    from exo.core import database as db
     token = secrets.token_urlsafe(32)
     digest = hashlib.sha256(token.encode()).hexdigest()
     try:

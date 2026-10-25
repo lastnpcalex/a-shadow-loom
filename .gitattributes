@@ -1,0 +1,2 @@
+# Lean emits LF JSON. Exact oracle comparisons must survive Windows checkouts.
+formal/**/*.json text eol=lf

@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 import admin_server
-from managed_extensions import ExtensionRegistry
+from exo.extensions.managed_extensions import ExtensionRegistry
 
 
 @pytest.mark.asyncio
@@ -21,6 +21,11 @@ async def test_admin_extension_registry_is_generic_and_external(tmp_path, monkey
         "workspace_root": ".",
         "cwd": ".",
         "start": {"command": [sys.executable, "-c", "import time; time.sleep(60)"]},
+        "dashboard": {
+            "url": "http://127.0.0.1:9/ui",
+            "label": "Fixture Dashboard",
+            "command": [sys.executable, "-c", "import time; time.sleep(60)"],
+        },
     }), encoding="utf-8")
     registry = ExtensionRegistry(tmp_path / "machine-state")
     monkeypatch.setattr(admin_server, "_extension_registry", registry)
@@ -38,6 +43,12 @@ async def test_admin_extension_registry_is_generic_and_external(tmp_path, monkey
         assert blocked.status_code == 409
         stopped = await client.post("/api/extensions/fixture.mcp/stop")
         assert stopped.status_code == 200
+        dash_started = await client.post("/api/extensions/fixture.mcp/start-dashboard")
+        assert dash_started.status_code == 200 and dash_started.json()["result"]["dashboard"]["pid"]
+        blocked_dash = await client.delete("/api/extensions/fixture.mcp")
+        assert blocked_dash.status_code == 409
+        dash_stopped = await client.post("/api/extensions/fixture.mcp/stop-dashboard")
+        assert dash_stopped.status_code == 200 and dash_stopped.json()["result"]["dashboard"]["pid"] is None
         removed = await client.delete("/api/extensions/fixture.mcp")
         assert removed.status_code == 200
 
@@ -48,4 +59,6 @@ def test_admin_extension_frontend_has_no_per_service_wiring():
     assert 'id="view-extensions"' in html
     assert '/api/extensions/register' in js
     assert 'data-extension-id' in js
+    assert 'data-extension-dashboard-link' in js
+    assert 'extensionDashboardHref' in js
     assert 'exo-extension.json' in html

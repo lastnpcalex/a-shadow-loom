@@ -2,7 +2,7 @@
 from pathlib import Path
 import re
 import pytest
-import visual_settings
+from exo.web import visual_settings
 from tests.test_agent_activity_browser import activity_browser
 
 async def test_background_studio_previews_orbits_and_saves_explicitly(activity_browser,tmp_path):

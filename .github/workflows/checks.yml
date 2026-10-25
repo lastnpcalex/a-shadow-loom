@@ -1,0 +1,111 @@
+name: Repository checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  inventory-and-syntax:
+    runs-on: windows-latest
+    outputs:
+      suites: ${{ steps.matrix.outputs.suites }}
+      projects: ${{ steps.matrix.outputs.projects }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python tools/check.py audit
+      - run: python tools/check.py syntax
+      - id: matrix
+        run: |
+          $matrix = python tools/check.py matrix | ConvertFrom-Json
+          "suites=$($matrix.suites | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
+          "projects=$($matrix.projects | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
+
+  offline-tests:
+    needs: inventory-and-syntax
+    runs-on: windows-latest
+    # The complete browser suite can take about 47 minutes on Windows;
+    # leave room for dependency/browser installation as well as the checks.
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.inventory-and-syntax.outputs.suites) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install isolated test dependencies
+        run: |
+          python -m pip install -r requirements-test.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m playwright install chromium
+      - run: python tools/check.py test --suite ${{ matrix.suite }}
+
+  proofs:
+    needs: inventory-and-syntax
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: ${{ fromJSON(needs.inventory-and-syntax.outputs.projects) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: formal/permission_policy
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-mathlib-cache: false
+      - run: python tools/check.py formal ${{ matrix.project }}
+
+  acceptance:
+    needs: inventory-and-syntax
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        boundary: [lifecycle, permission]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install isolated acceptance dependencies
+        run: |
+          python -m pip install -r requirements-test.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m playwright install chromium
+      - name: Required counted acceptance with controlled providers
+        run: python tools/${{ matrix.boundary }}_preflight.py --output-dir "${{ runner.temp }}/${{ matrix.boundary }}-acceptance"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.boundary }}-acceptance
+          path: |
+            ${{ runner.temp }}/${{ matrix.boundary }}-acceptance/report.json
+            ${{ runner.temp }}/${{ matrix.boundary }}-acceptance/*.log
+            ${{ runner.temp }}/${{ matrix.boundary }}-acceptance/*.xml
+          if-no-files-found: error

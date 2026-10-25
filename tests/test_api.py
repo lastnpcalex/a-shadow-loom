@@ -1,11 +1,22 @@
 """Tests for REST API endpoints."""
 
+from tests.frontend_source import read_frontend_source
+
 import json
 from pathlib import Path
 
 import pytest
 
-import database as db
+from exo.core import database as db
+
+
+def _mock_weave_writer(monkeypatch, writer):
+    """Replace the RP transport, retaining real prompt assembly and persistence."""
+    from exo.roleplay import weave_runtime
+    async def events(run):
+        async for event in writer(run.messages, model=run.raw_model, max_tokens=run.settings["max_tokens"]):
+            yield event
+    monkeypatch.setattr(weave_runtime.WeaveRun, "events", events)
 
 
 class _FakeAnthropicResponse:
@@ -295,7 +306,7 @@ def test_codex_model_cache_surfaces_only_visible_supported_models(tmp_path, monk
 
 def test_cc_model_picker_revalidates_registry_across_host_reloads():
     """A long-lived tab must not retain a pre-reload provider registry forever."""
-    source = Path("static/app.js").read_text(encoding="utf-8")
+    source = read_frontend_source(Path('static/app.js'))
     start = source.index("async function populateCCModelDropdowns")
     end = source.index("function setupEventListeners", start)
     picker = source[start:end]
@@ -483,7 +494,8 @@ async def test_system_only_weave_generation_uses_only_system_prompt(monkeypatch)
     monkeypatch.setattr(server, "load_persona", record_loader("persona"))
     monkeypatch.setattr(server, "load_lore_entry", record_loader("lore"))
     monkeypatch.setattr(server, "stream_chat", fake_stream_chat)
-    monkeypatch.setattr("context_manager.update_rolling_summary", fake_update_rolling_summary)
+    _mock_weave_writer(monkeypatch, fake_stream_chat)
+    monkeypatch.setattr('exo.context.context_manager.update_rolling_summary', fake_update_rolling_summary)
 
     await server._handle_weave_generation(
         None,
@@ -534,7 +546,8 @@ async def test_weave_generation_persists_streamed_usage(monkeypatch):
         return None
 
     monkeypatch.setattr(server, "stream_chat", fake_stream_chat)
-    monkeypatch.setattr("context_manager.update_rolling_summary", fake_update_rolling_summary)
+    _mock_weave_writer(monkeypatch, fake_stream_chat)
+    monkeypatch.setattr('exo.context.context_manager.update_rolling_summary', fake_update_rolling_summary)
 
     await server._handle_weave_generation(
         None,
@@ -575,7 +588,8 @@ async def test_weave_generation_persists_thinking_blocks(monkeypatch):
         return None
 
     monkeypatch.setattr(server, "stream_chat", fake_stream_chat)
-    monkeypatch.setattr("context_manager.update_rolling_summary", fake_update_rolling_summary)
+    _mock_weave_writer(monkeypatch, fake_stream_chat)
+    monkeypatch.setattr('exo.context.context_manager.update_rolling_summary', fake_update_rolling_summary)
 
     await server._handle_weave_generation(
         None,
@@ -623,7 +637,8 @@ async def test_system_only_weave_generation_can_disable_minimal_ooda(monkeypatch
         return None
 
     monkeypatch.setattr(server, "stream_chat", fake_stream_chat)
-    monkeypatch.setattr("context_manager.update_rolling_summary", fake_update_rolling_summary)
+    _mock_weave_writer(monkeypatch, fake_stream_chat)
+    monkeypatch.setattr('exo.context.context_manager.update_rolling_summary', fake_update_rolling_summary)
 
     await server._handle_weave_generation(
         None,
@@ -806,7 +821,8 @@ async def test_codex_goal_endpoint_get_without_session_uses_loom_state(client, m
     assert data["goal"]["objective"] == "Keep tests green"
 
 
-async def test_codex_goal_endpoint_sets_goal_and_persists(client, mock_llama, tmp_path, monkeypatch):
+@pytest.mark.parametrize("operator_mode", [False, True])
+async def test_codex_goal_endpoint_sets_goal_and_persists(client, mock_llama, tmp_path, monkeypatch, operator_mode):
     import server
 
     calls = []
@@ -828,7 +844,13 @@ async def test_codex_goal_endpoint_sets_goal_and_persists(client, mock_llama, tm
 
     monkeypatch.setattr(server.codex_client, "manage_codex_goal", fake_manage_goal)
     conv = await db.create_conversation("Codex Goal Set", mode="codex", project_dir=str(tmp_path))
-    await db.update_conversation_fields(conv["id"], cc_model="codex-gpt-5.5")
+    await db.update_conversation_fields(conv["id"], cc_model="codex-gpt-5.5", nrol_operator=int(operator_mode))
+    if operator_mode:
+        from exo.extensions.managed_extensions import ExtensionRegistry
+        from tests.test_operator_parity import _write_extension
+        monkeypatch.setenv("EXO_STATE_DIR", str(tmp_path / "state"))
+        ExtensionRegistry().register(_write_extension(
+            tmp_path / "profiles", "codex-only", "codex-mcp", ["operator"], providers=["codex"]))
 
     resp = await client.post(
         f"/api/conversations/{conv['id']}/codex-goal",
@@ -846,6 +868,7 @@ async def test_codex_goal_endpoint_sets_goal_and_persists(client, mock_llama, tm
     assert data["goal"]["tokenBudget"] == 40000
     assert calls[0]["action"] == "set"
     assert calls[0]["resume_session_id"] is None
+    assert calls[0]["nrol_operator"] is operator_mode
 
     updated = await db.get_conversation(conv["id"])
     assert updated["claude_session_id"] == "thr_goal"
@@ -855,6 +878,28 @@ async def test_codex_goal_endpoint_sets_goal_and_persists(client, mock_llama, tm
     assert updated["codex_goal_tokens_used"] == 5
 
 
+async def test_create_nrol_operator_conversation(client, mock_llama, monkeypatch, tmp_path):
+    """POST /api/conversations with nrol_operator launches a locked CC profile.
+
+    Mode is forced to claude, the flag persists, and project_dir defaults to
+    the neutral operator workspace (never the Loom or engine repo)."""
+    from exo.extensions.managed_extensions import ExtensionRegistry
+    from tests.test_operator_parity import _write_extension
+    monkeypatch.setenv('EXO_STATE_DIR', str(tmp_path / 'state'))
+    ExtensionRegistry().register(_write_extension(
+        tmp_path / 'extensions', 'fixture', 'fixture-mcp', ['operator'], providers=['claude']))
+    resp = await client.post("/api/conversations", json={
+        "title": "NROL Operator Test",
+        "mode": "claude",
+        "nrol_operator": True,
+        "cc_model": "opus",
+    })
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["mode"] == "claude"
+    assert data["nrol_operator"] == 1
+    assert Path(data['project_dir']).resolve() == (tmp_path / 'state' / 'operator-workspace').resolve()
+    assert not list(Path(data['project_dir']).iterdir())
 
 
 async def test_get_conversation(client, mock_llama):
@@ -929,8 +974,8 @@ async def test_refresh_cc_models_reports_rejected_claude_code_token(client, monk
 
 async def test_refresh_cc_models_all_succeeds_without_claude_token(client, monkeypatch):
     import server
-    import gemini_client
-    import codex_client
+    from exo.providers import gemini_client
+    from exo.providers import codex_client
 
     monkeypatch.setattr(server, "_read_oauth_token", lambda: None)
     monkeypatch.setattr(server.httpx, "AsyncClient", _FakeAnthropicClient)
@@ -962,8 +1007,8 @@ async def test_refresh_cc_models_all_succeeds_without_claude_token(client, monke
 
 async def test_refresh_cc_models_all_isolates_provider_failures(client, monkeypatch):
     import server
-    import gemini_client
-    import codex_client
+    from exo.providers import gemini_client
+    from exo.providers import codex_client
 
     monkeypatch.setattr(server, "_read_oauth_token", lambda: "valid-token")
     monkeypatch.setattr(server.httpx, "AsyncClient", _FakeAnthropicClient)
@@ -992,11 +1037,17 @@ async def test_refresh_cc_models_all_isolates_provider_failures(client, monkeypa
 
 async def test_refresh_cc_models_accepts_valid_claude_code_token(client, monkeypatch):
     import server
+    from unittest.mock import AsyncMock
 
     monkeypatch.setattr(server, "_read_oauth_token", lambda: "valid-token")
     monkeypatch.setattr(server.httpx, "AsyncClient", _FakeAnthropicClient)
     monkeypatch.setattr(server, "load_local_codex_models", lambda: [])
     monkeypatch.setattr(server, "load_local_gemini_models", lambda: [])
+    # This test exercises Anthropic auth/model projection only. The default
+    # all-provider refresh would also launch installed Codex/AGY discovery.
+    monkeypatch.setattr(server.codex_client, 'discover_codex_models',
+                        AsyncMock(return_value=[]))
+    monkeypatch.setattr(server.gemini_client, 'discover_agy_models', lambda: [])
     monkeypatch.setattr(server, "CC_MODELS", [
         {"group": "Anthropic", "models": []},
         {"group": "Other", "models": [{"value": "other", "label": "Other"}]},
@@ -1010,7 +1061,7 @@ async def test_refresh_cc_models_accepts_valid_claude_code_token(client, monkeyp
     })
     _FakeAnthropicClient.last_request = None
 
-    resp = await client.post("/api/cc-models/refresh")
+    resp = await client.post("/api/cc-models/refresh?provider=anthropic")
 
     assert resp.status_code == 200
     data = resp.json()
@@ -1033,7 +1084,7 @@ async def test_refresh_cc_models_accepts_valid_claude_code_token(client, monkeyp
 
 def test_load_local_gemini_models_and_mapping(tmp_path, monkeypatch):
     import server
-    import gemini_client
+    from exo.providers import gemini_client
 
     # Write a dummy models_cache.json
     gemini_dir = tmp_path / ".gemini"
@@ -1066,7 +1117,7 @@ def test_load_local_gemini_models_and_mapping(tmp_path, monkeypatch):
 
 
 def test_antigravity_exact_selector_controls_effort():
-    import gemini_client
+    from exo.providers import gemini_client
 
     selector = "gemini:gemini-3.7-flash-low"
     assert gemini_client._loom_model_to_agy(selector, "high") == "gemini-3.7-flash-low"
@@ -1075,3 +1126,13 @@ def test_antigravity_exact_selector_controls_effort():
     legacy = "Gemini 3.6 Pro (High)"
     assert gemini_client._loom_model_to_agy(legacy, "low") == "gemini-3.6-pro-high"
     assert gemini_client._agy_effort_for_model(legacy, "low") == "high"
+
+
+async def test_generic_operator_identity_survives_conversation_fork():
+    original = await db.create_conversation("Registered operator", mode="codex")
+    await db.update_conversation_fields(original["id"], operator_mode=True)
+    assert (await db.get_conversation(original["id"]))["operator_mode"] == 1
+    user = await db.add_message(original["id"], "user", "Inspect using approved tools")
+    fork = await db.fork_conversation(original["id"], user["id"])
+    assert fork["id"] != original["id"]
+    assert (await db.get_conversation(fork["id"]))["operator_mode"] == 1

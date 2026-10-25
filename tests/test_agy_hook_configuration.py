@@ -2,11 +2,11 @@ import json
 
 import pytest
 
-import gemini_client
+from exo.providers import gemini_client
 
 
 def test_named_hooks_preserve_other_customizations_and_use_seconds(tmp_path, monkeypatch):
-    import codex_client
+    from exo.providers import codex_client
     (tmp_path / '.git').mkdir()
     agents = tmp_path / '.agents'
     agents.mkdir()
@@ -37,7 +37,7 @@ def test_malformed_existing_hook_file_is_not_overwritten(tmp_path, monkeypatch):
 
 def test_agy_supplied_cwd_and_paths_survive_normalization(tmp_path):
     from cc_permission_hook import normalize_tool_args
-    from permission_policy import normalize_permission_request
+    from exo.permissions.permission_policy import normalize_permission_request
     payload = normalize_tool_args('run_command', {'CommandLine': 'echo fixture', 'Cwd': str(tmp_path.parent)})
     action = normalize_permission_request(tool_name='Bash', tool_input=payload, workspace_root=str(tmp_path))
     assert action.boundary.value == 'outside_workspace'
@@ -47,7 +47,7 @@ def test_agy_supplied_cwd_and_paths_survive_normalization(tmp_path):
 
 
 def test_only_exact_legacy_loom_hooks_are_migrated(tmp_path, monkeypatch):
-    import codex_client
+    from exo.providers import codex_client
     import sys
     (tmp_path / '.git').mkdir()
     hook = tmp_path / '.agents' / 'hooks.json'

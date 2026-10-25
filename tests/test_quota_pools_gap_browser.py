@@ -37,7 +37,7 @@ async def test_quota_banner_groups_pools_and_branch_list_meets_footer(activity_b
     await expect(page.locator('#provider-usage-cards')).to_contain_text('Gemini Flash')
     await expect(page.locator('#provider-usage-cards')).to_contain_text('Claude Opus')
     await expect(page.locator('#provider-usage-cards .quota-provider')).to_have_count(2)
-    from provider_quota_sources import antigravity_quota_windows
+    from exo.providers.provider_quota_sources import antigravity_quota_windows
     from tests.test_provider_quota_sources import agy_summary
     rows[:] = antigravity_quota_windows(agy_summary())
     for row in rows:
@@ -59,3 +59,8 @@ async def test_quota_banner_groups_pools_and_branch_list_meets_footer(activity_b
     await page.evaluate('loadProviderUsage(true)')
     await expect(banner).not_to_contain_text('5-hour: 85% used')
     await expect(banner).to_contain_text('Weekly: 90% used')
+    rows.append({'label': 'Argon Models: Weekly', 'pool': 'provider:argon', 'pool_label': 'Argon Models',
+                 'window_minutes': 10080, 'used_percent': 91, 'resets_at': now + 3600})
+    await page.evaluate('loadProviderUsage(true)')
+    await expect(banner).to_contain_text('Argon Models Weekly: 91% used')
+    await expect(cards).to_contain_text('Argon Models')

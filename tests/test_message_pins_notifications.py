@@ -1,4 +1,4 @@
-import database as db
+from exo.core import database as db
 from pathlib import Path
 
 

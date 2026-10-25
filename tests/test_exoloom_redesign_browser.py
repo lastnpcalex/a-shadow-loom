@@ -3,7 +3,7 @@ import asyncio
 import hashlib
 from pathlib import Path
 import pytest
-import database as db
+from exo.core import database as db
 from tests.test_exoloom_mobile_browser import mobile_browser
 from tests.test_agent_activity_browser import activity_browser, open_conversation
 

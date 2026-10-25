@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-import provider_contract as contract
-import replay_budget as budgets
+from exo.context import provider_contract as contract
+from exo.context import replay_budget as budgets
 
 
 def failed_message(**updates):
@@ -80,14 +80,14 @@ def test_partial_handoff_retains_tools_even_with_prose():
 
 
 def test_structured_claude_error_is_not_discarded():
-    import claude_client
+    from exo.providers import claude_client
     import server
     result = next(e for e in claude_client._process_event({"type": "result", "is_error": True, "errors": ["rate limit"]}, {}) if e["type"] == "result")
     assert server._cc_result_error_detail(result) == "rate limit"
 
 
 async def test_confirmed_codex_success_after_tool_error_remains_resumable(monkeypatch, tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await db.create_conversation("Completed turn continuation", mode="codex", project_dir=str(tmp_path))
@@ -217,7 +217,7 @@ async def test_local_live_capacity_wins_over_static_threshold(monkeypatch):
 async def test_local_config_fallback_uses_exact_model_case_insensitively(monkeypatch, tmp_path):
     client_class = httpx.AsyncClient
     monkeypatch.setattr(budgets.httpx, "AsyncClient", lambda **kw: client_class(transport=httpx.MockTransport(lambda r: httpx.Response(503)), **kw))
-    monkeypatch.setattr(budgets, "Path", lambda _: tmp_path / "module.py")
+    monkeypatch.setattr(budgets, "ROOT", tmp_path)
     (tmp_path / "models_config.json").write_text(json.dumps({"Example-Q4_K_M.gguf": {"ctx_size": 196_608}}), encoding="utf-8")
     capacity, source = await budgets.context_capacity("goose:llama:example-q4_k_m.gguf", "goose")
     assert capacity == 196_608
@@ -251,7 +251,7 @@ async def test_unknown_remote_limit_does_not_prematurely_compact_source():
 
 
 async def test_codex_oversize_payload_never_reaches_thread_or_turn_start(monkeypatch, tmp_path):
-    import codex_client
+    from exo.providers import codex_client
     methods = []
     class Proc:
         pid = 999_987
@@ -293,7 +293,7 @@ async def test_codex_oversize_payload_never_reaches_thread_or_turn_start(monkeyp
 @pytest.mark.parametrize("harness,model", [("claude", "sonnet"), ("codex", "gpt-6-astra"), ("goose", "goose:openrouter:z-ai/glm-5.2")])
 @pytest.mark.parametrize("terminal,error,recoverable", [(True, "rate limit", True), (False, "process exited", False), (True, "context window exceeded", False)])
 async def test_unresolved_or_non_context_failure_requires_user_continuation(monkeypatch, tmp_database, tmp_path, harness, model, terminal, error, recoverable):
-    import database as db
+    from exo.core import database as db
     import server
     conv = await db.create_conversation("Recovery regression", mode=harness, project_dir=str(tmp_path))
     # Adapter test entry, not the scheduler under test. No real provider runs.
@@ -347,7 +347,7 @@ async def test_unresolved_or_non_context_failure_requires_user_continuation(monk
 
 @pytest.mark.parametrize("error,launches", [("rate limit", 1), ("session not found", 2)])
 async def test_empty_resume_rebuilds_only_on_explicit_session_rejection(monkeypatch, tmp_database, tmp_path, error, launches):
-    import database as db
+    from exo.core import database as db
     import server
     conv = await db.create_conversation("Empty failure", mode="codex", project_dir=str(tmp_path))
     await db.update_conversation_fields(conv["id"], cc_model="gpt-6-astra", parallel_agents_enabled=1)

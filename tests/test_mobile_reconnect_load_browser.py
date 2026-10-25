@@ -2,7 +2,7 @@
 import asyncio
 from playwright.async_api import expect
 
-import database as db
+from exo.core import database as db
 from tests.test_agent_activity_browser import activity_browser, open_conversation
 from tests.test_exoloom_mobile_browser import mobile_browser
 from tests.test_fullstack_queue_isolation import _free_port
@@ -50,7 +50,9 @@ async def test_running_outage_polls_metadata_without_history_or_hidden_tree(mobi
     assert not any('/tree' in url or '/branch/' in url for url in requests), requests
     assert await page.evaluate('hiddenTreeRenders') == 0
     assert await page.evaluate('failedSocketCount') > 0
-    await expect(page.locator('#chat-connection-status')).to_contain_text('A turn is running')
+    await expect(page.locator('#btn-send')).to_have_attribute('data-connection-status', 'Live updates disconnected. A turn is running in this thread.')
+    assert await page.locator('#chat-connection-status').count() == 0
+    assert await page.locator('.toast').count() == 0
     await page.locator('#user-input').fill('Typing remains available during outage')
     await db.update_message_content(assistant['id'], turn_lifecycle_state='completed', generation_ms=1000)
     await db.unregister_active_generation(assistant['id'])
@@ -84,7 +86,8 @@ async def test_reopened_page_without_remembered_run_shows_status_and_lands_final
         _clearTerminalStreamState({clearParallel:true});
         State.ws.close(1000,'Reopened page without a live socket');
     }''', _free_port())
-    await page.wait_for_function('document.getElementById("chat-connection-status")?.textContent.includes("A turn is running")')
+    await page.wait_for_function('document.getElementById("btn-send").dataset.connectionStatus?.includes("A turn is running")')
+    assert await page.locator('#chat-connection-status').count() == 0
     assert await page.evaluate('State._followingGenId') is None
     assert not await page.evaluate('State.isStreaming')
     await page.locator('#user-input').fill('Draft remains intact')
@@ -100,7 +103,7 @@ async def test_reopened_page_without_remembered_run_shows_status_and_lands_final
         State.ws.close();
         connectWebSocket(State.currentConvId);
     }''')
-    await page.wait_for_function('State.ws?.readyState === WebSocket.OPEN && !document.getElementById("chat-connection-status")')
+    await page.wait_for_function('State.ws?.readyState === WebSocket.OPEN && !document.getElementById("btn-send").dataset.connectionStatus')
     assert await page.locator('#chat-connection-status').count() == 0
 
 

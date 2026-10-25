@@ -1,5 +1,5 @@
 from server import _build_anthropic_model_dropdowns
-from model_context import is_1m_anthropic, is_anthropic
+from exo.core.model_context import is_1m_anthropic, is_anthropic
 
 
 def test_anthropic_refresh_keeps_fable_pinned_model():

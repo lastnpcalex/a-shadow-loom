@@ -6,9 +6,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import database as db
+from exo.core import database as db
 import server
-from event_router import SubscriptionRouter
+from exo.runtime.event_router import SubscriptionRouter
 
 
 @pytest.mark.parametrize("state", ["completed", "interrupted", "cancelled", "failed", None])
@@ -89,9 +89,12 @@ async def test_weave_first_output_and_usage_survive_finalization(monkeypatch, fi
             await asyncio.sleep(.015)
             yield " final"
         yield {"type": "usage", "input_tokens": 1234, "output_tokens": 56}
-    monkeypatch.setattr(server, "stream_chat", stream)
+    # Weave dispatches through its runtime; retain real event/persistence
+    # handling while replacing only the local model transport.
+    from tests.test_api import _mock_weave_writer
+    _mock_weave_writer(monkeypatch, stream)
     monkeypatch.setattr(server, "_ws_send", send)
-    monkeypatch.setattr("context_manager.update_rolling_summary", AsyncMock())
+    monkeypatch.setattr('exo.context.context_manager.update_rolling_summary', AsyncMock())
     await server._handle_weave_generation(None, conv["id"], conv, {"action": "generate", "parent_id": user["id"]})
     children = await db.get_children(user["id"])
     first_events = [e for e in sent if e["type"] == "first_token"]
@@ -127,7 +130,7 @@ async def test_nonstreaming_ooda_records_response_arrival_without_changing_gener
         return "<ooda><observe>Fixture only</observe><orient>No tools needed</orient><decide>Answer</decide></ooda>\nFixture answer", {"input_tokens": 100, "output_tokens": 20}
     monkeypatch.setattr(server, "sync_chat", sync)
     monkeypatch.setattr(server, "_ws_send", AsyncMock())
-    monkeypatch.setattr("context_manager.update_rolling_summary", AsyncMock())
+    monkeypatch.setattr('exo.context.context_manager.update_rolling_summary', AsyncMock())
     await server._handle_ooda_generation(None, conv["id"], conv, {"action": "generate", "parent_id": user["id"]})
     message = next(m for m in await db.get_children(user["id"]) if m["role"] == "assistant")
     assert message["content"] == "Fixture answer"
@@ -168,3 +171,37 @@ async def test_interrupted_adapter_keeps_already_reported_tokens(monkeypatch, tm
     assert message["turn_lifecycle_state"] == "interrupted"
     assert message["turn_input_tokens"] == 1234 and message["turn_output_tokens"] == 56
     assert message["time_to_first_token_ms"] is not None
+
+
+@pytest.mark.parametrize("model,harness", [
+    ("codex-gpt-5.6-sol", "codex"),
+    ("sonnet", "claude"),
+    ("gemini:gemini-3.8-flash-medium", "gemini"),
+])
+async def test_provider_exception_preserves_partial_turn_duration(monkeypatch, tmp_path, model, harness):
+    conv = await db.create_conversation("Failed timing fixture", mode=harness, project_dir=str(tmp_path))
+    await db.update_conversation_fields(conv["id"], cc_model=model, parallel_agents_enabled=True)
+    user = await db.add_message(conv["id"], "user", "bounded fixture")
+
+    class Proc:
+        pid = 999991
+        returncode = 0
+
+    async def launch(*args, **kwargs):
+        async def events():
+            yield {"type": "session_info", "session_id": "fixture-session"}
+            yield {"type": "text_delta", "text": "retained partial answer"}
+            await asyncio.sleep(.025)
+            raise RuntimeError("fixture transport failure")
+        return Proc(), events()
+
+    monkeypatch.setattr(server, "_ws_send", AsyncMock())
+    adapter = getattr(server, harness + "_client")
+    monkeypatch.setattr(adapter, "run_" + harness, launch)
+    await server._handle_claude_generation(None, conv["id"], await db.get_conversation(conv["id"]),
+                                           {"action": "generate", "parent_id": user["id"]})
+    message = next(m for m in await db.get_children(user["id"]) if m["role"] == "assistant")
+    assert message["turn_lifecycle_state"] == "partial_failed"
+    assert "retained partial answer" in message["content"]
+    assert message["generation_ms"] is not None
+    assert message["generation_ms"] >= message["time_to_first_token_ms"] + 20

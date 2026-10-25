@@ -208,7 +208,9 @@ def main():
     agent_run_id = os.environ.get("LOOM_AGENT_RUN_ID", "")
     client_instance_id = os.environ.get("LOOM_CLIENT_INSTANCE_ID", "")
     backstage_parent = os.environ.get("LOOM_BACKSTAGE_PARENT_ID", "")
-    sys.stderr.write(f"[PERM-HOOK] port={port} conv={conv_id} backstage={backstage_parent}\n")
+    # Accept the legacy spelling from sessions launched before this refactor.
+    operator_mode = os.environ.get("LOOM_OPERATOR_MODE", "") or os.environ.get("LOOM_NROL_OPERATOR", "")
+    sys.stderr.write(f"[PERM-HOOK] port={port} conv={conv_id} backstage={backstage_parent} operator={operator_mode}\n")
 
     if not conv_id:
         # Not running under Loom — pass through
@@ -397,9 +399,17 @@ def main():
             event_name=event_name,
         )
 
+    # OPERATOR LOCKDOWN:
     # Same deny set as backstage — the CLI already strips these via
     # --disallowedTools; this is defense in depth if launch args drift.
-    pass
+    if operator_mode:
+        deny_list = {"Write", "Edit", "NotebookEdit", "Bash", "PowerShell", "Replace"}
+        if mapped_name in deny_list:
+            deny(
+                f"Tool {mapped_name} is disabled in operator mode. "
+                "Use the operator extension's MCP tools instead.",
+                event_name=event_name,
+            )
 
     # DENY IMAGE READS:
     # If the tool is reading a file, and the path ends with an image extension, we block it for Llama sessions.
@@ -437,10 +447,9 @@ def main():
     # Ordinary tools use Loom's shared live policy, including reads: an
     # outside-workspace Read must not bypass the same boundary Goose sees.
 
-    # side-effect-free, and its mutating tools (commit=true) raise their own
-    # Loom permission request from inside the MCP server — with transition,
-    # indicator, and evidence context. Prompting here too would double-prompt
-    # every commit with a less informative dialog.
+    # Extension MCP tools get no name-based auto-approval here: they go
+    # through Loom's shared policy like every other tool. Any server-side
+    # gate an extension adds (e.g. a commit approval) is additional.
 
     request["loom_conv_id"] = conv_id
     request["source"] = "antigravity" if is_agy else "claude_code"

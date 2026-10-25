@@ -4,11 +4,11 @@ import itertools
 
 import pytest
 
-from continuity_engine import (
+from exo.context.continuity_engine import (
     BranchSnapshot, ContextEngine, ContextLimit, NativeCapability, SummaryResult, decide,
     preparation_failure_diagnostics,
 )
-from preparation_errors import (
+from exo.context.preparation_errors import (
     PreparationAttestationError,
     PreparationCapacityError,
     PreparationTransportError,
@@ -198,7 +198,7 @@ def test_continuity_state_maps_all_lean_cases():
     reducer for every Lean fixture row (state -> action mapping parity)."""
     import json
     from pathlib import Path
-    from continuity_engine import ContinuityState
+    from exo.context.continuity_engine import ContinuityState
     cases = json.loads((Path(__file__).parents[1] / "formal/portable_context/cases.json").read_text())
     for row in cases:
         state = ContinuityState(
@@ -215,7 +215,7 @@ def test_continuity_state_maps_all_lean_cases():
 
 async def test_runtime_facts_produce_the_expected_state_actions():
     """Each observed runtime fact drives the state to the documented action."""
-    from continuity_engine import ContinuityState
+    from exo.context.continuity_engine import ContinuityState
     # Usable native session -> resume, before any measurement happens.
     native = ContinuityState(native_available=True)
     assert native.action() == "resume"
@@ -252,8 +252,8 @@ async def test_runtime_facts_produce_the_expected_state_actions():
 async def test_reducer_is_the_sole_branch_authority():
     """A reducer returning an impossible action fails closed instead of
     falling back to a hand-written branch."""
-    from continuity_engine import ContinuityState
-    import continuity_engine
+    from exo.context.continuity_engine import ContinuityState
+    from exo.context import continuity_engine
     records = branch("opaque", 250)
     engine = ContextEngine(store=MemoryStore(), summarizer=SummaryDouble(), measure=size)
 
@@ -278,7 +278,7 @@ async def test_reducer_is_the_sole_branch_authority():
 
 
 async def test_cancellation_observation_stops_preparation():
-    from continuity_engine import ContinuityCancelled
+    from exo.context.continuity_engine import ContinuityCancelled
     engine = ContextEngine(store=MemoryStore(), summarizer=None, measure=size)
     with pytest.raises(ContinuityCancelled):
         await engine.prepare(BranchSnapshot.from_messages(branch("opaque", 250)),
@@ -372,7 +372,7 @@ async def test_cleanup_and_teardown_failures_are_visible_not_retrieval():
         async def summarize(self, text, max_tokens):
             raise continuity_engine.ProcessTeardownError("child process did not exit")
 
-    import continuity_engine
+    from exo.context import continuity_engine
     engine = ContextEngine(store=MemoryStore(), summarizer=Teardown(), measure=size)
     with pytest.raises(continuity_engine.ProcessTeardownError):
         await engine.prepare(BranchSnapshot.from_messages(records),

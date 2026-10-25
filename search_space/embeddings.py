@@ -1,6 +1,6 @@
 """On-device semantic encoding. Queries never trigger a model download."""
 import threading
-from exo_state import state_path
+from exo.core.exo_state import state_path
 
 MODEL = "BAAI/bge-small-en-v1.5"
 

@@ -3,9 +3,9 @@ import asyncio
 
 import pytest
 
-import database as db
+from exo.core import database as db
 import server
-from agent_supervisor import AgentSupervisor
+from exo.runtime.agent_supervisor import AgentSupervisor
 
 
 async def failed_child():
@@ -39,7 +39,14 @@ async def test_failed_child_requires_explicit_recovery(client, monkeypatch):
 ])
 async def test_recovery_never_clears_live_ownership_or_overrides_cancel(state, client, monkeypatch):
     run = await failed_child()
-    await db.update_agent_run(run["run_id"], **state)
+    fields = {key: value for key, value in state.items() if key != "image_request"}
+    if fields:
+        # Write fixture states directly: update_agent_run now refuses
+        # terminal -> active transitions, which is the invariant under test.
+        async with db.write_transaction() as connection:
+            await connection.execute(
+                f"UPDATE agent_runs SET {', '.join(f'{key}=?' for key in fields)} WHERE run_id=?",
+                (*fields.values(), run["run_id"]))
     if state.get("image_request"):
         async with db.write_transaction() as connection:
             await connection.execute("UPDATE agent_runs SET image_request=? WHERE run_id=?",

@@ -13,8 +13,8 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from config import config
-from local_context_guard import LocalContextGuard
+from exo.core.config import config
+from exo.context.local_context_guard import LocalContextGuard
 
 
 async def probe():
@@ -61,7 +61,7 @@ async def probe():
 
 
 async def native_goose_probe():
-    import goose_client
+    from exo.providers import goose_client
     # This isolated diagnostic exposes no MCP servers or built-in tools.
     goose_client._loom_mcp_servers = lambda *args, **kwargs: []
     cwd = tempfile.mkdtemp(prefix="loom-goose-context-probe-")

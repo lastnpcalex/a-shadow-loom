@@ -15,9 +15,9 @@ import psutil
 import pytest
 from fastapi import Body, HTTPException
 
-import database as db
+from exo.core import database as db
 import server
-from agent_supervisor import AgentSupervisor
+from exo.runtime.agent_supervisor import AgentSupervisor
 from tests.test_context_retrieval_transport import retrieval_listener
 
 

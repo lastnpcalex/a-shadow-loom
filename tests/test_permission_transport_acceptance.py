@@ -17,7 +17,7 @@ import pytest
 from fastapi import FastAPI
 import uvicorn
 
-import database as db
+from exo.core import database as db
 import server
 from tests.test_live_permission_acceptance import _answer, _approval_page
 
@@ -92,7 +92,7 @@ async def test_real_permission_transport_reload_and_child_scope(tmp_path, monkey
             if harness == 'antigravity_cmd':
                 if sys.platform != 'win32':
                     pytest.skip('Windows native hook launcher')
-                from gemini_client import _agy_hook_command
+                from exo.providers.gemini_client import _agy_hook_command
                 command = ['cmd.exe', '/c', _agy_hook_command(event)]
             proc = await asyncio.create_subprocess_exec(*command, cwd=str(tmp_path), env=env, stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)

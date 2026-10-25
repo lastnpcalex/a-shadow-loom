@@ -1,8 +1,8 @@
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 import pytest
-from usage_activity_chart import build_chart
-from usage_activity_store import footer_harness
+from exo.metrics.usage_activity_chart import build_chart
+from exo.metrics.usage_activity_store import footer_harness
 
 TZ=ZoneInfo('America/Los_Angeles')
 NOW=datetime(2026,10,13,12,tzinfo=TZ)
@@ -69,8 +69,8 @@ def test_harness_is_independent_of_backend():
 
 
 async def test_existing_ledger_migration_preserves_deleted_history():
-    from database import get_db
-    import usage_activity_store as store
+    from exo.core.database import get_db
+    from exo.metrics import usage_activity_store as store
     conn=await get_db()
     await conn.execute('''CREATE TABLE usage_activity_footer (message_id INTEGER PRIMARY KEY,
         created_at REAL NOT NULL, provider TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER)''')

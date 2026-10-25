@@ -15,15 +15,15 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import context_runtime
-from context_chunking import chunk_prefix_fragments, fragment_record
-from context_preparation import (
+from exo.context import context_runtime
+from exo.context.context_chunking import chunk_prefix_fragments, fragment_record
+from exo.context.context_preparation import (
     BoundedPreparationCoordinator,
     execute_preparation_chunk,
     isolated_preparation_cwd,
     verify_process_teardown,
 )
-from continuity_engine import (
+from exo.context.continuity_engine import (
     BranchSnapshot,
     ContextEngine,
     ContextLimit,
@@ -31,7 +31,7 @@ from continuity_engine import (
     ProcessTeardownError,
     SummaryResult,
 )
-import exo_state
+from exo.core import exo_state
 
 
 VALID_STATE = {'objective': 'Continue the task.', 'constraints': 'None recorded.', 'decisions': 'Use the recorded plan.', 'completed_effects': 'Save artifact completed (record 1).', 'uncertain_effects': '', 'pending_work': 'Verify output.', 'artifacts': '', 'questions': '', 'sources': '1'}
@@ -42,7 +42,7 @@ HARNESSES = ("claude", "codex", "gemini", "goose")
 @pytest.fixture(autouse=True)
 def _no_durability(monkeypatch):
     """Offline tests never touch the durable preparation-operation store."""
-    monkeypatch.setattr("context_preparation.DURABILITY", False)
+    monkeypatch.setattr('exo.context.context_preparation.DURABILITY', False)
 
 
 @pytest.mark.parametrize("harness", HARNESSES)
@@ -216,8 +216,8 @@ async def test_giant_records_are_split_contiguously_with_rolling_state(monkeypat
                        "launch_model": "gpt-6-astra"}
         return json.dumps(state), attestation
 
-    import context_preparation
-    import replay_budget
+    from exo.context import context_preparation
+    from exo.context import replay_budget
     monkeypatch.setattr(context_preparation, "execute_preparation_chunk", mock_execute)
 
     async def fake_capacity(model, harness, backend=None):

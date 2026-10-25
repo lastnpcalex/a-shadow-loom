@@ -25,8 +25,8 @@ def test_search_policy_matches_lean_oracle():
 
 
 def test_history_permission_identity_is_exact_and_read_only():
-    from permission_policy import normalize_permission_request, ActionEffect
-    from acp_permissions import permission_action
+    from exo.permissions.permission_policy import normalize_permission_request, ActionEffect
+    from exo.permissions.acp_permissions import permission_action
     for tool in ("search_conversations", "read_conversation_context", "get_conversation_details"):
         action = normalize_permission_request(tool_name=f"mcp__loom-agent-control__{tool}", tool_input={"query":"fixture"}, workspace_root=".")
         assert action.effect == ActionEffect.READ

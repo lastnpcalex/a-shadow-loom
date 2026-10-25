@@ -56,7 +56,11 @@
                 return expired(a) - expired(b) || String(a.label).localeCompare(String(b.label));
             })[0];
             if (rows.some(row => row.pool)) {
-                return [['AGY', 'google'], ['ExoGoo', 'third_party']].map(([label, pool]) => ({
+                const pools = new Map([['google', 'AGY · Gemini'], ['third_party', 'ExoGoo']]);
+                for (const row of rows) {
+                    if (row.pool && !pools.has(row.pool)) pools.set(row.pool, row.pool_label || row.pool);
+                }
+                return [...pools].map(([pool, label]) => ({
                     ...provider, label, windows: rows.filter(row => row.pool === pool),
                 }));
             }
@@ -83,11 +87,14 @@
                 const severity = used >= 90 ? 'critical' : used >= 80 ? 'nearing' : '';
                 if (!stale && !expired && severity) {
                     if (provider.provider === 'antigravity') {
-                        const family = row.pool === 'google' || /gemini|google/i.test(row.label || '') ? 'Google models' : 'Non-Google models';
+                        const family = row.pool_label || (row.pool === 'google' || /gemini|google/i.test(row.label || '') ? 'Google models' : 'Non-Google models');
                         const duration = row.window_minutes === 300 ? '5-hour' : row.window_minutes === 10080 ? 'Weekly' : '';
                         const pool = [family, duration].filter(Boolean).join(' ');
                         pools.set(pool, Math.max(pools.get(pool) || 0, displayUsed));
-                    } else warnings.push(`${provider.label} ${row.label}: ${displayUsed}% used`);
+                    } else {
+                        const rowLabel = provider.provider === 'codex' ? String(row.label).replace(/^codex: /i, '') : row.label;
+                        warnings.push(`${provider.label} ${rowLabel}: ${displayUsed}% used`);
+                    }
                     if (severity === 'critical') critical = true;
                 }
                 const reset = !numeric(row.resets_at) ? 'Reset unavailable'
@@ -101,7 +108,11 @@
                     <progress max="100" value="${used}" aria-label="${escape(provider.label + ' ' + row.label)} usage" aria-valuetext="${displayUsed}% used, ${displayRemaining}% remaining${stale || expired ? ' (last observation)' : ''}"></progress>
                     <small title="${numeric(row.resets_at) ? escape(new Date(row.resets_at * 1000).toLocaleString()) : ''}" aria-label="${escape('Reset: ' + reset)}">${escape(reset)}</small></div>`;
             }).join('');
-            for (const [pool, used] of pools) warnings.push(`${provider.label} ${pool}: ${used}% used`);
+            for (const [pool, used] of pools) {
+                const label = pool === provider.label || pool.startsWith(provider.label + ' ')
+                    ? pool : `${provider.label} ${pool}`;
+                warnings.push(`${label}: ${used}% used`);
+            }
             const status = failed ? 'Stale — connection failed' : provider.status === 'unavailable' ? 'Unavailable'
                 : old || provider.status === 'stale' ? 'Stale' : 'Current';
             return `<section class="quota-provider"><h3>${escape(provider.label)} <small>${status}</small></h3>

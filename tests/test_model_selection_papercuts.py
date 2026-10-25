@@ -1,14 +1,16 @@
 """Tests for UI model selection preservation and parallel agent model inheritance."""
+
+from tests.frontend_source import read_frontend_source
 import pytest
 from pathlib import Path
-import database as db
+from exo.core import database as db
 import server
 
 REPO = Path(__file__).resolve().parent.parent
 
 
 def test_edit_user_message_attaches_cc_settings():
-    chat_source = (REPO / "static" / "chat.js").read_text(encoding="utf-8")
+    chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
     edit_fn_idx = chat_source.find("function editMessage(msgId)")
     assert edit_fn_idx != -1
     edit_post_idx = chat_source.find("/api/conversations/${convId}/messages", edit_fn_idx)
@@ -18,7 +20,7 @@ def test_edit_user_message_attaches_cc_settings():
 
 
 def test_update_inline_cc_controls_does_not_fire_unsolicited_put():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
     fn_idx = app_source.find("async function updateInlineCCControls(conv)")
     assert fn_idx != -1
     fn_end = app_source.find("async function _populateWeaveModelDropdown", fn_idx)
@@ -29,7 +31,7 @@ def test_update_inline_cc_controls_does_not_fire_unsolicited_put():
 
 
 def test_check_health_does_not_churn_api_model_dropdowns():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
     health_idx = app_source.find("async function checkHealth(")
     assert health_idx != -1
     health_end = app_source.find("async function autoDetectLlamaModel", health_idx)
@@ -38,7 +40,7 @@ def test_check_health_does_not_churn_api_model_dropdowns():
 
 
 def test_render_cc_model_dropdowns_guards_legacy_alias_matching():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
     render_idx = app_source.find("function _renderCCModelDropdowns(")
     assert render_idx != -1
     render_end = app_source.find("function setupEventListeners()", render_idx)
@@ -50,7 +52,7 @@ def test_render_cc_model_dropdowns_guards_legacy_alias_matching():
 
 
 def test_branch_model_normalization_and_explicit_preservation():
-    app_source = (REPO / "static" / "app.js").read_text(encoding="utf-8")
+    app_source = read_frontend_source(REPO / 'static' / 'app.js')
     branch_fn_idx = app_source.find("function _branchLastUsedCCModel(")
     assert branch_fn_idx != -1
     branch_fn_end = app_source.find("function _selectedCCModelForBranch", branch_fn_idx)

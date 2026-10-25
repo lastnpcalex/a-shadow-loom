@@ -7,11 +7,11 @@ import subprocess
 
 import pytest
 
-import database as db
-import mcp_loom_workspace as broker
+from exo.core import database as db
+from exo.mcp import mcp_loom_workspace as broker
 import server
-import workspace_integrity as integrity
-import workspace_safety as safety
+from exo.workspace import workspace_integrity as integrity
+from exo.workspace import workspace_safety as safety
 from cc_permission_hook import normalize_tool_args
 from tests.test_permission_workflows import HARNESSES, wire
 

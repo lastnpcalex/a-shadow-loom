@@ -13,11 +13,11 @@ import uvicorn
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-import database as db
+from exo.core import database as db
 import server
-import child_context
-from context_checkpoints import issue_retrieval_scope
-from continuity_engine import BranchSnapshot
+from exo.context import child_context
+from exo.context.context_checkpoints import issue_retrieval_scope
+from exo.context.continuity_engine import BranchSnapshot
 from tests.test_fullstack_queue_isolation import _free_port, _eventually
 
 
@@ -63,7 +63,7 @@ async def test_real_mcp_retrieval_survives_ttl_but_not_owner(retrieval_listener,
            "LOOM_AGENT_RUN_ID": "mcp-child" if child else "", "LOOM_PARENT_RUN_ID": "",
            "LOOM_WORKSPACE_ROOT": str(tmp_path)}
     params = StdioServerParameters(command=sys.executable,
-        args=[str(Path(server.__file__).parent / "mcp_loom_agents.py")], env=env)
+        args=[str(Path(server.__file__).parent / 'exo/mcp/mcp_loom_agents.py')], env=env)
     try:
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as client:

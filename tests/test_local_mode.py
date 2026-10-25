@@ -1,7 +1,7 @@
 """Tests for local mode specific behavior."""
 
 import pytest
-import database as db
+from exo.core import database as db
 
 
 async def test_local_conv_stores_model():

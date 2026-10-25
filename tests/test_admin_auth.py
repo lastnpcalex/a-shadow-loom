@@ -7,9 +7,9 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-import admin_auth
-import admin_auth_store as store
-import loom_auth
+from exo.web import admin_auth
+from exo.web import admin_auth_store as store
+from exo.web import loom_auth
 
 PASSWORD = 'test-only-owner-password'
 

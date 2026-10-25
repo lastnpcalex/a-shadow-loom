@@ -22,7 +22,7 @@ def test_audit_sanitizes_legacy_titles_and_does_not_write(tmp_path):
 
 def test_audit_preserves_known_bridge_provenance_without_guessing_harness(tmp_path):
     from tools.permission_friction_audit import _AUDIT_HARNESSES
-    from permission_policy import NormalizedPermissionAction, ActionEffect, ActionBoundary
+    from exo.permissions.permission_policy import NormalizedPermissionAction, ActionEffect, ActionBoundary
     path = tmp_path / 'bridge-audit.db'
     with sqlite3.connect(path) as connection:
         connection.execute('CREATE TABLE permission_policy_audits (harness, profile, policy_decision, action_json, created_at)')

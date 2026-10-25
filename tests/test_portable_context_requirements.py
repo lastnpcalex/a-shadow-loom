@@ -1,6 +1,6 @@
 """Executable requirements, including intentionally RED production gaps.
 
-Run explicitly as documented in PORTABLE_CONTEXT_REPAIR_PLAN.md. No xfail/skip.
+Maintained in the continuity suite documented in docs/development.md. No xfail/skip.
 No paid inference, live DB, or host lifecycle actions. Existing conftest supplies
 an isolated SQLite database. Transport traps never manufacture a summary.
 These are regression/binding tests, NOT native or semantic acceptance.
@@ -13,14 +13,14 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-import context_runtime
-import database as db
-from context_checkpoints import SQLiteCheckpointStore
-from continuity_engine import (
+from exo.context import context_runtime
+from exo.core import database as db
+from exo.context.context_checkpoints import SQLiteCheckpointStore
+from exo.context.continuity_engine import (
     BranchSnapshot, Checkpoint, ContextEngine, ContextLimit, NativeCapability,
     SummaryResult, fingerprint,
 )
-from replay_budget import assess_payload, context_capacity
+from exo.context.replay_budget import assess_payload, context_capacity
 
 
 MODELS = {

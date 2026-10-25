@@ -17,12 +17,13 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import threading
 import time
 import time as _time  # alias used by generation_ms timing in CC/OODA/Weave handlers
 import uuid
 from pathlib import Path
 
-from asyncio_compat import install_windows_transport_cleanup
+from exo.core.asyncio_compat import install_windows_transport_cleanup
 
 install_windows_transport_cleanup()
 
@@ -41,16 +42,18 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from starlette.websockets import WebSocketState
 
-from canvas_slug import generate_canvas_slug, is_valid_slug
-from canvas_workspace import add_canvas_notice, canvas_revision, canvas_root, ensure_canvas_workspace
+from exo.workspace.canvas_slug import generate_canvas_slug, is_valid_slug
+from exo.workspace.canvas_workspace import add_canvas_notice, canvas_revision, canvas_root, ensure_canvas_workspace
 
 import httpx
-import database as db
-import coordination
-import agent_access
-import chat_presentations
-from config import config
-from character_loader import (
+from exo.core import database as db
+from exo.runtime import coordination
+from exo.runtime import agent_access
+from exo.workspace import chat_presentations
+from exo.core.config import config
+from exo.web import loom_instances
+from exo.core.exo_state import state_path
+from exo.workspace.character_loader import (
     load_all_characters,
     load_character,
     save_character,
@@ -64,8 +67,8 @@ from character_loader import (
     save_lore,
     delete_lore,
 )
-from local_llm import health_check, stream_chat, sync_chat, describe_image
-from ooda_harness import (
+from exo.roleplay.local_llm import health_check, stream_chat, sync_chat, describe_image
+from exo.roleplay.ooda_harness import (
     build_ooda_system_prompt,
     parse_ooda_block,
     repair_ooda_block,
@@ -73,24 +76,24 @@ from ooda_harness import (
     execute_ooda_reads,
     execute_ooda_updates,
 )
-from prompt_engine import (
+from exo.roleplay.prompt_engine import (
     build_system_prompt,
     assemble_prompt,
     get_style_nudge,
     STYLE_NUDGES,
 )
-from context_manager import get_context_for_generation
-import claude_client
-import gemini_client
-import codex_client
-import goose_client
-import model_context
-import model_registry
-import permission_policy as permission_policy_model
-import permission_rules
-import turn_recovery
+from exo.context.context_manager import get_context_for_generation
+from exo.providers import claude_client
+from exo.providers import gemini_client
+from exo.providers import codex_client
+from exo.providers import goose_client
+from exo.core import model_context
+from exo.core import model_registry
+from exo.permissions import permission_policy as permission_policy_model
+from exo.permissions import permission_rules
+from exo.context import turn_recovery
 from dataclasses import replace as dataclass_replace
-from provider_contract import (
+from exo.context.provider_contract import (
     ResumeDecision,
     add_continuity_notice,
     add_permission_feedback_notice,
@@ -100,13 +103,15 @@ from provider_contract import (
     context_exhausted,
     select_resume_session,
 )
-from workspace_safety import (
+from exo.runtime.failure_text import describe_failure, is_timeout
+from exo.workspace.workspace_safety import (
+    SnapshotAbandoned,
     capture_workspace_snapshot,
     default_recovery_root,
     finalize_workspace_snapshot,
 )
-from workspace_integrity import prepare_integrity_check, revalidate_integrity
-from event_router import (
+from exo.workspace.workspace_integrity import prepare_integrity_check, revalidate_integrity
+from exo.runtime.event_router import (
     canonical_run_id,
     EventSequencer,
     GLOBAL_NOTIFICATION_KINDS,
@@ -114,8 +119,8 @@ from event_router import (
     SubscriptionRouter,
     content_free_notification,
 )
-import local_summary
-import openrouter_client
+from exo.roleplay import local_summary
+from exo.providers import openrouter_client
 from search_space import (
     SearchBackendUnavailable,
     SearchIndex,
@@ -128,11 +133,11 @@ from search_space.service import SearchService
 from search_space.chat import SearchChat
 from search_space.scopes import resolve_scope
 from search_space.policy import Policy, may_read
-from skill_scanner import get_all_skills, BUILTIN_COMMANDS
-from agent_supervisor import AgentSupervisor, AgentTeardownError
-import image_generation
-import loom_auth
-from acceptance_status import source_identity as acceptance_source_identity
+from exo.workspace.skill_scanner import get_all_skills, BUILTIN_COMMANDS
+from exo.runtime.agent_supervisor import AgentSupervisor, AgentTeardownError
+from exo.runtime import image_generation
+from exo.web import loom_auth
+from exo.validation.acceptance_status import source_identity as acceptance_source_identity
 
 from contextlib import asynccontextmanager
 
@@ -162,7 +167,11 @@ _background_tasks: set[asyncio.Task] = set()
 _cron_running: set[int] = set()
 _dream_shim_proc: subprocess.Popen | None = None
 _search_index = SearchIndex()
-_CASUAL_CHAT_ROOT = Path(__file__).parent / "ExoHome"
+# ExoHome follows the named instance (LOOM_INSTANCE_ID), not LOOM_DATA_ROOT
+# alone: a bare data root has no workspace_root and must not crash import.
+_CURRENT_INSTANCE = loom_instances.current_instance()
+_CASUAL_CHAT_ROOT = ((Path(_CURRENT_INSTANCE["workspace_root"])
+                      if _CURRENT_INSTANCE else Path(__file__).parent) / "ExoHome")
 
 
 def _search_source_id() -> str:
@@ -456,7 +465,7 @@ async def _publish_agent_events(run: dict, stored_events: list[dict]) -> None:
     recipients = _event_router.recipients(event, _active_websockets.get(conv_id, set()))
     for websocket in list(recipients):
         try:
-            if agent_access.sensitive(run) and not loom_auth.credential(getattr(websocket, "scope", {})):
+            if agent_access.sensitive(run) and not loom_auth.browser_request(getattr(websocket, "scope", {})):
                 # No raw deltas, error strings, tool inputs or artifact paths.
                 safe_events = [{**stored, "payload": agent_access.event_status(stored.get("payload") or {})}
                                for stored in stored_events]
@@ -585,7 +594,7 @@ async def _launch_agent_run(
             child_task += "\nSensitive local task: keep raw information in this child. The human releases any parent handoff."
     child_task = add_canvas_notice(child_task, conv)
     if image_request is None:
-        from child_context import prepare as prepare_child_context
+        from exo.context.child_context import prepare as prepare_child_context
         async def context_status(text):
             await emit("status", {"text": text})
         backend = "llama" if harness == "local" else None
@@ -601,6 +610,7 @@ async def _launch_agent_run(
         {
             "requested_harness": run.get("requested_harness"),
             "requested_model": run.get("requested_model"),
+            "requested_effort": run.get("requested_effort"),
             "effective_harness": harness,
             "effective_model": model,
             "profile": run.get("model_profile"),
@@ -610,7 +620,13 @@ async def _launch_agent_run(
         },
     )
     await db.update_agent_run(
-        run["run_id"], effective_harness=harness, effective_model=model
+        run["run_id"], effective_harness=harness, effective_model=model,
+        model_attestation={
+            "status": "configured", "harness": harness,
+            "requested_model": run.get("requested_model"), "launch_model": model,
+            "effective_model": None, "source": "loom_child_launch",
+            "verification_level": "launch_config",
+        },
     )
 
     permission_scope = f"agent:{run['run_id']}"
@@ -660,16 +676,16 @@ async def _launch_agent_run(
             route_options["use_dream"] = True
         proc, stream = await claude_client.run_claude(
             child_task, cwd, model=provider_model, requested_model=requested_model,
+            **({"effort": run["requested_effort"]} if run.get("requested_effort") else {}),
             **common, **route_options,
             context_replay_history=getattr(current_task, "_context_replay_region", ""),
             extra_env={
                 "LOOM_AGENT_RUN_ID": run["run_id"],
                 "LOOM_PARENT_RUN_ID": run.get("parent_run_id"),
             },
-            extra_disallowed_tools=(["Agent", "Task", "Bash", "PowerShell", "KillShell", "WebSearch", "WebFetch"]
-                                    if agent_access.sensitive(run) else
-                                    ["Agent", "Task", "Bash", "PowerShell", "Write", "Edit", "NotebookEdit"]
-                                    if run.get("access") is not None and not run["access"]["write"] else None),
+            extra_disallowed_tools=(["Agent", "Task", "Bash", "PowerShell", "Write", "Edit", "NotebookEdit"]
+                                    if run.get("access") is not None and not run["access"]["write"] else
+                                    ["Agent", "Task"] if agent_access.sensitive(run) else None),
         )
     else:
         raise ValueError(f"Unsupported child harness: {harness}")
@@ -677,11 +693,16 @@ async def _launch_agent_run(
     full_text = ""
     final: dict = {}
     failure = ""
+    from exo.runtime.agent_tool_guard import ChildToolFailureGuard
+    tool_guard = ChildToolFailureGuard()
+    repeated_tool_error = False
     saw_result = False
     image_evidence = image_generation.NativeImageEvidence()
     try:
         if proc is not None and getattr(proc, "pid", None):
-            await db.update_agent_run(run["run_id"], pid=int(proc.pid))
+            # Identity is (pid, create_time) so a reused Windows PID never
+            # inherits this run's workspace reservation after a restart.
+            await db.record_agent_run_process(run["run_id"], int(proc.pid))
         async for item in stream:
             item = dict(item or {})
             if image_request is not None:
@@ -692,6 +713,18 @@ async def _launch_agent_run(
             if kind == "permission_request":
                 continue
             failure = failure or _child_terminal_error(item)
+            attestation = agent_access.public_model_attestation(item.get("model_attestation"))
+            previous_identity = {}
+            if attestation or kind in {"session_info", "result"}:
+                previous_identity = ((await db.get_agent_run(run["run_id"])) or {}).get("model_attestation") or {}
+            evidence_rank = {"launch_config": 0, "none": 0, "harness": 1, "provider_response": 2}
+            if attestation and evidence_rank.get(attestation.get("verification_level"), 0) < evidence_rank.get(previous_identity.get("verification_level"), 0):
+                attestation = None
+            if attestation:
+                identity_fields = {"model_attestation": attestation}
+                if attestation.get("effective_model"):
+                    identity_fields["effective_model"] = attestation["effective_model"]
+                await db.update_agent_run(run["run_id"], **identity_fields)
             if kind in {"text_delta", "stream_chunk"}:
                 full_text += item.get("text") or item.get("content") or ""
             if kind in {"session_info", "result"}:
@@ -700,7 +733,7 @@ async def _launch_agent_run(
                         run["run_id"], provider_session_id=str(item["session_id"])
                     )
                 effective = item.get("model") or item.get("effective_model")
-                if effective:
+                if effective and (attestation or evidence_rank.get(previous_identity.get("verification_level"), 0) == 0):
                     await db.update_agent_run(run["run_id"], effective_model=str(effective))
             if kind == "result":
                 final = item
@@ -708,12 +741,17 @@ async def _launch_agent_run(
                 if not full_text:
                     full_text = str(item.get("result_text") or item.get("text") or "")
             await emit(kind, item)
+            if image_request is None and tool_guard.observe(item):
+                repeated_tool_error = True
+                break
     finally:
         async def finish_child():
             try:
                 if proc is not None:
                     await _teardown_child_provider(proc, harness)
                     await db.update_agent_run(run["run_id"], pid=None)
+                if repeated_tool_error and hasattr(stream, "aclose"):
+                    await stream.aclose()
             finally:
                 await _resolve_pending_permissions_for_scope(
                     int(run["conversation_id"]), permission_scope,
@@ -732,11 +770,15 @@ async def _launch_agent_run(
         cleanup.result()
         if cancelled:
             raise asyncio.CancelledError
-    error = failure or ("Provider stream ended without a terminal result" if not saw_result else "")
+    error = ("Child paused after repeated identical tool failures. Review recorded outcomes and change strategy before resuming."
+             if repeated_tool_error else failure or ("Provider stream ended without a terminal result" if not saw_result else ""))
+    failure_kind = ("repeated_tool_error" if repeated_tool_error else "provider_error" if failure
+                    else "missing_terminal_result" if not saw_result else None)
     image_result = {}
     if image_request is not None and not error:
         if not image_evidence.succeeded:
             error = "No successful native generate_image tool call was observed"
+            failure_kind = "image_validation"
         else:
             try:
                 artifact = await asyncio.to_thread(
@@ -745,12 +787,15 @@ async def _launch_agent_run(
                 image_result = {"artifacts": [artifact]}
             except (ValueError, OSError) as exc:
                 error = f"Image artifact validation failed: {exc}"
+                failure_kind = "image_validation"
     return {
         "text": full_text,
         "result": final,
         "harness": harness,
         "model": model,
         "error": error,
+        "failure_kind": failure_kind,
+        "pause_requested": repeated_tool_error,
         **image_result,
     }
 
@@ -870,7 +915,7 @@ async def lifespan(app):
     _shutdown_requested = False
     await db.init_db()
     await _cron_init_db()
-    from usage_activity import activity
+    from exo.metrics.usage_activity import activity
     _spawn_background_task(activity.run(), "usage activity snapshots")
     # Reap orphan CC/LLM subprocesses from prior server instances.
     await _reap_orphan_generations()
@@ -1548,6 +1593,18 @@ def _require_admin_relay(request: Request) -> None:
         raise HTTPException(403, "Admin loopback relay required")
 
 
+def _admin_child_metadata(child):
+    return {"conv_id": child["conversation_id"], "run_id": f"agent:{child['run_id']}",
+            "kind": "child", "branch_id": child.get("parent_message_id"),
+            "mode": child.get("effective_harness") or child.get("requested_harness"),
+            "model": child.get("effective_model") or child.get("requested_model"),
+            "status": child["status"], "started_at": child.get("started_at"),
+            "completed_at": child.get("completed_at"), "queue_reason": child.get("queue_reason"),
+            "project_dir": child.get("project_dir"), "pid": child.get("pid"),
+            "model_attestation": agent_access.public_model_attestation(child.get("model_attestation")),
+            **agent_access.run_metadata(child)}
+
+
 @app.get("/api/admin/supervision")
 async def api_admin_supervision(request: Request):
     """Small metadata projection; no transcripts, cursor writes or PID scans."""
@@ -1576,14 +1633,16 @@ async def api_admin_supervision(request: Request):
                      else ("running" if draft else "preparing")})
         if snap.get("started_at"):
             item.setdefault("started_at", snap["started_at"])
-    for child in await db.list_agent_runs(statuses=["queued", "launching", "running", "cancelling"]):
+    for child in await db.list_agent_runs(statuses=["queued", "launching", "running", "cancel_requested", "needs_relaunch"]):
         run_id = f"agent:{child['run_id']}"
-        runs[run_id] = {"conv_id": child["conversation_id"], "run_id": run_id,
-                        "kind": "child", "branch_id": child.get("parent_message_id"),
-                        "mode": child.get("effective_harness") or child.get("requested_harness"),
-                        "model": child.get("effective_model") or child.get("requested_model"),
-                        "status": child["status"], "started_at": child.get("started_at"),
-                        "project_dir": child.get("project_dir"), "pid": child.get("pid")}
+        runs[run_id] = _admin_child_metadata(child)
+    try:
+        child_history = [_admin_child_metadata(child) for child in await db.list_agent_runs(
+            statuses=["failed", "paused", "cancelled", "completed"], limit=30, recently_finished=True)
+            if child.get("status") in {"failed", "paused", "cancelled", "completed"}]
+    except Exception as exc:
+        print(f"[ADMIN] Child history unavailable ({type(exc).__name__})")
+        child_history = None  # Optional history cannot take live approvals down.
     permissions = []
     public_fields = ("conv_id", "run_id", "parent_id", "draft_msg_id", "permission_scope",
                      "tool_name", "tool_input", "input_summary", "source", "risk_level",
@@ -1598,14 +1657,14 @@ async def api_admin_supervision(request: Request):
         item["branch_id"] = item.get("draft_msg_id") or item.get("parent_id") or (owner or {}).get("branch_id")
         item["profile"] = (pending.get("policy") or {}).get("profile")
         if owner:
-            if owner["status"] != "cancelling":
+            if owner["status"] not in {"cancelling", "cancel_requested"}:
                 owner["status"] = "awaiting_permission"
             item["project_dir"] = owner.get("project_dir")
             item["mode"] = owner.get("mode")
             item["model"] = owner.get("model")
         permissions.append(item)
     conversations = {}
-    for item in [*runs.values(), *permissions]:
+    for item in [*runs.values(), *permissions, *(child_history or [])]:
         cid = item["conv_id"]
         if cid not in conversations:
             conversations[cid] = await db.get_conversation(cid) or {}
@@ -1631,6 +1690,7 @@ async def api_admin_supervision(request: Request):
         print(f"[ADMIN] Completion history unavailable ({type(exc).__name__})")
         landed = None
     return JSONResponse(_scrub_surrogates({"generations": list(runs.values()), "permissions": permissions,
+                                          "child_history": child_history,
                                           "landed": landed, "landed_limit": 100}),
                         headers={"Cache-Control": "no-store"})
 
@@ -1653,9 +1713,13 @@ async def api_admin_permission_response(request_id: str, request: Request, data:
     return {"resolved": True, "allowed": data["allow"]}
 
 
+from exo.runtime.notification_permissions import install as _install_notification_permissions
+_install_notification_permissions(app, sys.modules[__name__])
+
+
 @app.post("/api/conversations/{conv_id}/context-retrieval")
 async def api_context_retrieval(conv_id: int, data: dict = Body(...)):
-    from context_checkpoints import retrieve
+    from exo.context.context_checkpoints import retrieve
     try:
         return await retrieve(data.get("token"), conv_id, message_id=data.get("message_id"),
                               offset=data.get("offset", 0), limit=data.get("limit", 8000))
@@ -1667,7 +1731,7 @@ async def api_context_retrieval(conv_id: int, data: dict = Body(...)):
 
 @app.post("/api/agent-runs/{run_id}/context-retrieval")
 async def api_child_context_retrieval(run_id: str, data: dict = Body(...)):
-    from child_context import retrieve
+    from exo.context.child_context import retrieve
     try:
         return await retrieve(data.get("token"), run_id, message_id=data.get("message_id"),
                               offset=data.get("offset", 0), limit=data.get("limit", 8000))
@@ -1707,6 +1771,7 @@ async def api_spawn_agent_run(conv_id: int, data: dict = Body(...)):
             inferred_parent_message_id = parent.get("parent_message_id")
     project_dir = data.get("project_dir") or (parent or {}).get("project_dir") or conv.get("project_dir") or "."
     try:
+        project_dir = loom_instances.require_workspace(project_dir)
         access = agent_access.validate(project_dir, data.get("access"))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1761,6 +1826,7 @@ async def api_spawn_agent_run(conv_id: int, data: dict = Body(...)):
             harness=harness,
             model=model,
             profile=data.get("profile"),
+            effort=data.get("effort"),
             project_dir=str(project_dir),
             path_scope=normalized_scope,
             client_instance_id=str(data.get("client_instance_id") or "").strip() or None,
@@ -1787,7 +1853,7 @@ async def api_spawn_agent_run(conv_id: int, data: dict = Body(...)):
 async def api_list_agent_runs(conv_id: int, parent_run_id: str | None = None, request: Request = None):
     if not await db.get_conversation(conv_id):
         raise HTTPException(status_code=404, detail="Conversation not found")
-    return [agent_access.public_run(run, human=bool(request and loom_auth.credential(request.scope)))
+    return [agent_access.public_run(run, human=bool(request and loom_auth.browser_request(request.scope)))
             for run in await db.list_agent_runs(conv_id, parent_run_id=parent_run_id)]
 
 
@@ -1798,7 +1864,7 @@ async def api_get_agent_run(run_id: str, request: Request = None):
         raise HTTPException(status_code=404, detail="Agent run not found")
     if not agent_access.sensitive(run):
         run['chat_items'] = await chat_presentations.run_items(f'agent:{run_id}')
-    return agent_access.public_run(run, human=bool(request and loom_auth.credential(request.scope)))
+    return agent_access.public_run(run, human=bool(request and loom_auth.browser_request(request.scope)))
 
 
 @app.get("/api/agent-runs/{run_id}/events")
@@ -1806,27 +1872,74 @@ async def api_list_agent_events(run_id: str, after_sequence: int = 0, limit: int
     run = await db.get_agent_run(run_id)
     if not run:
         raise HTTPException(status_code=404, detail="Agent run not found")
-    if agent_access.sensitive(run) and not (request and loom_auth.credential(request.scope)):
-        raise HTTPException(status_code=403, detail="Sensitive logs require a paired browser")
+    if agent_access.sensitive(run) and not (request and loom_auth.browser_request(request.scope)):
+        raise HTTPException(status_code=403, detail="Sensitive logs are available in the browser Agents panel")
     return await db.list_agent_events(run_id, after_sequence=after_sequence, limit=limit)
+
+
+from weakref import WeakValueDictionary
+_child_control_locks = WeakValueDictionary()
+
+
+def _child_control_lock(run_id):
+    # Hold a strong reference for the duration of each control operation;
+    # idle runs leave no permanent lock registry. Sharing and resuming the
+    # same attempt cannot race and label new private work as already released.
+    lock = _child_control_locks.get(run_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _child_control_locks[run_id] = lock
+    return lock
 
 
 @app.post("/api/agent-runs/{run_id}/release")
 async def api_release_agent_result(run_id: str, data: dict, request: Request):
-    if loom_auth.credential(request.scope) != "browser":
-        raise HTTPException(status_code=403, detail="Only a paired human browser can release sensitive output")
+    async with _child_control_lock(run_id):
+        return await _release_agent_result(run_id, data, request)
+
+
+async def _release_agent_result(run_id: str, data: dict, request: Request):
+    if not loom_auth.browser_request(request.scope):
+        raise HTTPException(status_code=403, detail="Release sensitive output from the browser Agents panel")
     run = await db.get_agent_run(run_id)
-    if not run or not agent_access.sensitive(run) or run["status"] != "completed":
-        raise HTTPException(status_code=409, detail="Release requires a completed sensitive child")
+    if not run or not agent_access.release_allowed(run):
+        raise HTTPException(status_code=409, detail="Release requires a stopped completed, failed or paused sensitive child")
     text = data.get("text")
     if not isinstance(text, str) or not text.strip() or len(text) > 32000:
         raise HTTPException(status_code=400, detail="Release must contain 1–32000 characters")
+    continuation = data.get("continuation")
+    message = None
+    if continuation is not None:
+        if not isinstance(continuation, dict):
+            raise HTTPException(400, "continuation must be a message target")
+        target = continuation.get("parent_id")
+        ancestors = await db.get_message_ancestor_ids(run["conversation_id"], target)
+        if not ancestors or (run.get("parent_message_id") and run["parent_message_id"] not in ancestors):
+            raise HTTPException(409, "Open the parent agent's branch before sharing this handoff")
+        # Reuse the ordinary atomic send/queue path and its cursor contract.
+        # Retries of the same release cannot create a second user turn.
+        message_data = {key: continuation[key] for key in (
+            "parent_id", "loom_thread_id", "cursor_id", "cursor_revision",
+            "expected_leaf_id", "client_instance_id", "queue_after_draft_id",
+            "cc_model", "cc_effort", "cc_permission_mode",
+        ) if key in continuation}
+        message_data.update(
+            role="user", content=text, topology_intent="continue", send_intent="continue",
+            launch_generation=True, generation_count=1,
+            client_request_id="handoff-" + hashlib.sha256(f"{run_id}\0{text}\0{continuation.get('client_request_id', '')}".encode()).hexdigest(),
+        )
+        message = await api_add_message(run["conversation_id"], message_data)
     await db.update_agent_run(run_id, released_result=text)
-    return {"released": True}
+    return {"released": True, "message": message}
 
 
 @app.post("/api/agent-runs/{run_id}/cancel")
 async def api_cancel_agent_run(run_id: str, request: Request = None):
+    async with _child_control_lock(run_id):
+        return await _cancel_agent_run(run_id, request)
+
+
+async def _cancel_agent_run(run_id: str, request: Request = None):
     global _agent_supervisor
     if not await db.get_agent_run(run_id):
         raise HTTPException(status_code=404, detail="Agent run not found")
@@ -1834,11 +1947,16 @@ async def api_cancel_agent_run(run_id: str, request: Request = None):
         run = await _agent_supervisor.cancel(run_id)
     else:
         run = await db.request_agent_cancel(run_id)
-    return agent_access.public_run(run, human=bool(request and loom_auth.credential(request.scope)))
+    return agent_access.public_run(run, human=bool(request and loom_auth.browser_request(request.scope)))
 
 
 @app.post("/api/agent-runs/{run_id}/resume")
 async def api_resume_agent_run(run_id: str, request: Request = None):
+    async with _child_control_lock(run_id):
+        return await _resume_agent_run(run_id, request)
+
+
+async def _resume_agent_run(run_id: str, request: Request = None):
     """Explicit recovery from owned evidence, only after verified provider exit."""
     global _agent_supervisor
     existing = await db.get_agent_run(run_id)
@@ -1858,7 +1976,26 @@ async def api_resume_agent_run(run_id: str, request: Request = None):
         run = await _agent_supervisor.resume(run_id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
-    return agent_access.public_run(run, human=bool(request and loom_auth.credential(request.scope)))
+    return agent_access.public_run(run, human=bool(request and loom_auth.browser_request(request.scope)))
+
+
+@app.post("/api/admin/agent-runs/{run_id}/{action}")
+async def api_admin_child_action(run_id: str, action: str, request: Request, data: dict = Body(...)):
+    """Human Admin relay only; reuse child ownership and verified teardown."""
+    _require_admin_relay(request)
+    if action not in {"cancel", "resume"}:
+        raise HTTPException(422, "Child action must be cancel or resume")
+    run_id = run_id.removeprefix("agent:")
+    run = await db.get_agent_run(run_id)
+    if not run:
+        raise HTTPException(404, "Agent run not found")
+    if type(data.get("conv_id")) is not int or data["conv_id"] != run["conversation_id"]:
+        raise HTTPException(409, "Child owner changed; refresh before acting")
+    if action == "cancel":
+        await api_cancel_agent_run(run_id)
+    else:
+        await api_resume_agent_run(run_id)
+    return _admin_child_metadata(await db.get_agent_run(run_id))
 
 
 @app.post("/api/generations/{draft_msg_id}/kill")
@@ -1948,7 +2085,7 @@ async def api_kill_generation(draft_msg_id: int):
 @app.get("/api/debug/state")
 async def api_debug_state(request: Request):
     """Read-only diagnostic endpoint — localhost only."""
-    import llama_client
+    from exo.providers import llama_client
 
     if not request.client or request.client.host not in ("127.0.0.1", "localhost", "::1"):
         raise HTTPException(status_code=403, detail="Localhost access only")
@@ -2929,6 +3066,13 @@ async def _advance_unambiguous_generation_cursors(gen_key: tuple) -> None:
     )
 
 
+def _turn_error_text(exc: BaseException) -> str:
+    """User-visible text for a failed agent turn; never empty or a bare class name."""
+    if is_timeout(exc):
+        return describe_failure(exc, "Agent turn")
+    return str(exc).strip() or describe_failure(exc, "Agent turn")
+
+
 def _parse_image_paths(image_path) -> list[str]:
     """Parse image_path field: handles single string, JSON array string, or list."""
     if not image_path:
@@ -2957,7 +3101,7 @@ class _LoomStaticFiles(StaticFiles):
         return response
 
 
-app.mount("/static", _LoomStaticFiles(directory="static"), name="static")
+app.mount("/static", _LoomStaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
 
 
@@ -3010,7 +3154,7 @@ async def toggle_canvas(conv_id: int, data: dict = None):
 
 @app.get("/api/canvas/{conv_id}/share-link")
 async def canvas_share_link(conv_id: int, request: Request):
-    from canvas_links import canvas_tailnet_url
+    from exo.workspace.canvas_links import canvas_tailnet_url
     conv = await db.get_conversation(conv_id)
     if not conv or not conv.get("canvas_enabled") or not is_valid_slug(conv.get("canvas_slug") or ""):
         return JSONResponse({"detail": "No enabled Canvas link"}, status_code=404)
@@ -3074,7 +3218,7 @@ async def serve_canvas_file(conv_id: int, file_path: str = "index.html"):
 @app.get("/")
 async def index():
     return FileResponse(
-        "static/index.html",
+        str(Path(__file__).parent / "static" / "index.html"),
         headers={"Cache-Control": "no-cache"},
     )
 
@@ -3113,15 +3257,11 @@ async def api_health():
     return llama_status
 
 
-
-
 # Map of probe targets to (port, health_path). All run on localhost alongside
 # main Loom; main Loom proxies them so the settings panel can probe over HTTPS
 # without browser mixed-content blocking the direct HTTP request.
 _STATUS_TARGETS = {
     "admin":   (3002, "/api/status"),
-    
-    "comfyui": (8188, "/system_stats"),
 }
 
 
@@ -3305,7 +3445,7 @@ _VISION_MODELS_CACHE: dict | None = None
 async def _refresh_local_models_cache() -> dict:
     global _LOCAL_MODELS_CACHE
     status = await health_check()
-    import llama_client as _lc
+    from exo.providers import llama_client as _lc
     disk_models = _lc.list_local_models()
     _LOCAL_MODELS_CACHE = {
         "backend": "llama",
@@ -3322,7 +3462,7 @@ async def _refresh_local_models_cache() -> dict:
 async def _refresh_vision_models_cache() -> dict:
     """Vision model list — same as main models (llama-server uses same model for all tasks)."""
     global _VISION_MODELS_CACHE
-    import llama_client as _lc
+    from exo.providers import llama_client as _lc
     disk_models = _lc.list_local_models()
     _VISION_MODELS_CACHE = {
         "backend": "llama",
@@ -3400,7 +3540,7 @@ async def _refresh_all_engines_cache() -> dict:
     dream timeout. With gather they overlap, so worst case is max() not sum().
     """
     global _ALL_ENGINES_CACHE
-    import llama_client as _lc
+    from exo.providers import llama_client as _lc
     disk_models = _lc.list_local_models()
 
     # Probe both backends concurrently. Each returns its own result/exception
@@ -3408,7 +3548,7 @@ async def _refresh_all_engines_cache() -> dict:
     status_task = _lc.health_check()
     async def _dream_probe():
         try:
-            import dream_client as _dc
+            from exo.providers import dream_client as _dc
             return await _dc.health(config.dream_host, timeout=2.0)
         except Exception:
             return None
@@ -3528,7 +3668,7 @@ async def api_local_refresh_all_models():
 # Format: { "ModelName.gguf": { ctx_size, ngl, flash_attn, kv_quant, threads,
 #             batch, ubatch, mlock, extra_args } }
 
-MODEL_CONFIG_PATH = Path(__file__).parent / "models_config.json"
+MODEL_CONFIG_PATH = Path(os.environ.get("LOOM_DATA_ROOT") or Path(__file__).parent) / "models_config.json"
 _KV_QUANT_OPTIONS = ["none", "K4", "K4_0", "K5", "K5_0", "K8", "K8_0"]
 
 
@@ -3588,7 +3728,7 @@ def _new_model_default(name: str) -> dict:
 
 def _sync_disk_models():
     """Add new .gguf files to config with defaults. Never deletes."""
-    import llama_client as _lc
+    from exo.providers import llama_client as _lc
     cfg = _load_model_configs()
     disk = _lc.list_local_models()
     for m in disk:
@@ -3608,7 +3748,7 @@ async def api_get_models_config():
 @app.put("/api/models-config")
 async def api_update_models_config(data: dict):
     """Update all model configs. Only saves entries for models that exist on disk."""
-    import llama_client as _lc
+    from exo.providers import llama_client as _lc
     disk_set = set(_lc.list_local_models())
     cfg = {}
     for name, settings in data.get("models", {}).items():
@@ -3621,7 +3761,7 @@ async def api_update_models_config(data: dict):
 @app.get("/api/disk-models")
 async def api_get_disk_models():
     """Return list of .gguf files in the models directory."""
-    import llama_client as _lc
+    from exo.providers import llama_client as _lc
     models = _lc.list_local_models()
     return {"models": models}
 
@@ -3634,7 +3774,7 @@ async def api_update_model_ids():
     and persists it in models_config.json.
     """
     import httpx
-    import llama_client as _lc
+    from exo.providers import llama_client as _lc
     cfg = _load_model_configs()
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
@@ -3974,7 +4114,7 @@ async def _history_service(request: Request) -> tuple[SearchService, object]:
     if not scope or not same_source:
         raise HTTPException(403, "History capability is missing, expired or belongs to another Loom database")
     conv = await db.get_conversation(scope.conversation_id)
-    if not conv or conv.get('backstage_parent_id'):
+    if not conv or conv.get("backstage_parent_id") or conv.get("nrol_operator"):
         raise HTTPException(403, "History is unavailable to this role")
     assigned_dir = conv.get("project_dir")
     if scope.run_id and not scope.run_id.startswith("gen:"):
@@ -4029,6 +4169,19 @@ async def api_history_tool(tool: str, request: Request, data: dict = Body(...)):
 @app.get("/api/search-space/workspaces")
 async def api_search_space_workspaces():
     return await _search_workspace_catalog()
+
+
+@app.post("/api/search-space/branches")
+async def api_search_space_branches(data: dict = Body(...)):
+    keys = data.get("workspace_keys", [])
+    query = data.get("query", "")
+    if not isinstance(keys, list) or not all(isinstance(key, str) for key in keys) or not isinstance(query, str) or len(query) > 200:
+        raise HTTPException(status_code=400, detail="Invalid branch search")
+    selected = set(keys)
+    conversation_ids = [conv_id for workspace in await _search_workspace_catalog()
+                        if workspace["workspace_key"] in selected and workspace["policy"] != "excluded"
+                        for conv_id in workspace["conversation_ids"]]
+    return await db.find_workspace_branches(conversation_ids, query.strip())
 
 
 @app.put("/api/search-space/workspaces/policy")
@@ -4112,12 +4265,36 @@ async def api_create_conversation(data: dict = None):
     persona_id = data.get("persona_id")
     lore_ids = data.get("lore_ids", [])
     style_nudge = data.get("style_nudge", "Natural")
-    mode = data.get("mode", "weave")
+    mode = data.get("mode", "claude" if loom_instances.current_instance() else "weave")
     if reason := model_registry.retirement_reason(mode, data.get("cc_model")):
         raise HTTPException(410, reason)
     project_dir = data.get("project_dir")
+    try:
+        loom_instances.require_mode(mode)
+        project_dir = loom_instances.require_workspace(project_dir) if project_dir or loom_instances.current_instance() else project_dir
+    except ValueError as exc:
+        raise HTTPException(403, str(exc)) from exc
+    # `operator_mode` is the generic name; `nrol_operator` is the historical
+    # alias and the stored column. Either enables operator mode.
+    operator_mode = 1 if (data.get("operator_mode") or data.get("nrol_operator")) else 0
+    nrol_operator = operator_mode  # provider-adapter compatibility plumbing
     parallel_agents_enabled = 1 if _truthy_setting(data.get("parallel_agents_enabled")) else 0
-    pass
+    if operator_mode:
+        # Refuse before creating any workspace or row: operator mode needs an
+        # approved operator profile and a provider that profile covers.
+        blocked = _operator_block_reason(data.get("cc_model", "sonnet"))
+        if blocked:
+            raise HTTPException(status_code=400, detail=blocked)
+        # Operator conversations are CC sessions launched from a neutral
+        # workspace — never the Loom repo or an extension's repo — so any
+        # file path the session touches is outside its project boundary.
+        mode = "claude"
+        if not project_dir:
+            instance = loom_instances.current_instance()
+            operator_dir = (Path(instance["workspace_root"]) / "operator" if instance
+                            else state_path("operator-workspace"))
+            operator_dir.mkdir(parents=True, exist_ok=True)
+            project_dir = str(operator_dir)
 
     first_turn = data.get("first_turn", "character")  # "character" or "user"
     custom_scene = data.get("custom_scene")
@@ -4134,8 +4311,6 @@ async def api_create_conversation(data: dict = None):
         custom_scene = None
         first_turn = "user"
 
-    pass
-
     if mode == "claude":
         resolved_mode = _mode_for_cc_model(cc_model)
         if resolved_mode is None:
@@ -4150,12 +4325,17 @@ async def api_create_conversation(data: dict = None):
             _reject_disabled_umans_for_new_selection(cc_model)
 
     if parallel_agents_enabled:
-        pass
+        if nrol_operator:
+            raise HTTPException(400, "Parallel agents are not available for operator conversations")
         if mode not in _AGENT_WORKSPACE_MODES:
             raise HTTPException(400, "Parallel agents are only available for agent conversations")
         if not project_dir:
             raise HTTPException(400, "Parallel agents require a working directory")
 
+    try:
+        loom_instances.require_mode(mode)
+    except ValueError as exc:
+        raise HTTPException(403, str(exc)) from exc
     conv = await db.create_conversation(
         title, character_id, mode=mode, project_dir=project_dir
     )
@@ -4175,7 +4355,8 @@ async def api_create_conversation(data: dict = None):
         system_prompt=(system_prompt.strip() if isinstance(system_prompt, str) and system_prompt.strip() else None),
         parallel_agents_enabled=parallel_agents_enabled,
     )
-    pass
+    if nrol_operator:
+        fields["nrol_operator"] = 1
     if mode in ("local", "weave") and local_model:
         fields["local_model"] = local_model
     await db.update_conversation_fields(conv["id"], **fields)
@@ -4281,6 +4462,10 @@ async def api_create_casual_chat(data: dict = Body(...)):
     if is_umans_model(model) or openrouter_client.is_openrouter_model(model):
         _reject_disabled_umans_for_new_selection(model)
     workspace = _CASUAL_CHAT_ROOT
+    try:
+        loom_instances.require_workspace(str(workspace))
+    except ValueError as exc:
+        raise HTTPException(403, str(exc)) from exc
     if workspace.is_symlink() or workspace.is_junction():
         raise HTTPException(400, "ExoHome must be an ordinary workspace directory")
     try:
@@ -4337,21 +4522,31 @@ async def api_update_codex_goal(conv_id: int, data: dict):
     if action == "get" and not session_id:
         return {"source": "loom", "goal": _loom_goal()}
 
+    operator_mode = bool(conv.get("nrol_operator"))
+    if operator_mode:
+        blocked = _operator_block_reason(conv.get("cc_model") or "")
+        if blocked:
+            raise HTTPException(400, blocked)
     cwd = conv.get("project_dir") or str(Path(__file__).parent / "workspaces" / "codex")
     Path(cwd).mkdir(parents=True, exist_ok=True)
 
-    result = await codex_client.manage_codex_goal(
-        action=action,
-        cwd=cwd,
-        conv_id=conv_id,
-        server_port=config.port,
-        model=conv.get("cc_model") or "Codex (GPT-4o)",
-        permission_mode=conv.get("cc_permission_mode") or "default",
-        resume_session_id=session_id,
-        objective=objective,
-        status=status,
-        token_budget=token_budget,
-    )
+    from exo.extensions.managed_extensions import ExtensionError
+    try:
+        result = await codex_client.manage_codex_goal(
+            action=action,
+            cwd=cwd,
+            conv_id=conv_id,
+            server_port=config.port,
+            model=conv.get("cc_model") or "Codex (GPT-4o)",
+            permission_mode=conv.get("cc_permission_mode") or "default",
+            resume_session_id=session_id,
+            objective=objective,
+            status=status,
+            token_budget=token_budget,
+            nrol_operator=operator_mode,
+        )
+    except (ExtensionError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from exc
 
     goal = result.get("goal") or {}
     thread_id = result.get("thread_id")
@@ -4417,6 +4612,11 @@ async def api_update_conversation(conv_id: int, data: dict):
     conv = await db.get_conversation(conv_id)
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    for key in ("operator_mode", "nrol_operator"):
+        # Operator mode is conversation identity: fixed at creation, and
+        # echoing the current value back (as a settings round-trip does) is fine.
+        if key in data and int(_truthy_setting(data[key])) != int(conv.get("nrol_operator") or 0):
+            raise HTTPException(400, "Operator mode is fixed when the conversation is created")
     if "style_nudge" in data:
         fields["style_nudge"] = data["style_nudge"]
     if "persona_id" in data:
@@ -4443,6 +4643,10 @@ async def api_update_conversation(conv_id: int, data: dict):
             )
         fields["cc_model"] = cc_model
         fields["mode"] = resolved_mode
+        try:
+            loom_instances.require_mode(resolved_mode)
+        except ValueError as exc:
+            raise HTTPException(403, str(exc)) from exc
     if "cc_effort" in data:
         fields["cc_effort"] = data["cc_effort"]
     if "cc_permission_mode" in data:
@@ -4463,13 +4667,20 @@ async def api_update_conversation(conv_id: int, data: dict):
     if "system_prompt" in data:
         value = data["system_prompt"]
         fields["system_prompt"] = value.strip() if isinstance(value, str) and value.strip() else None
+    if "weave_settings" in data:
+        from exo.roleplay import weave_settings
+        try:
+            fields["weave_settings"] = _json.dumps(weave_settings.validate(data["weave_settings"]))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(422, str(exc))
     if "folder" in data:
         fields["folder"] = data["folder"]
     if "parallel_agents_enabled" in data:
         desired = 1 if _truthy_setting(data.get("parallel_agents_enabled")) else 0
         if desired:
             mode = fields.get("mode") or conv.get("mode")
-            pass
+            if conv.get("nrol_operator"):
+                raise HTTPException(400, "Parallel agents are not available for operator conversations")
             if mode not in _AGENT_WORKSPACE_MODES:
                 raise HTTPException(400, "Parallel agents are only available for agent conversations")
             if not conv.get("project_dir"):
@@ -4484,6 +4695,76 @@ async def api_update_conversation(conv_id: int, data: dict):
 async def api_delete_conversation(conv_id: int):
     await db.delete_conversation(conv_id)
     return {"ok": True}
+
+
+@app.get("/api/conversations/{conv_id}/weave/capabilities")
+async def api_weave_capabilities(conv_id: int):
+    from exo.providers import llama_client
+    from exo.roleplay.weave_runtime import WeaveRun
+    from exo.roleplay import weave_settings
+    conv = await db.get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(404, "Conversation not found")
+    model = conv.get("local_model") or config.llama_model
+    if not model or llama_client._is_dream_model(model) or llama_client.openrouter_client.is_openrouter_model(model):
+        return {"local": False, "capabilities": {}, "effective": weave_settings.resolve(conv)}
+    try:
+        response = await llama_client._client().get(llama_client._chat_host_for_model(model) + "/props",
+                                                    params={"model": llama_client._resolve_model(model)}, timeout=10)
+        response.raise_for_status()
+        from exo.roleplay import weave_capabilities
+        props = response.json()
+        caps = WeaveRun.capabilities(props)
+        verified = await weave_capabilities.saved(llama_client._chat_host_for_model(model), llama_client._resolve_model(model), props)
+        if verified.get("verified"):
+            caps["reasoning_budget"] = True
+        return {"local": True, "capabilities": caps,
+                "effective": weave_settings.resolve(conv)}
+    except Exception as exc:
+        return {"local": True, "capabilities": {}, "error": str(exc), "effective": weave_settings.resolve(conv)}
+
+
+@app.post("/api/conversations/{conv_id}/weave/verify-budget")
+async def api_weave_verify_budget(conv_id: int):
+    from exo.providers import llama_client
+    from exo.roleplay import weave_capabilities
+    conv = await db.get_conversation(conv_id)
+    if not conv:
+        raise HTTPException(404, "Conversation not found")
+    model = conv.get("local_model") or config.llama_model
+    if not model or llama_client._is_dream_model(model) or llama_client.openrouter_client.is_openrouter_model(model):
+        raise HTTPException(422, "Budget verification requires llama-server")
+    try:
+        return await weave_capabilities.verify(llama_client._client(), llama_client._chat_host_for_model(model), llama_client._resolve_model(model))
+    except Exception as exc:
+        raise HTTPException(422, str(exc))
+
+
+@app.get("/api/conversations/{conv_id}/weave/memory")
+async def api_weave_memory(conv_id: int, leaf_id: int):
+    from exo.context.continuity_engine import BranchSnapshot
+    from exo.roleplay import weave_store
+    branch = await db.get_branch_to_root(leaf_id)
+    if not branch or branch[0]["conversation_id"] != conv_id:
+        raise HTTPException(404, "Branch not found")
+    return await weave_store.state(BranchSnapshot.from_messages(branch))
+
+
+@app.put("/api/conversations/{conv_id}/weave/memory")
+async def api_correct_weave_memory(conv_id: int, data: dict):
+    from exo.context.continuity_engine import BranchSnapshot
+    from exo.roleplay import weave_store
+    from exo.roleplay import weave_settings
+    conv = await db.get_conversation(conv_id)
+    branch = await db.get_branch_to_root(data.get("leaf_id")) if type(data.get("leaf_id")) is int else []
+    if not conv or not branch or branch[0]["conversation_id"] != conv_id:
+        raise HTTPException(404, "Branch not found")
+    try:
+        snapshot = BranchSnapshot.from_messages(branch)
+        await weave_store.correct(snapshot, data.get("revision"), data.get("changes", []), weave_settings.resolve(conv))
+        return await weave_store.state(snapshot)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(409, str(exc))
 
 
 # ── Bookmarks ──
@@ -5793,18 +6074,20 @@ def _normalized_config_dict() -> dict:
 @app.get("/api/config")
 async def api_get_config():
     config.load()
-    return _normalized_config_dict()
+    return {**_normalized_config_dict(), "instance": loom_instances.current_instance()}
 
 
 @app.get("/api/visual-settings")
 async def api_visual_settings():
-    from visual_settings import load
+    from exo.web.visual_settings import load
     return JSONResponse(load(), headers={"Cache-Control":"no-store"})
 
 
 @app.put("/api/config")
 async def api_update_config(data: dict):
     config.load()
+    if loom_instances.current_instance() and "db_path" in data:
+        raise HTTPException(403, "Manage this Loom's database from Admin")
     if "llama_server_exe" in data:
         incoming = str(data.get("llama_server_exe") or "").strip()
         current = _resolve_llama_server_exe_for_config(
@@ -5871,11 +6154,11 @@ async def api_get_openrouter_usage():
 
 @app.get("/api/provider-usage")
 async def api_get_provider_usage():
-    from provider_usage import monitor
+    from exo.providers.provider_usage import monitor
     return JSONResponse(await monitor.snapshot(), headers={"Cache-Control": "no-store"})
 
 
-from usage_activity import router as usage_activity_router
+from exo.metrics.usage_activity import router as usage_activity_router
 app.include_router(usage_activity_router)
 
 
@@ -6009,7 +6292,7 @@ def load_local_gemini_models() -> list[dict]:
     import os
     from pathlib import Path
     home = Path(os.environ.get("USERPROFILE") or Path.home())
-    from gemini_client import agy_models_cache_path, _agy_model_rows
+    from exo.providers.gemini_client import agy_models_cache_path, _agy_model_rows
     cache_path = agy_models_cache_path()
     if not cache_path.exists():
         cache_path = home / ".gemini" / "models_cache.json"  # legacy read-only fallback
@@ -6124,7 +6407,7 @@ async def _dream_available_cached() -> bool | None:
     if _dream_picker_cache["ok"] is not None and now - _dream_picker_cache["checked_at"] <= _DREAM_PICKER_PROBE_TTL_SEC:
         return _dream_picker_cache["ok"]
     try:
-        import dream_client as _dc
+        from exo.providers import dream_client as _dc
         status = await asyncio.wait_for(_dc.health(config.dream_host, timeout=1.0), timeout=1.2)
     except Exception:
         status = None
@@ -6354,7 +6637,7 @@ async def api_cc_models_refresh(provider: str = "all"):
     by_family: dict = {}
 
     if req_provider == "gemini":
-        import gemini_client
+        from exo.providers import gemini_client
         models = await asyncio.to_thread(gemini_client.discover_agy_models)
         if not models:
             raise HTTPException(502, "Antigravity model discovery failed; existing models were retained.")
@@ -6368,7 +6651,7 @@ async def api_cc_models_refresh(provider: str = "all"):
         }
 
     if req_provider == "codex":
-        import codex_client
+        from exo.providers import codex_client
         models = await codex_client.discover_codex_models(force=True)
         if not models:
             raise HTTPException(502, "Codex model discovery failed; existing models were retained.")
@@ -6438,7 +6721,7 @@ async def api_cc_models_refresh(provider: str = "all"):
             skipped["anthropic"] = str(e)
 
     async def _refresh_gemini():
-        import gemini_client
+        from exo.providers import gemini_client
         try:
             models = await asyncio.to_thread(gemini_client.discover_agy_models)
             if not models:
@@ -6452,7 +6735,7 @@ async def api_cc_models_refresh(provider: str = "all"):
             skipped["gemini"] = str(e)
 
     async def _refresh_codex():
-        import codex_client
+        from exo.providers import codex_client
         try:
             models = await codex_client.discover_codex_models(force=True)
             if not models:
@@ -6491,7 +6774,7 @@ _VISION_MODEL_CACHE: dict[tuple[str, str], bool] = {}
 @app.get("/api/llama/models")
 async def api_llama_models():
     """Return .gguf models from disk plus any models reported by live llama-server."""
-    import llama_client as _lc
+    from exo.providers import llama_client as _lc
     disk_models = _lc.list_local_models()
     status = await _lc.health_check()
     live = status.get("models", [])
@@ -6510,6 +6793,15 @@ async def api_browse_dirs(path: str = ""):
     """List subdirectories of a given path for the folder picker UI."""
     import string
 
+    instance = loom_instances.current_instance()
+    if instance:
+        path = path or instance["workspace_root"]
+    if path:
+        try:
+            path = loom_instances.require_workspace(path, browsing=True)
+        except ValueError as exc:
+            raise HTTPException(403, str(exc)) from exc
+
     if not path:
         # Return drive roots on Windows, or / on Unix
         if os.name == "nt":
@@ -6527,11 +6819,17 @@ async def api_browse_dirs(path: str = ""):
         raise HTTPException(400, "Not a directory")
 
     parent = os.path.dirname(path) if path != os.path.dirname(path) else None
+    if instance and Path(path).resolve() == Path(instance["workspace_root"]).resolve():
+        parent = None
 
     try:
         entries = []
         for entry in sorted(os.scandir(path), key=lambda e: e.name.lower()):
             if entry.is_dir() and not entry.name.startswith("."):
+                try:
+                    loom_instances.require_workspace(entry.path, browsing=True)
+                except ValueError:
+                    continue
                 entries.append({"name": entry.name, "path": entry.path})
         return {"parent": parent, "dirs": entries, "current": path}
     except PermissionError:
@@ -6769,7 +7067,7 @@ async def serve_project_artifacts(conv_id: int):
 
 @app.get("/api/conversations/{conv_id}/workspace-files")
 async def api_workspace_files(conv_id: int, path: str = ""):
-    from workspace_browser import WorkspaceBrowseError, list_workspace_directory
+    from exo.workspace.workspace_browser import WorkspaceBrowseError, list_workspace_directory
     conv = await db.get_conversation(conv_id)
     if not conv:
         raise HTTPException(404, "Conversation not found")
@@ -6784,7 +7082,7 @@ async def api_workspace_files(conv_id: int, path: str = ""):
 
 @app.get("/api/conversations/{conv_id}/workspace-git")
 async def api_workspace_git(conv_id: int):
-    from workspace_browser import WorkspaceBrowseError, git_workspace_summary
+    from exo.workspace.workspace_browser import WorkspaceBrowseError, git_workspace_summary
     conv = await db.get_conversation(conv_id)
     if not conv:
         raise HTTPException(404, "Conversation not found")
@@ -6865,6 +7163,8 @@ async def handle_cc_permission(data: dict):
     action = permission_policy_model.normalize_permission_request(
         tool_name=tool_name, tool_input=normalized_input, approval_method=approval_method,
         harness=source, workspace_root=context["workspace"], warned=bool(risk_reason))
+    if isolation_error := loom_instances.file_tool_error(normalized_input, context["workspace"]):
+        return {"allow": False, "decision_source": "loom_policy", "message": isolation_error}
     if child_run:
         access_error = agent_access.tool_error(child_run, tool_name, normalized_input, action.effect.value)
         if access_error:
@@ -7102,7 +7402,7 @@ async def handle_cc_permission(data: dict):
     sent_count = 0
     for ws in list(recipients):
         try:
-            if child_run and agent_access.sensitive(child_run) and not loom_auth.credential(getattr(ws, "scope", {})):
+            if child_run and agent_access.sensitive(child_run) and not loom_auth.browser_request(getattr(ws, "scope", {})):
                 continue
             await ws.send_json(_scrub_surrogates(permission_event.as_dict()))
             sent_count += 1
@@ -7335,11 +7635,16 @@ async def get_cc_hooks():
 async def codex_diagnostics(conv_id: int = None, project_dir: str = None):
     """Report Codex state that can surprise Loom users across arbitrary folders."""
     target_dir = project_dir
+    nrol_operator = False
     if conv_id:
         conv = await db.get_conversation(conv_id)
         if conv:
             target_dir = conv.get("project_dir") or target_dir
-    target_path = Path(target_dir).resolve() if target_dir else Path.cwd().resolve()
+            nrol_operator = bool(conv.get("nrol_operator"))
+    try:
+        target_path = Path(loom_instances.require_workspace(target_dir))
+    except ValueError as exc:
+        raise HTTPException(403, str(exc)) from exc
 
     config_path = Path.home() / ".codex" / "config.toml"
     config_text = ""
@@ -7362,7 +7667,7 @@ async def codex_diagnostics(conv_id: int = None, project_dir: str = None):
             project_hooks = {"error": str(e)}
 
     expected_approval, expected_sandbox = codex_client._codex_launch_policies(
-        "default"
+        "default", nrol_operator
     )
     return {
         "target_dir": str(target_path),
@@ -7370,9 +7675,9 @@ async def codex_diagnostics(conv_id: int = None, project_dir: str = None):
             "surface": "app-server",
             "approval_policy": expected_approval,
             "sandbox": expected_sandbox,
-            "writable_roots": [str(target_path)],
+            "writable_roots": [] if nrol_operator else [str(target_path)],
             "hook_scope": "disabled",
-            "mcp_servers": ["loom-agent-control"],
+            "mcp_servers": _operator_mcp_names() if nrol_operator else ["loom-agent-control"],
         },
         "project_hook": {
             "path": str(project_hook_path),
@@ -7491,7 +7796,7 @@ async def create_user_skill(data: dict):
 @app.get("/api/skills/user")
 async def list_user_skills(conv_id: int = None):
     """List only user-created custom skills (from .claude/skills/)."""
-    from skill_scanner import scan_skills_dir
+    from exo.workspace.skill_scanner import scan_skills_dir
 
     project_dir = "."
     if conv_id:
@@ -7994,7 +8299,7 @@ async def _send_pending_permissions_to_socket(
         run_id = canonical_run_id(raw_run_id)
         if run_id and run_id.startswith("agent:"):
             child = await db.get_agent_run(run_id.split(":", 1)[1])
-            if child and agent_access.sensitive(child) and not loom_auth.credential(getattr(websocket, "scope", {})):
+            if child and agent_access.sensitive(child) and not loom_auth.browser_request(getattr(websocket, "scope", {})):
                 continue
         origin_client_id = (
             pending.get("client_instance_id")
@@ -8064,6 +8369,13 @@ async def _handle_generation_with_workspace_safety(
     conv = await db.get_conversation(conv_id)
     project_dir = conv.get("project_dir") if conv else None
     mode = conv.get("mode") if conv else None
+    try:
+        loom_instances.require_mode(mode)
+        if project_dir or loom_instances.current_instance():
+            loom_instances.require_workspace(project_dir)
+    except ValueError as exc:
+        await _ws_send(conv_id, {"type": "error", "error": str(exc)})
+        return
     gen_key = getattr(asyncio.current_task(), "_gen_key", None)
     generation_id = gen_key[2] if gen_key else data.get("_gen_id")
 
@@ -8087,25 +8399,35 @@ async def _handle_generation_with_workspace_safety(
             },
         )
 
-    preparation_started = time.monotonic()
-    preparation_limit = max(0.01, float(getattr(config, "context_preparation_timeout_seconds", 120)))
+    # Each preparation step has its own clock. The recovery snapshot is a safety
+    # net: on expiry the agent launches with partial or no coverage instead of
+    # failing the turn, and it never consumes the history-preparation budget.
+    snapshot_limit = max(0.01, float(getattr(config, "workspace_snapshot_timeout_seconds", 60)))
 
-    async def _bounded_workspace_preparation(function, *args, phase, **kwargs):
+    async def _bounded_workspace_preparation(function, *args, phase, label, limit,
+                                             stop_event=None, **kwargs):
+        started = time.monotonic()
+        if stop_event is not None:
+            kwargs["stop_event"] = stop_event
         work = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
         try:
             while True:
-                elapsed = time.monotonic() - preparation_started
-                remaining = preparation_limit - elapsed
+                remaining = limit - (time.monotonic() - started)
                 if remaining <= 0:
-                    raise TimeoutError(f"Workspace preparation exceeded {preparation_limit:g}s; provider was not launched")
+                    if stop_event is not None:
+                        stop_event.set()
+                    raise TimeoutError(f"{label} exceeded {limit:g}s")
                 done, _ = await asyncio.wait({work}, timeout=min(10, remaining))
                 if done:
                     return work.result()
-                await _preparing(phase, f"Preparing workspace ({int(time.monotonic() - preparation_started)}s elapsed)…")
+                await _preparing(phase, f"{label} ({int(time.monotonic() - started)}s elapsed)…")
         finally:
-            # Cancellation stops awaiting the worker, never starts a provider.
-            # The filesystem worker may finish its external recovery writes.
+            # Cancellation stops awaiting the worker. A snapshot worker sees
+            # stop_event and discards its capture rather than recording files
+            # the launched agent may already be editing.
             if not work.done():
+                if stop_event is not None:
+                    stop_event.set()
                 work.cancel()
                 await asyncio.gather(work, return_exceptions=True)
 
@@ -8116,6 +8438,7 @@ async def _handle_generation_with_workspace_safety(
         )
         recovery_root = default_recovery_root()
         snapshot_started = time.perf_counter()
+        snapshot_stop = threading.Event()
         try:
             snapshot = await _bounded_workspace_preparation(
                 capture_workspace_snapshot,
@@ -8123,10 +8446,24 @@ async def _handle_generation_with_workspace_safety(
                 recovery_root,
                 conversation_id=conv_id,
                 generation_id=generation_id,
+                # The capture stops starting new files at the soft deadline and
+                # writes an honest partial manifest; the hard limit leaves room
+                # for in-flight reads to finish.
+                deadline=time.monotonic() + snapshot_limit,
+                stop_event=snapshot_stop,
                 phase="workspace_snapshot",
+                label="Preparing workspace recovery snapshot",
+                limit=snapshot_limit + min(15.0, max(0.5, snapshot_limit * 0.25)),
             )
-        except TimeoutError:
-            raise
+        except (TimeoutError, SnapshotAbandoned):
+            snapshot = None
+            elapsed_ms = int((time.perf_counter() - snapshot_started) * 1000)
+            print(f"[WORKSPACE-SAFETY] Snapshot timed out for conv={conv_id} after {elapsed_ms / 1000:.1f}s; launching without recovery")
+            await _preparing(
+                "launching",
+                f"Workspace recovery unavailable (snapshot timed out after {elapsed_ms / 1000:.0f}s) · launching agent…",
+                preparation_ms=elapsed_ms,
+            )
         except Exception as exc:
             print(f"[WORKSPACE-SAFETY] Snapshot failed for conv={conv_id}: {exc!r}")
             elapsed_ms = int((time.perf_counter() - snapshot_started) * 1000)
@@ -8142,7 +8479,8 @@ async def _handle_generation_with_workspace_safety(
             if snapshot is None:
                 status_text = "Workspace recovery unavailable · launching agent…"
             elif skipped:
-                status_text = f"Workspace recovery partial ({skipped} files skipped; {elapsed_ms / 1000:.1f}s) · launching agent…"
+                limit_note = "; time limit reached" if recovery_stats.get("deadline_reached") else ""
+                status_text = f"Workspace recovery partial ({skipped} files skipped{limit_note}; {elapsed_ms / 1000:.1f}s) · launching agent…"
             else:
                 reused = recovery_stats.get("files_reused", 0)
                 reuse_note = f"; reused {reused} files" if reused else ""
@@ -8158,10 +8496,15 @@ async def _handle_generation_with_workspace_safety(
 
     try:
         if conv and conv.get("canvas_enabled") and project_dir:
-            await _bounded_workspace_preparation(
-                ensure_canvas_workspace, project_dir, CANVAS_CLAUDE_MD,
-                phase="canvas_workspace",
-            )
+            try:
+                await _bounded_workspace_preparation(
+                    ensure_canvas_workspace, project_dir, CANVAS_CLAUDE_MD,
+                    phase="canvas_workspace", label="Preparing Canvas workspace",
+                    limit=snapshot_limit,
+                )
+            except TimeoutError as exc:
+                # Canvas guidance is advisory; a slow disk must not fail the turn.
+                print(f"[CANVAS] {exc} for conv={conv_id}; launching without refreshed Canvas guidance")
         await _handle_generation(websocket, conv_id, data)
     finally:
         if snapshot is not None:
@@ -9741,8 +10084,8 @@ async def _recheck_completed_codex_boundary(branch, decision, model, project_dir
 async def _handoff_payload_budget(branch, model, harness, *, backend=None):
     # An early compaction decision; adapters recheck their final rendered
     # payload after wrappers/attachments. Never call this for native resumes.
-    from replay_budget import assess_payload
-    from loom_agent_prompt import load_loom_agent_prompt
+    from exo.context.replay_budget import assess_payload
+    from exo.workspace.loom_agent_prompt import load_loom_agent_prompt
     budget = await assess_payload(
         _build_claude_history_prompt(branch, None), model=model, harness=harness,
         instructions=load_loom_agent_prompt(), backend=backend,
@@ -10072,7 +10415,7 @@ async def _handle_compact(websocket: WebSocket, conv_id: int, data: dict):
         conv = await db.get_conversation(conv_id)
         if not conv or conv.get("mode") not in _AGENT_WORKSPACE_MODES:
             raise ValueError("Manual checkpoints require an agent conversation; Weave is unchanged")
-        if conv.get('backstage_parent_id'):
+        if conv.get("nrol_operator") or conv.get("backstage_parent_id"):
             raise ValueError("Specialized operator compaction is not part of this checkpoint operation")
         client_id = str(data.get("client_instance_id") or "")
         cursor = await db.get_client_loom_cursor(conv_id, client_id) if client_id else None
@@ -10092,7 +10435,7 @@ async def _handle_compact(websocket: WebSocket, conv_id: int, data: dict):
             or parent.get("turn_lifecycle_state") in {"running", "preparing", "streaming"}
         ):
             raise ValueError("Wait for or interrupt the selected turn before compacting")
-        from context_runtime import manual_checkpoint
+        from exo.context.context_runtime import manual_checkpoint
 
         async def status(text):
             await reply({"type": "status", "text": text})
@@ -10209,7 +10552,7 @@ async def _ensure_dream_shim_running() -> tuple[bool, str]:
     except Exception:
         pass
 
-    script = Path(__file__).parent / "anthropic_dream_router.py"
+    script = Path(__file__).parent / 'exo/providers/anthropic_dream_router.py'
     if not script.is_file():
         return False, f"Dream shim script not found: {script}"
 
@@ -10245,13 +10588,66 @@ async def _ensure_dream_shim_running() -> tuple[bool, str]:
     return False, f"Dream shim started but did not answer at {url}/health"
 
 
-# parity". "claude" covers the whole claude_client launch family (incl.
-# local llama, which reuses the same CLI flags and tool stripping); "umans"
-# is its own entry because it is a distinct (if trivial) port — umans models
-# also launch through claude_client but are tracked separately so the parity
-# matrix stays an explicit signpost for future debuggers.
+def _extension_registry():
+    """Registry of user-approved workspace extensions (seam for tests)."""
+    from exo.extensions.managed_extensions import ExtensionRegistry
+    return ExtensionRegistry()
 
 
+def _operator_profiles() -> list[dict]:
+    """Approved operator profiles, or none when the registry cannot be read."""
+    try:
+        return _extension_registry().operator_profiles()
+    except Exception:
+        print("[OPERATOR] Could not read operator profiles; operator mode fails closed")
+        return []
+
+
+def _operator_mcp_names() -> list[str]:
+    """Expected operator MCP names for the Codex diagnostics endpoint."""
+    if not any("codex" in p["providers"] for p in _operator_profiles()):
+        return []
+    try:
+        names = set(_extension_registry().mcp_servers(scope="operator", provider="codex"))
+    except Exception:
+        return []
+    return sorted(names | {"web-tools"})
+
+
+def _operator_block_reason(cc_model: str, *, use_umans: bool = False) -> str | None:
+    """Refuse operator traffic that has no approved profile or lockdown port.
+
+    Operator mode attaches only the MCP surface of an approved extension
+    profile. With no profile there is nothing to attach, and a provider the
+    profiles do not list runs with its default toolset (shell, file writes)
+    in the operator workspace — the side-channel the lockdown exists to
+    close. Both cases fail before any provider launch. "claude" covers the
+    whole claude_client launch family (incl. local llama); "umans" is tracked
+    separately although it launches through claude_client.
+    """
+    profiles = _operator_profiles()
+    if not profiles:
+        return (
+            "Operator mode needs an approved operator extension profile, and "
+            "none is registered. Register and approve an extension whose "
+            "manifest declares an operator profile in Admin > Extensions."
+        )
+    allowed = {provider for p in profiles for provider in p["providers"]}
+    provider = (
+        "gemini" if is_gemini_model(cc_model)
+        else "codex" if is_codex_model(cc_model)
+        else "goose" if is_goose_model(cc_model)
+        else "dream" if is_dream_claude_model(cc_model)
+        else "umans" if use_umans or is_umans_model(cc_model)
+        else "claude"
+    )
+    if provider in allowed:
+        return None
+    return (
+        f"Operator mode is not enabled for provider '{provider}' by any approved "
+        f"operator profile (model {cc_model!r}); pick one of: "
+        f"{', '.join(sorted(allowed))}."
+    )
 
 
 def models_match(a: str, b: str) -> bool:
@@ -10545,7 +10941,12 @@ async def _handle_generation(websocket: WebSocket, conv_id: int, data: dict):
         # Also persist so the dropdown re-selects on next load
         await db.update_conversation_fields(conv_id, local_model=data["cc_model"])
 
-    if _truthy_setting(conv.get("ooda_enabled")) and not _truthy_setting(conv.get("system_only")):
+    from exo.roleplay import weave_settings
+    legacy_weave = weave_settings.resolve(conv).get("full_mode") == "legacy"
+    from exo.providers import llama_client as _weave_llama
+    _selected_weave_model = conv.get("local_model") or config.llama_model
+    legacy_weave = legacy_weave or _weave_llama._is_dream_model(_selected_weave_model) or _weave_llama.openrouter_client.is_openrouter_model(_selected_weave_model)
+    if legacy_weave and _truthy_setting(conv.get("ooda_enabled")) and not _truthy_setting(conv.get("system_only")):
         await _handle_ooda_generation(websocket, conv_id, conv, data)
     else:
         await _handle_weave_generation(websocket, conv_id, conv, data)
@@ -10582,6 +10983,8 @@ async def _handle_claude_generation(
             raise ValueError("Claude generation requires an explicit parent message")
 
         project_dir = conv.get("project_dir") or "."
+        loom_instances.require_workspace(project_dir)
+        loom_instances.require_mode(conv.get("mode"))
         canvas_enabled = bool(conv.get("canvas_enabled"))
         if project_dir != "." and not os.path.isdir(project_dir):
             await _ws_send(
@@ -10672,7 +11075,12 @@ async def _handle_claude_generation(
 
         # Operator conversations only launch on providers with a ported
         # lockdown — the model picker can otherwise route a locked-down conv
-        pass
+        # to a client that knows nothing about nrol_operator.
+        if conv.get("nrol_operator"):
+            blocked = _operator_block_reason(cc_model, use_umans=use_umans)
+            if blocked:
+                await _ws_send(conv_id, {"type": "error", "error": blocked})
+                return
 
         if conv.get("mode") != target_mode:
             print(f"[CC] Updating conversation {conv_id} mode from {conv.get('mode')} to {target_mode}")
@@ -10701,8 +11109,8 @@ async def _handle_claude_generation(
                 resume_decision = await _recheck_completed_codex_boundary(
                     branch, resume_decision, cc_model, project_dir,
                 )
-            if not conv.get('backstage_parent_id'):
-                from context_runtime import respect_manual_boundary
+            if not conv.get("nrol_operator") and not conv.get("backstage_parent_id"):
+                from exo.context.context_runtime import respect_manual_boundary
                 resume_decision = await respect_manual_boundary(branch, resume_decision)
             continuity_decision = resume_decision
             resume_session_id = resume_decision.session_id
@@ -10727,14 +11135,23 @@ async def _handle_claude_generation(
             # so agy gets prior turns as text. resume_session_id/use_resume
             # stay set so the client override (gemini_client.py:489) still
             # fires and logs. See [[agy-operator-turn2-no-response]].
-            latest_user_content = ""
-            if branch:
-                for msg in reversed(branch):
-                    if msg["role"] == "user":
-                        latest_user_content = msg["content"]
-                        break
+            if is_gemini and conv.get("nrol_operator"):
+                print(f"[CC] agy-operator turn: rebuilding full history as text "
+                      f"(fresh-conv launch has no resume memory)")
+                if parent_id:
+                    branch = await db.get_branch_to_root(parent_id)
+                prompt = _build_claude_history_prompt(branch, project_dir) or "(continue)"
+            else:
+                # When resuming, we only need the latest user message — CC has the rest
+                # Find the last user message in the branch
+                latest_user_content = ""
+                if branch:
+                    for msg in reversed(branch):
+                        if msg["role"] == "user":
+                            latest_user_content = msg["content"]
+                            break
 
-            prompt = latest_user_content or "(continue)"
+                prompt = latest_user_content or "(continue)"
         else:
             # No session resume — build full history from branch
             print(f"[CC] No session resume, building full history from branch, parent_id={parent_id}, is_gemini={is_gemini}")
@@ -10756,9 +11173,9 @@ async def _handle_claude_generation(
                 print(f"[CC] No parent_id, no branch to retrieve")
                 prompt = "(continue)"
 
-        if not conv.get('backstage_parent_id'):
+        if not conv.get("nrol_operator") and not conv.get("backstage_parent_id"):
             if use_resume:
-                from context_runtime import renew_native_retrieval
+                from exo.context.context_runtime import renew_native_retrieval
                 prompt = await renew_native_retrieval(prompt, branch)
             prompt = add_continuity_notice(
                 prompt,
@@ -10981,7 +11398,7 @@ async def _handle_claude_generation(
                     resume_session_id=resume_session_id if use_resume else None,
                     fork_session=fork_session,
                     backstage_parent_id=conv.get("backstage_parent_id"),
-                    
+                    nrol_operator=bool(conv.get("nrol_operator")),
                     is_first_turn=not use_resume,
                 )
             elif is_codex:
@@ -10996,7 +11413,7 @@ async def _handle_claude_generation(
                     resume_session_id=resume_session_id if use_resume else None,
                     fork_session=fork_session,
                     backstage_parent_id=conv.get("backstage_parent_id"),
-                    
+                    nrol_operator=bool(conv.get("nrol_operator")),
                     permission_request_handler=handle_cc_permission,
                 )
             else:
@@ -11017,7 +11434,7 @@ async def _handle_claude_generation(
                     use_dream=use_dream,
                     use_openrouter=use_openrouter,
                     backstage_parent_id=conv.get("backstage_parent_id"),
-                    
+                    nrol_operator=bool(conv.get("nrol_operator")),
                 )
         except Exception as e:
             if use_resume and (resume_rejected(e) or context_exhausted(e)):
@@ -11048,7 +11465,7 @@ async def _handle_claude_generation(
                         model=cc_model,
                         effort=cc_effort,
                         permission_mode=cc_permission_mode,
-                        
+                        nrol_operator=bool(conv.get("nrol_operator")),
                     )
                 elif is_codex:
                     proc, event_stream = await codex_client.run_codex(
@@ -11059,7 +11476,7 @@ async def _handle_claude_generation(
                         model=cc_model,
                         effort=cc_effort,
                         permission_mode=cc_permission_mode,
-                        
+                        nrol_operator=bool(conv.get("nrol_operator")),
                         permission_request_handler=handle_cc_permission,
                     )
                 else:
@@ -11078,7 +11495,7 @@ async def _handle_claude_generation(
                         use_dream=use_dream,
                         use_openrouter=use_openrouter,
                         backstage_parent_id=conv.get("backstage_parent_id"),
-                        
+                        nrol_operator=bool(conv.get("nrol_operator")),
                     )
                 use_resume = False
                 session_continuity = {
@@ -11516,7 +11933,7 @@ async def _handle_claude_generation(
         )
         recovery = turn_recovery.decide(_cc_result_error_detail(result_info) if got_error or result_info.get("is_error") else "", content_blocks,
             attempts=getattr(asyncio.current_task(), "_context_recovery_attempts", 0),
-            enabled=not conv.get('backstage_parent_id'))
+            enabled=not (conv.get("nrol_operator") or conv.get("backstage_parent_id")))
         recovering_partial = recovery.allowed and _cc_has_streamed_output(full_text, content_blocks)
         if recovery.reason == "unresolved_tool_outcome":
             result_info["error"] = _cc_result_error_detail(result_info) + " Automatic recovery paused: a tool outcome is unresolved or reported an error. Retained evidence requires reconciliation before repeating actions."
@@ -11702,7 +12119,7 @@ async def _handle_claude_generation(
                     effort=cc_effort,
                     permission_mode=cc_permission_mode,
                     backstage_parent_id=conv.get("backstage_parent_id"),
-                    
+                    nrol_operator=bool(conv.get("nrol_operator")),
                 )
             elif is_codex:
                 proc, event_stream = await codex_client.run_codex(
@@ -11714,7 +12131,7 @@ async def _handle_claude_generation(
                     effort=cc_effort,
                     permission_mode=cc_permission_mode,
                     backstage_parent_id=conv.get("backstage_parent_id"),
-                    
+                    nrol_operator=bool(conv.get("nrol_operator")),
                     permission_request_handler=handle_cc_permission,
                 )
             else:
@@ -11733,7 +12150,7 @@ async def _handle_claude_generation(
                     use_dream=use_dream,
                     use_openrouter=use_openrouter,
                     backstage_parent_id=conv.get("backstage_parent_id"),
-                    
+                    nrol_operator=bool(conv.get("nrol_operator")),
                 )
             _active_claude_procs[conv_id] = proc
             _track_generation_provider(proc)
@@ -12217,6 +12634,16 @@ async def _handle_claude_generation(
         if _active_claude_procs.get(conv_id) is proc:
             _active_claude_procs.pop(conv_id, None)
         print(f"[GEN] Claude generation error conv={conv_id}: {e}")
+        # Stop the owned provider before attempting any more persistence. A
+        # failed draft save must not leave an autonomous CLI modifying files
+        # after its consumer has returned and the browser shows a failed turn.
+        if proc and getattr(proc, "returncode", None) is None:
+            try:
+                cancel = (gemini_client.cancel_gemini if is_gemini else
+                          codex_client.cancel_codex if is_codex else claude_client.cancel_claude)
+                await cancel(proc)
+            except Exception as teardown_error:
+                print(f"[GEN] Provider cleanup failed conv={conv_id}: {teardown_error}")
         import traceback
 
         traceback.print_exc()
@@ -12237,13 +12664,14 @@ async def _handle_claude_generation(
                     json.dumps(model_attestation, separators=(",", ":"))
                     if model_attestation else None
                 ),
+                generation_ms=int((_time.time() - _gen_start_t) * 1000),
                 time_to_first_token_ms=first_token_ms,
             )
             print(f"[GEN] Saved partial draft {draft_msg_id} on error")
         elif draft_msg_id:
             await db.update_message_content(
                 draft_msg_id,
-                content=f"[Error: {e}]",
+                content=f"[Error: {_turn_error_text(e)}]",
                 cc_session_id=new_session_id or resume_session_id or None,
                 cc_session_mode=cc_session_mode,
                 cc_model_used=(actual_model or cc_model) if (actual_model or cc_model) else None,
@@ -12254,7 +12682,7 @@ async def _handle_claude_generation(
                 generation_ms=int((_time.time() - _gen_start_t) * 1000),
                 time_to_first_token_ms=first_token_ms,
             )
-        await _ws_send(conv_id, {"type": "error", "error": str(e)})
+        await _ws_send(conv_id, {"type": "error", "error": _turn_error_text(e)})
     finally:
         _gen_key = getattr(asyncio.current_task(), "_gen_key", None)
         if _gen_key:
@@ -12288,9 +12716,9 @@ async def _prepare_agent_handoff(branch, conv, model, harness, *, project_dir=No
     Specialized operators retain their explicit context/lockdown contract.
     Normal native resumes do not call this function.
     """
-    if conv.get('backstage_parent_id'):
+    if conv.get("nrol_operator") or conv.get("backstage_parent_id"):
         return _build_claude_history_prompt(branch, project_dir) or "(continue)"
-    from context_runtime import prepare_branch
+    from exo.context.context_runtime import prepare_branch
     backend = None
     if harness == "goose":
         backend = goose_client.split_goose_model(model)[0]
@@ -12541,10 +12969,12 @@ async def _handle_goose_generation(
 
     def _goose_error_text(value, default: str = "Goose error") -> str:
         if isinstance(value, BaseException):
-            if isinstance(value, (asyncio.TimeoutError, TimeoutError)) and not str(value).strip():
-                text = "Goose operation timed out"
+            # httpx timeouts have an empty str() and are not TimeoutError
+            # subclasses; never surface a bare class name such as "ReadTimeout".
+            if is_timeout(value):
+                text = describe_failure(value, "Goose operation")
             else:
-                text = str(value).strip() or value.__class__.__name__
+                text = str(value).strip() or describe_failure(value, "Goose operation")
         else:
             text = str(value or "").strip()
         return text or default
@@ -12588,7 +13018,11 @@ async def _handle_goose_generation(
             settings_updates["cc_permission_mode"] = cc_permission_mode
         if settings_updates and not _truthy_setting(conv.get("parallel_agents_enabled")):
             await db.update_conversation_fields(conv_id, **settings_updates)
-        pass
+        if conv.get("nrol_operator"):
+            blocked = _operator_block_reason(cc_model)
+            if blocked:
+                await _ws_send(conv_id, {"type": "error", "error": blocked})
+                return
 
         branch = await db.get_branch_to_root(parent_id) if parent_id else []
         resume_session_id = None
@@ -12601,8 +13035,9 @@ async def _handle_goose_generation(
                 goose_client.model_label(recorded) == goose_client.model_label(target)
             ),
         )
-        from context_runtime import respect_manual_boundary
-        resume_decision = await respect_manual_boundary(branch, resume_decision)
+        if not conv.get("nrol_operator"):
+            from exo.context.context_runtime import respect_manual_boundary
+            resume_decision = await respect_manual_boundary(branch, resume_decision)
         resume_session_id = resume_decision.session_id
         use_resume = resume_decision.can_resume
         if not use_resume:
@@ -12625,16 +13060,17 @@ async def _handle_goose_generation(
 
         prompt = await _append_prior_acp_permission_feedback(prompt, branch)
 
-        if use_resume:
-            from context_runtime import renew_native_retrieval
-            prompt = await renew_native_retrieval(prompt, branch)
-        prompt = add_continuity_notice(
-            prompt,
-            resume_decision,
-            branch,
-            "goose",
-            target_model=cc_model,
-        )
+        if not conv.get("nrol_operator"):
+            if use_resume:
+                from exo.context.context_runtime import renew_native_retrieval
+                prompt = await renew_native_retrieval(prompt, branch)
+            prompt = add_continuity_notice(
+                prompt,
+                resume_decision,
+                branch,
+                "goose",
+                target_model=cc_model,
+            )
 
         goose_image_paths, goose_file_notes = _copy_latest_user_attachments_for_goose(branch, project_dir)
         prompt = _append_attachment_notes(prompt, goose_file_notes)
@@ -12733,7 +13169,7 @@ async def _handle_goose_generation(
                 context_replay_history=_local_replay_region(branch),
                 resume_session_id=start_resume_session_id,
                 fork_session=start_fork_session,
-                
+                nrol_operator=bool(conv.get("nrol_operator")),
                 builtins=config.goose_builtins,
                 effort=cc_effort,
                 image_paths=goose_image_paths,
@@ -12931,7 +13367,7 @@ async def _handle_goose_generation(
         safe_resume_failure = use_resume and got_error and (resume_rejected(last_error) or context_exhausted(last_error)) and not streamed_before_failure
         recovery = turn_recovery.decide(last_error if got_error else "", content_blocks,
             attempts=getattr(asyncio.current_task(), "_context_recovery_attempts", 0),
-            enabled=not conv.get('backstage_parent_id'))
+            enabled=not (conv.get("nrol_operator") or conv.get("backstage_parent_id")))
         recovering_partial = recovery.allowed and streamed_before_failure
         if recovery.reason == "unresolved_tool_outcome":
             last_error += " Automatic recovery paused: a tool outcome is unresolved or reported an error. Retained evidence requires reconciliation before repeating actions."
@@ -13268,7 +13704,7 @@ async def _handle_dream_completion(
     context — the very limitation the new routing fixes.
     """
     import time as _time
-    import dream_client as _dc
+    from exo.providers import dream_client as _dc
     draft_msg_id = None
     full_text = ""
     content_blocks: list[dict] = []
@@ -13927,6 +14363,18 @@ async def _handle_weave_generation(
             )
 
         # Assemble full prompt (persona + lore injected as user turn)
+        from exo.roleplay import weave_settings
+        from exo.roleplay import weave_runtime
+        from exo.roleplay import weave_store
+        local_settings = weave_settings.resolve(conv, data.get("weave_settings"))
+        if not system_only:
+            local_settings = weave_settings.with_derived_cast(local_settings, character, persona)
+        _explicit_rp = weave_settings.validate(conv.get("weave_settings") or {})
+        if (not system_only or _minimal_ooda_enabled(conv)
+                or any(k in _explicit_rp or k in (data.get("weave_settings") or {})
+                       for k in ("cast", "response_length", "viewpoint", "narration"))):
+            system_prompt += "\n\n" + weave_settings.writing_contract(
+                local_settings, character=character, persona=persona, minimal=system_only)
         example_msgs = [] if system_only else (character.get("example_messages", []) if character else [])
         messages = assemble_prompt(
             system_prompt=system_prompt,
@@ -14011,7 +14459,7 @@ async def _handle_weave_generation(
                 mode="weave",
             )
 
-        import llama_client as _llama_client
+        from exo.providers import llama_client as _llama_client
         await _record_turn_model_attestation(
             conv_id,
             draft_msg_id,
@@ -14028,7 +14476,18 @@ async def _handle_weave_generation(
         total_output_tokens = 0
         weave_model = weave_model or None
         weave_max_tokens = int(getattr(config, "weave_max_tokens", None) or getattr(config, "max_tokens", 2048) or 2048)
-        async for item in stream_chat(messages, model=weave_model, max_tokens=weave_max_tokens):
+        local_run = None
+        if not (_llama_client._is_dream_model(weave_model) or _llama_client.openrouter_client.is_openrouter_model(weave_model)):
+            local_run = weave_runtime.WeaveRun(
+                conv, context["verbatim_messages"], messages, data.get("weave_settings"),
+                world=bool(not system_only and _truthy_setting(conv.get("ooda_enabled"))),
+                cast=local_settings.get("cast"))
+            local_events = local_run.events()
+        else:
+            if conv.get("weave_settings") not in (None, "{}", "") or data.get("weave_settings"):
+                raise ValueError("New Weave controls require llama-server; reset overrides for this backend")
+            local_events = stream_chat(messages, model=weave_model, max_tokens=weave_max_tokens)
+        async for item in local_events:
             if isinstance(item, dict):
                 if item.get("type") == "model_attestation":
                     await _record_turn_model_attestation(
@@ -14130,15 +14589,20 @@ async def _handle_weave_generation(
 
         # Update draft with final content
         _weave_gen_ms = int((_time.time() - _weave_start_t) * 1000)
-        await db.update_message_content(
-            draft_msg_id,
-            content=full_response,
-            content_blocks=json.dumps(content_blocks) if content_blocks else None,
-            turn_input_tokens=total_input_tokens,
-            turn_output_tokens=total_output_tokens,
-            cc_model_used=weave_model,
-            generation_ms=_weave_gen_ms,
-        )
+        final_fields = dict(content_blocks=json.dumps(content_blocks) if content_blocks else None,
+                            turn_input_tokens=total_input_tokens, turn_output_tokens=total_output_tokens,
+                            cc_model_used=weave_model, generation_ms=_weave_gen_ms)
+        if local_run and local_run.world_enabled:
+            await local_run.assert_current()
+            await weave_store.finalize(local_run.snapshot, local_run.world["revision"], draft_msg_id,
+                                       full_response, local_run.pending, local_run.settings,
+                                       local_run.metadata, **final_fields)
+        elif local_run:
+            await local_run.assert_current()
+            await db.update_message_content(draft_msg_id, content=full_response,
+                                            generation_metadata=json.dumps(local_run.metadata), **final_fields)
+        else:
+            await db.update_message_content(draft_msg_id, content=full_response, **final_fields)
         await db.set_active_branch(conv_id, draft_msg_id)
         msg = await db.get_message(draft_msg_id)
         await _ws_send(

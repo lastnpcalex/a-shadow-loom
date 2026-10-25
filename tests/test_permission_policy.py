@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from permission_policy import (
+from exo.permissions.permission_policy import (
     ActionBoundary,
     ActionEffect,
     NormalizedPermissionAction,
@@ -301,7 +301,7 @@ def test_shadow_record_is_provider_independent_and_redacts_paths(tmp_path):
 
 
 async def test_permission_policy_audit_persists_only_sanitized_metadata(tmp_database):
-    import database as db
+    from exo.core import database as db
 
     conv = await db.create_conversation("Permission policy audit", mode="codex")
     record = {

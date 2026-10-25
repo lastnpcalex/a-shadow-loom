@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-import database as db
+from exo.core import database as db
 import server
 from tests.test_fullstack_queue_isolation import _ControlledProvider
 from tests.test_lifecycle_handoff_browser import lifecycle_browser, playwright

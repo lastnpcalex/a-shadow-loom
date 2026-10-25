@@ -31,15 +31,16 @@ from pathlib import Path
 
 import pytest
 
-import context_preparation
-import context_runtime
-import claude_client
-import codex_client
-import gemini_client
-import goose_client
-from context_checkpoints import SQLiteCheckpointStore
-from continuity_engine import BranchSnapshot, ContextEngine, NativeCapability
-from replay_budget import estimate_tokens
+from exo.context import context_preparation
+from exo.context import context_runtime
+from exo.providers import claude_client
+from exo.providers import codex_client
+from exo.providers import gemini_client
+from exo.providers import goose_client
+from exo.context.context_checkpoints import SQLiteCheckpointStore
+from exo.context.continuity_engine import BranchSnapshot, ContextEngine, NativeCapability
+from exo.context.replay_budget import estimate_tokens
+from exo.workspace.loom_agent_prompt import load_loom_agent_prompt
 
 FAKE_PROVIDER = Path(__file__).parent / "fake_providers" / "fake_provider.py"
 HARNESSES = ("claude", "codex", "gemini", "goose")
@@ -47,7 +48,7 @@ MODELS = {"claude": "binding-model", "codex": "binding-model",
           "gemini": "binding-model", "goose": "goose:openrouter:binding-model"}
 # Include the current full harness contract in this positive binding fixture.
 # The evidence below still exceeds the preparation budget and forces a checkpoint.
-CAPACITY = 8192
+CAPACITY = max(8192, estimate_tokens(load_loom_agent_prompt()) + 6144)
 
 VALID_STATE = {
     "objective": "Continue the recorded binding task.",
@@ -62,7 +63,7 @@ VALID_STATE = {
 }
 
 
-FILLER = "Recorded binding evidence with durable facts and tool outcomes. " * 20
+FILLER = "Recorded binding evidence with durable facts and tool outcomes. " * (20 * (CAPACITY // 8192 + 1))
 CURRENT_TASK = "Grade section B now; do not repeat completed effects."
 
 
@@ -70,7 +71,7 @@ async def _branch_in_db(source, conv_id=77, fillers=20, correct=False):
     """Build the branch through the production database API (server.py's own
     persistence path); the returned root-to-leaf records are what the engine
     and the checkpoint store see."""
-    import database as db
+    from exo.core import database as db
     conv = await db.create_conversation("binding", mode="weave")
     conv_id = conv["id"]
     parent = None
@@ -113,6 +114,9 @@ class _Budget:
 def binding(monkeypatch, tmp_path):
     """Controlled production harness: capacity fixture + fake provider processes."""
     evidence = tmp_path / "provider-evidence.jsonl"
+    from unittest.mock import AsyncMock
+    from exo.providers import openrouter_client
+    monkeypatch.setattr(openrouter_client, 'ensure_budget_available', AsyncMock(return_value={}))
 
     # Exercise the real provider configuration code without touching either
     # the checkout's .agents directory or the operator's user-level AGY trust
@@ -137,8 +141,8 @@ def binding(monkeypatch, tmp_path):
                 "context_source": "binding-fixture"}
 
     monkeypatch.setattr(context_runtime, "assess_payload", assess)
-    monkeypatch.setattr("replay_budget.context_capacity", capacity)
-    monkeypatch.setattr("replay_budget.check_fresh_payload", check_fresh)
+    monkeypatch.setattr('exo.context.replay_budget.context_capacity', capacity)
+    monkeypatch.setattr('exo.context.replay_budget.check_fresh_payload', check_fresh)
 
     orig_exec = asyncio.create_subprocess_exec
 
@@ -452,7 +456,7 @@ async def test_changed_evidence_forces_fresh_preparation(harness, binding):
 async def test_unpersisted_checkpoint_cannot_be_reused(harness, binding):
     """Delete the persisted checkpoint rows (production store); the next turn
     cannot reuse what was never persisted and re-prepares on the destination."""
-    import database as db
+    from exo.core import database as db
     snapshot = BranchSnapshot.from_messages(await _branch_in_db(harness))
     await _prepare_turn(binding, snapshot, harness, SQLiteCheckpointStore(),
                         str(binding["tmp"] / "ws"))

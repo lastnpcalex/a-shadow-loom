@@ -1,4 +1,6 @@
 """Retiring Hermes removes execution, not historical data or Dream's backend."""
+
+from tests.frontend_source import read_frontend_source
 import inspect
 import json
 from pathlib import Path
@@ -7,8 +9,8 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
-import database as db
-import model_registry
+from exo.core import database as db
+from exo.core import model_registry
 import server
 
 
@@ -65,7 +67,7 @@ async def test_history_survives_explicit_migration_to_goose(client):
     assert response.json()["mode"] == "goose"
     assert await db.get_message(reply["id"]) == before
     assert server._normalize_turn_model_attestation(attestation)["harness"] == "Hermes ACP"
-    from provider_contract import select_resume_session
+    from exo.context.provider_contract import select_resume_session
     decision = select_resume_session(await db.get_branch_to_root(reply["id"]), "goose")
     assert decision.session_id is None  # Never resume a foreign native session.
 
@@ -89,7 +91,7 @@ async def test_old_queue_pauses_without_retry_loop(client, monkeypatch):
 
 
 def test_dream_goose_and_weave_survive_retirement():
-    import goose_client
+    from exo.providers import goose_client
     for harness, model in (("claude", "dream:fixture"), ("goose", "goose:dream:fixture"), ("weave", "fixture.gguf")):
         assert model_registry.retirement_reason(harness, model) is None
     assert server._mode_for_cc_model("dream:fixture") == "claude"
@@ -101,7 +103,7 @@ def test_dream_goose_and_weave_survive_retirement():
 async def test_retired_controls_show_notice_without_migrating():
     playwright = pytest.importorskip("playwright.async_api")
     root = Path(__file__).resolve().parents[1]
-    source = (root / "static/app.js").read_text(encoding="utf-8")
+    source = read_frontend_source(root / 'static/app.js')
     controls = source[source.index("function _retiredHarnessMode("):source.index("// Treat both alias", source.index("function _retiredHarnessMode("))]
     html = (root / "static/index.html").read_text(encoding="utf-8")
     # DOM-only browser fixture: no HTTP server, host lifecycle, or provider.
@@ -114,7 +116,7 @@ async def test_retired_controls_show_notice_without_migrating():
             await page.set_content(html)
             await page.locator("#input-area").evaluate("el => el.classList.remove('hidden')")
             await page.add_style_tag(content=".hidden { display: none !important; }")
-            await page.add_script_tag(content="let _inlineCCSelectionRevision = 0; window.populateCCModelDropdowns = () => { throw Error('Unexpected migration'); };" + controls)
+            await page.add_script_tag(content="window._inlineCCSelectionRevision = 0; window.populateCCModelDropdowns = () => { throw Error('Unexpected migration'); };" + controls)
             for mode in ("hermes", "dream", "prometheus"):
                 await page.evaluate("mode => updateInlineCCControls({mode, cc_model: 'sonnet'})", mode)
                 assert await page.locator("#retired-harness-notice").is_visible()

@@ -3,7 +3,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
-import database as db
+from exo.core import database as db
 from tests.test_agent_activity_browser import activity_browser, open_conversation
 
 
@@ -162,6 +162,10 @@ async def test_mobile_appearance_controls_persist_and_fit(mobile_browser, tmp_pa
     await page.locator('#appearance-font').select_option('orbitron')
     await page.locator('#appearance-scene').select_option('animated')
     await page.locator('#appearance-color').select_option('violet')
+    # Theme/font changes start a scene navigation and load a new font. Finish
+    # that work before Playwright's checkbox action waits on navigations.
+    await page.wait_for_selector('#exoloom-scene.ready')
+    await page.evaluate('document.fonts.ready')
     await page.locator('#appearance-stationary').check()
     await page.locator('#appearance-fps').select_option('20')
     assert await page.evaluate("document.documentElement.dataset.loomTheme") == 'exoloom'
@@ -175,7 +179,7 @@ async def test_mobile_appearance_controls_persist_and_fit(mobile_browser, tmp_pa
 
 
 async def test_mobile_file_picker_upload_reaches_send_payload(mobile_browser, monkeypatch, tmp_path):
-    from config import config
+    from exo.core.config import config
     monkeypatch.setattr(config, 'upload_dir', str(tmp_path))
     page, conv, user, assistant, _ = mobile_browser
     await open_conversation(page, conv, assistant)
@@ -311,3 +315,18 @@ async def test_mobile_stream_footer_and_model_pill_fit_and_shrinkwrap(mobile_bro
         };
     }''')
     assert anim_rect['sameLine'], f"Animation and stats not on same line: {anim_rect}"
+
+    # Sampling an empty/short frame can hide wrapping caused by the real loop.
+    # Measure every shipped frame synchronously so the timer cannot race it.
+    frame_deltas = await page.evaluate('''() => {
+        const anim = document.querySelector('.streaming .loom-anim');
+        const stats = document.querySelector('.streaming .gen-stats');
+        const previous = anim.textContent;
+        try {
+            return LoomActivityFrames.loom.map(frame => {
+                anim.textContent = frame;
+                return Math.abs(anim.getBoundingClientRect().top - stats.getBoundingClientRect().top);
+            });
+        } finally { anim.textContent = previous; }
+    }''')
+    assert frame_deltas and max(frame_deltas) < 15, frame_deltas

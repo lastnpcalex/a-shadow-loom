@@ -10,14 +10,14 @@ import json
 
 import pytest
 
-import context_preparation
-import database as db
-import replay_budget
-from context_preparation import (
+from exo.context import context_preparation
+from exo.core import database as db
+from exo.context import replay_budget
+from exo.context.context_preparation import (
     BoundedPreparationCoordinator,
     PreparationBudget,
 )
-from context_chunking import chunk_prefix_fragments
+from exo.context.context_chunking import chunk_prefix_fragments
 
 
 VALID_STATE = {

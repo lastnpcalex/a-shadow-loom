@@ -1,7 +1,7 @@
 """Shared background validation and private Admin write boundary."""
 import httpx
 import pytest
-import visual_settings as visual
+from exo.web import visual_settings as visual
 
 def test_profile_validates_and_persists_outside_checkout(monkeypatch,tmp_path):
     monkeypatch.setenv('EXO_STATE_DIR',str(tmp_path))

@@ -5,10 +5,10 @@ import json
 
 import pytest
 
-import database as db
-import permission_policy as policy
-import permission_rules
-from permission_risk import destructive_command_reason
+from exo.core import database as db
+from exo.permissions import permission_policy as policy
+from exo.permissions import permission_rules
+from exo.permissions.permission_risk import destructive_command_reason
 import server
 from tests.test_permission_workflows import HARNESSES, wire
 from tests.test_permission_enforcement import isolated_permissions, wait_pending
@@ -104,7 +104,7 @@ def test_only_structural_operation_evidence_counts(tmp_path, name, args, method,
 
 
 def test_native_argv_display_is_not_reinterpreted_as_a_shell_program(tmp_path):
-    from permission_commands import display_argv
+    from exo.permissions.permission_commands import display_argv
     argv = ['echo', ';', 'git', 'reset', '--hard']
     action = policy.normalize_permission_request(tool_name='Bash',
         tool_input={'command': display_argv(argv), 'command_argv': argv}, workspace_root=str(tmp_path))

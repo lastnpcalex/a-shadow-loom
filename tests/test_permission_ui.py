@@ -1,4 +1,6 @@
 """Actual approval-card DOM and click behavior, without a live Loom process."""
+
+from tests.frontend_source import read_frontend_source
 from pathlib import Path
 import pytest
 
@@ -6,7 +8,7 @@ playwright = pytest.importorskip("playwright.async_api")
 
 
 async def test_permission_cards_show_scope_and_submit_denial_note():
-    source = (Path(__file__).resolve().parents[1] / "static" / "chat.js").read_text(encoding="utf-8")
+    source = read_frontend_source(Path(__file__).resolve().parents[1] / 'static' / 'chat.js')
     # Exercise the actual production renderers with only their IO boundaries
     # stubbed. No provider, listener, host lifecycle or real permissions touched.
     functions = []
@@ -78,7 +80,7 @@ async def test_permission_cards_show_scope_and_submit_denial_note():
 @pytest.mark.parametrize("width", [320, 390, 900])
 async def test_settings_revoke_uses_actual_api_client(width):
     static = Path(__file__).resolve().parents[1] / "static"
-    source = (static / "app.js").read_text(encoding="utf-8")
+    source = read_frontend_source(static / 'app.js')
     html = (static / "index.html").read_text(encoding="utf-8")
     section = html[html.index('                <div class="form-group" id="cfg-permission-policy-group">'):
                    html.index('                <div class="settings-overrides" id="cfg-overrides-loom">')]

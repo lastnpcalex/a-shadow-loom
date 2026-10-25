@@ -6,10 +6,11 @@ import uuid
 
 import pytest
 
-import database as db
+from exo.core import database as db
+from exo.context import context_checkpoints
 import server
-from context_checkpoints import issue_retrieval_scope
-from continuity_engine import BranchSnapshot
+from exo.context.context_checkpoints import issue_retrieval_scope
+from exo.context.continuity_engine import BranchSnapshot
 from tests.test_context_retrieval_transport import retrieval_listener
 
 
@@ -35,12 +36,12 @@ async def test_native_model_retrieves_long_turn_evidence(retrieval_listener, tmp
               "If retrieval fails, report failure instead of guessing.\ncontext_scope: " + token)
     assert proof not in prompt
     calls = []
-    original_retrieve = __import__("context_checkpoints").retrieve
+    original_retrieve = context_checkpoints.retrieve
     async def observed(*args, **kwargs):
         result = await original_retrieve(*args, **kwargs)
         calls.append(kwargs.get("message_id"))
         return result
-    monkeypatch.setattr(__import__("context_checkpoints"), "retrieve", observed)
+    monkeypatch.setattr(context_checkpoints, "retrieve", observed)
     proc = None
     async def execute():
         nonlocal proc

@@ -2,7 +2,7 @@
 import asyncio
 from types import SimpleNamespace
 
-import database as db
+from exo.core import database as db
 
 
 async def test_late_provider_exit_clears_tracking_and_lease(monkeypatch, tmp_database):

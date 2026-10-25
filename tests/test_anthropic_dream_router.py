@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-import anthropic_dream_router as router
+from exo.providers import anthropic_dream_router as router
 
 
 def test_anthropic_request_converts_tools_and_tool_results():

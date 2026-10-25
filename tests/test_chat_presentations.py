@@ -7,8 +7,8 @@ import uuid
 import pytest
 from PIL import Image
 
-import database as db
-import chat_presentations as presentations
+from exo.core import database as db
+from exo.workspace import chat_presentations as presentations
 
 
 def request(mode='attach', **kwargs):
@@ -147,7 +147,7 @@ async def test_new_messages_explicit_and_forks_preserve_selections(client, owner
 
 
 def test_portable_mcp_commands_send_explicit_identity(monkeypatch):
-    import mcp_loom_agents as mcp
+    from exo.mcp import mcp_loom_agents as mcp
     monkeypatch.setenv('LOOM_CONV_ID', '4')
     monkeypatch.setenv('LOOM_PARENT_RUN_ID', 'gen:20')
     monkeypatch.setenv('LOOM_HISTORY_TOKEN', 'fixture-capability')

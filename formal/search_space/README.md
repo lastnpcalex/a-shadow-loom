@@ -69,7 +69,7 @@ The two broader failures were
 `test_goose_generation_passes_selected_effort`. Both asserted conversation-level
 setting persistence in fixtures that enable parallel agents, where production
 preserves per-run selection instead. Re-executing Git HEAD versions of
-`server.py` and `database.py` in an isolated process reproduced both failures.
+`server.py` and `exo/core/database.py` in an isolated process reproduced both failures.
 No change to that unrelated settings behavior was included.
 
 `pip check` reported inconsistent shared NumPy metadata and a torch/torchaudio
@@ -78,7 +78,7 @@ NumPy was 2.5.3; both distribution metadata directories existed. Pandas imports,
 Series arithmetic, OpenCV resize/color conversion, Pillow image resizing and
 MoviePy import passed. This was not a clean dependency-environment attestation;
 unrelated package repair was left outside the initial search change. The later
-repair is documented in [PYTHON_ENVIRONMENT.md](../../PYTHON_ENVIRONMENT.md).
+repair is documented in [PYTHON_ENVIRONMENT.md](../../docs/operations/PYTHON_ENVIRONMENT.md).
 
 The main and admin Loom servers were neither stopped nor restarted. The live
 conversation database was not used by these tests. Activation of new routes,
@@ -88,7 +88,7 @@ reload; admin reload is unnecessary for this change.
 ## Warning-repair follow-up — 2026-10-05
 
 The dependency conflicts and stale Goose assertions above were subsequently
-repaired; see [PYTHON_ENVIRONMENT.md](../../PYTHON_ENVIRONMENT.md) for causes,
+repaired; see [PYTHON_ENVIRONMENT.md](../../docs/operations/PYTHON_ENVIRONMENT.md) for causes,
 exact package versions and reproduction commands. Stricter checks also found
 and repaired SQLite handle leaks and incomplete Windows socket cleanup. Offline
 browser fixtures now control optional local/Dream discovery instead of probing

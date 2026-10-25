@@ -2,7 +2,7 @@
 
 import pytest
 
-import database as db
+from exo.core import database as db
 
 
 @pytest.fixture

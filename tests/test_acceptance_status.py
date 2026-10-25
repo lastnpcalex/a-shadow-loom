@@ -1,7 +1,7 @@
 import pytest
 from unittest.mock import AsyncMock
 
-from acceptance_status import evaluate_acceptance, publish_passing_report, read_published_report
+from exo.validation.acceptance_status import evaluate_acceptance, publish_passing_report, read_published_report
 
 
 IDENTITY = {"commit": "abc", "tested_source_sha256": "123"}
@@ -32,7 +32,7 @@ def test_acceptance_is_verified_only_on_three_way_identity_match():
 
 def test_source_identity_covers_formal_portable_context_inputs(tmp_path, monkeypatch):
     import subprocess
-    from acceptance_status import source_identity
+    from exo.validation.acceptance_status import source_identity
 
     (tmp_path / "formal" / "portable_context").mkdir(parents=True)
     model = tmp_path / "formal" / "portable_context" / "Model.lean"
@@ -62,6 +62,33 @@ async def test_main_reports_the_identity_captured_at_startup(monkeypatch):
     monkeypatch.setattr(server, "_STARTUP_SOURCE_IDENTITY", IDENTITY)
     response = await server.api_build_identity()
     assert json.loads(response.body)["source"] == IDENTITY
+
+
+def test_source_identity_covers_uncommitted_modules_and_check_inventory(tmp_path, monkeypatch):
+    import subprocess
+    from exo.validation.acceptance_status import source_identity
+
+    def fake_run(args, **_kwargs):
+        value = b"operator_nrol.py\0extensions/example/server.py\0" if args[1] == "ls-files" else "deadbeef\n"
+        return subprocess.CompletedProcess(args, 0, stdout=value)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    previous = source_identity(tmp_path)["tested_source_sha256"]
+    for name in ("static/chat/permissions.js", "static/ui/model-controls.js",
+                 "tests/suites.toml", "formal/projects.toml", "tools/check.py",
+                 "requirements-test.txt", ".github/workflows/checks.yml", "operator_nrol.py"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for text in ("first", "changed"):
+            path.write_text(text, encoding="utf-8")
+            current = source_identity(tmp_path)["tested_source_sha256"]
+            assert current != previous, name
+            previous = current
+    # A standalone extension's implementation is outside core acceptance.
+    external = tmp_path / "extensions/example/server.py"
+    external.parent.mkdir(parents=True)
+    external.write_text("extension change", encoding="utf-8")
+    assert source_identity(tmp_path)["tested_source_sha256"] == previous
 
 
 @pytest.mark.asyncio

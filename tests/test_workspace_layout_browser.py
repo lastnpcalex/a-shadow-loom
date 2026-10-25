@@ -1,7 +1,7 @@
 """Chat/composer geometry and independent Canvas pane on desktop and phone."""
 import time
 import pytest
-import database as db
+from exo.core import database as db
 from tests.test_agent_activity_browser import activity_browser, open_conversation
 
 

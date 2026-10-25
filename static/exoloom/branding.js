@@ -26,10 +26,14 @@
                 if (!canvas || !rect.width || !rect.height) continue;
                 const text = [...span.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.textContent).join('').trim();
                 const dpr = Math.min(devicePixelRatio, 2), font = parseFloat(getComputedStyle(span).fontSize);
+                // The line box is smaller than the chrome ink and its glow.
+                // Keep layout unchanged, but give the raster room on all sides.
+                const padding = font * .35;
+                const width = rect.width + padding * 2, height = rect.height + padding * 2;
                 const signature = `${text}/${rect.width}/${rect.height}/${font}/${dpr}/${document.fonts.status}`;
                 if (cache.get(canvas) === signature) continue;
-                EXOLettering.draw(canvas, text, Math.ceil(rect.width*dpr), Math.ceil(rect.height*dpr),
-                    {size:font/rect.height*100, width:heading.id === 'btn-home' ? 100 : 96});
+                EXOLettering.draw(canvas, text, Math.ceil(width*dpr), Math.ceil(height*dpr),
+                    {size:font/height*100, width:rect.width/width*(heading.id === 'btn-home' ? 100 : 96)});
                 cache.set(canvas, signature);
             }
             heading.classList.add('exo-lettering-rendered');

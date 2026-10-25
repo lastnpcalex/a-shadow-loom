@@ -5,8 +5,9 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from database import get_db
-from usage_activity import UsageActivity, _coverage, _pct_change, _period_bounds
+from exo.core.database import get_db
+from exo.core import database as db
+from exo.metrics.usage_activity import UsageActivity, _coverage, _pct_change, _period_bounds
 
 
 @pytest.fixture(autouse=True)
@@ -146,7 +147,7 @@ def test_calendar_comparisons_and_dst():
 
 
 async def test_retention_updates_without_double_count_and_survives_deletion(fixed_clock):
-    import database as db
+    from exo.core import database as db
     conv = await _insert_conversation()
     await _insert_assistant_message(conv, time.time()-3600, input_tokens=10, output_tokens=5)
     activity = UsageActivity()
@@ -175,7 +176,7 @@ async def test_missing_counters_and_daily_gaps():
 
 
 async def test_reports_are_immutable_and_catch_up(fixed_clock):
-    import usage_activity_store as store
+    from exo.metrics import usage_activity_store as store
     conv = await _insert_conversation()
     await _insert_assistant_message(conv, time.time()-86400, input_tokens=25, output_tokens=15)
     activity = UsageActivity()
@@ -189,7 +190,7 @@ async def test_reports_are_immutable_and_catch_up(fixed_clock):
     assert await activity.yesterday() == first
     from zoneinfo import ZoneInfo
     tz=ZoneInfo('America/Los_Angeles')
-    async with __import__('database').write_transaction() as tx:
+    async with db.write_transaction() as tx:
         await store.catch_up(tx,tz,datetime(2026,10,16,8,tzinfo=tz),store.DEFAULT_SETTINGS)
     history = await store.report_history(conn,tz)
     assert [r['day'] for r in history] == ['2026-10-15','2026-10-14','2026-10-13','2026-10-12']
@@ -238,7 +239,7 @@ async def test_one_missing_direction_is_not_zero():
     ('codex', None, '{invalid', 'codex'),
 ])
 def test_llama_backend_classification(mode,model,evidence,expected):
-    from usage_activity_store import footer_provider
+    from exo.metrics.usage_activity_store import footer_provider
     assert footer_provider(mode,model,evidence)==expected
 
 
@@ -272,7 +273,7 @@ async def test_after_midnight_excludes_future_records():
 
 
 async def test_branch_deletion_retains_counts():
-    import database as db
+    from exo.core import database as db
     conv=await db.create_conversation('delete branch')
     msg=await db.add_message(conv['id'],'assistant','x',turn_input_tokens=3,turn_output_tokens=4)
     await db.delete_branch(msg['id'])

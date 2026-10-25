@@ -9,13 +9,13 @@ import pytest
 @pytest.fixture(autouse=True)
 def explicit_balanced_permission_profile(monkeypatch):
     """These approval workflows exercise Balanced, independently of user defaults."""
-    from config import config
+    from exo.core.config import config
     monkeypatch.setattr(config, "default_permission_profile", "balanced")
 
 
 @pytest.mark.parametrize("output_key,exit_key", [("aggregatedOutput", "exitCode"), ("aggregated_output", "exit_code")])
 def test_command_result_supports_current_and_legacy_fields(output_key, exit_key):
-    import codex_client
+    from exo.providers import codex_client
     item = {"type": "commandExecution", "status": "completed", output_key: "fixture output", exit_key: 0}
     assert codex_client._codex_tool_output(item) == "fixture output"
     assert not codex_client._codex_tool_failed(item)
@@ -27,7 +27,7 @@ def test_command_result_supports_current_and_legacy_fields(output_key, exit_key)
 
 
 def test_codex_default_permission_mode_requests_user_approval():
-    import codex_client
+    from exo.providers import codex_client
 
     assert codex_client._codex_approval_policy("default") == "on-request"
     assert codex_client._codex_approval_policy("plan") == "on-request"
@@ -37,7 +37,7 @@ def test_codex_default_permission_mode_requests_user_approval():
 
 
 def test_codex_model_mapping_preserves_explicit_latest_selection(monkeypatch):
-    import codex_client
+    from exo.providers import codex_client
 
     monkeypatch.delenv("LOOM_CODEX_DEFAULT_MODEL", raising=False)
     monkeypatch.delenv("CODEX_MODEL", raising=False)
@@ -50,7 +50,7 @@ def test_codex_model_mapping_preserves_explicit_latest_selection(monkeypatch):
 
 
 def test_codex_model_mapping_uses_cache_only_when_selection_missing(monkeypatch, tmp_path):
-    import codex_client
+    from exo.providers import codex_client
 
     home = tmp_path / "home"
     cache_dir = home / ".codex"
@@ -75,7 +75,7 @@ def test_codex_model_mapping_uses_cache_only_when_selection_missing(monkeypatch,
 
 
 def test_codex_has_a_distinct_history_rebuild_policy():
-    import model_context
+    from exo.core import model_context
 
     for model in ("codex-gpt-5.6-sol", "gpt-5.6-sol", "codex-gpt-6-astra", "gpt-6-astra"):
         assert model_context.is_codex(model)
@@ -87,7 +87,7 @@ def test_codex_has_a_distinct_history_rebuild_policy():
 
 
 def test_codex_reasoning_effort_preserves_current_levels():
-    import codex_client
+    from exo.providers import codex_client
 
     assert codex_client._codex_reasoning_effort("xhigh") == "xhigh"
     assert codex_client._codex_reasoning_effort("max") == "max"
@@ -97,7 +97,7 @@ def test_codex_reasoning_effort_preserves_current_levels():
 
 
 def test_codex_thread_request_disables_silent_model_fallback():
-    import codex_client
+    from exo.providers import codex_client
 
     method, params = codex_client._codex_thread_request(
         "C:/workspace",
@@ -112,7 +112,7 @@ def test_codex_thread_request_disables_silent_model_fallback():
 
 
 def test_codex_model_attestation_separates_ui_request_from_effective_model():
-    import codex_client
+    from exo.providers import codex_client
 
     attestation = codex_client._codex_model_attestation(
         "codex-gpt-5.6-sol",
@@ -143,7 +143,7 @@ def test_codex_model_attestation_separates_ui_request_from_effective_model():
 
 
 def test_codex_model_attestation_detects_mismatch_and_missing_evidence():
-    import codex_client
+    from exo.providers import codex_client
 
     mismatch = codex_client._codex_model_attestation(
         "codex-gpt-5.6-sol",
@@ -164,7 +164,7 @@ def test_codex_model_attestation_detects_mismatch_and_missing_evidence():
 
 
 def test_codex_app_server_approval_mapping_is_session_scoped():
-    import codex_client
+    from exo.providers import codex_client
 
     assert codex_client._app_approval_response(
         "item/commandExecution/requestApproval",
@@ -184,7 +184,7 @@ def test_codex_app_server_approval_mapping_is_session_scoped():
 
 
 def test_codex_permissions_approval_echoes_requested_permissions():
-    import codex_client
+    from exo.providers import codex_client
 
     requested = {
         "filesystem": {
@@ -210,7 +210,7 @@ def test_codex_permissions_approval_echoes_requested_permissions():
 
 
 def test_codex_app_server_sandbox_policy_scopes_workspace(tmp_path):
-    import codex_client
+    from exo.providers import codex_client
 
     policy = codex_client._app_sandbox_policy(str(tmp_path))
 
@@ -220,7 +220,7 @@ def test_codex_app_server_sandbox_policy_scopes_workspace(tmp_path):
 
 
 def test_codex_goal_set_params_use_app_server_shape():
-    import codex_client
+    from exo.providers import codex_client
 
     params = codex_client._codex_goal_set_params(
         "thr_123",
@@ -238,7 +238,7 @@ def test_codex_goal_set_params_use_app_server_shape():
 
 
 def test_codex_slash_commands_include_goal():
-    import skill_scanner
+    from exo.workspace import skill_scanner
 
     commands = skill_scanner.get_all_skills(agent="codex")
     goal = next(cmd for cmd in commands if cmd["name"] == "goal")
@@ -248,7 +248,7 @@ def test_codex_slash_commands_include_goal():
 
 
 def test_codex_token_usage_updated_event_is_normalized():
-    import codex_client
+    from exo.providers import codex_client
 
     raw = {
         "method": "thread/tokenUsage/updated",
@@ -269,7 +269,7 @@ def test_codex_token_usage_updated_event_is_normalized():
 
 
 def test_codex_completed_turn_preserves_provider_error_detail():
-    import codex_client
+    from exo.providers import codex_client
 
     raw = {
         "method": "turn/completed",
@@ -290,7 +290,7 @@ def test_codex_completed_turn_preserves_provider_error_detail():
 async def test_codex_stdout_eof_terminates_turn_instead_of_hanging(
     monkeypatch, tmp_path
 ):
-    import codex_client
+    from exo.providers import codex_client
 
     class FakeStdin:
         def __init__(self, proc):
@@ -391,7 +391,7 @@ async def test_codex_stdout_eof_terminates_turn_instead_of_hanging(
 async def test_codex_thread_idle_does_not_abort_an_active_tool_turn(
     monkeypatch, tmp_path, terminal_status
 ):
-    import codex_client
+    from exo.providers import codex_client
 
     class FakeStdin:
         def __init__(self, proc):
@@ -571,7 +571,7 @@ async def test_codex_thread_idle_does_not_abort_an_active_tool_turn(
 async def test_cancelling_codex_event_stream_waits_for_process_exit(
     monkeypatch, tmp_path
 ):
-    import codex_client
+    from exo.providers import codex_client
 
     class FakeStdin:
         def __init__(self, proc):
@@ -672,7 +672,7 @@ async def test_cancelling_codex_event_stream_waits_for_process_exit(
 
 
 async def test_codex_app_server_permission_uses_direct_handler():
-    import codex_client
+    from exo.providers import codex_client
 
     calls = []
 
@@ -759,7 +759,7 @@ def test_codex_permission_hook_posts_to_loom_and_outputs_allow(monkeypatch):
 
 
 async def test_loom_permission_endpoint_blocks_until_user_decision(tmp_database):
-    import database as db
+    from exo.core import database as db
     import server
 
     server._pending_hook_permissions.clear()
@@ -873,7 +873,7 @@ def test_destructive_git_variants_require_loom_approval(command, reason_fragment
 
 
 async def test_destructive_git_permission_waits_for_one_time_user_decision(tmp_database):
-    import database as db
+    from exo.core import database as db
     import server
 
     server._pending_hook_permissions.clear()
@@ -994,7 +994,7 @@ def test_permission_command_guard_ignores_scan_words_in_quoted_arguments(command
 
 
 async def test_permission_request_falls_back_to_exact_origin_socket(tmp_database):
-    import database as db
+    from exo.core import database as db
     import server
 
     class Socket:
@@ -1060,7 +1060,7 @@ async def test_permission_request_falls_back_to_exact_origin_socket(tmp_database
 async def test_pending_permission_replays_to_exact_origin_without_subscription(
     tmp_database,
 ):
-    import database as db
+    from exo.core import database as db
     import server
 
     class Socket:
@@ -1100,7 +1100,7 @@ async def test_pending_permission_replays_to_exact_origin_without_subscription(
 async def test_pending_permission_does_not_replay_to_another_run_observer(
     tmp_database,
 ):
-    import database as db
+    from exo.core import database as db
     import server
 
     class Socket:
@@ -1147,7 +1147,7 @@ async def test_pending_permission_does_not_replay_to_another_run_observer(
 async def test_pending_permission_replays_to_exact_draft_after_origin_reload(
     tmp_database,
 ):
-    import database as db
+    from exo.core import database as db
     import server
 
     class Socket:
@@ -1207,7 +1207,7 @@ async def test_pending_permission_replays_to_exact_draft_after_origin_reload(
 
 
 async def test_loom_permission_endpoint_warns_instead_of_auto_denial(tmp_database):
-    import database as db
+    from exo.core import database as db
     import server
 
     server._pending_hook_permissions.clear()
@@ -1259,7 +1259,7 @@ async def test_loom_permission_endpoint_warns_instead_of_auto_denial(tmp_databas
 
 
 async def test_loom_permission_endpoint_auto_allows_workspace_goose_tree(tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     server._pending_hook_permissions.clear()
@@ -1369,7 +1369,7 @@ def test_loom_permission_fingerprint_scopes_remembered_grants():
 
 
 async def test_codex_diagnostics_reports_target_folder(tmp_database, tmp_path):
-    import database as db
+    from exo.core import database as db
     import server
 
     conv = await db.create_conversation(
@@ -1391,7 +1391,7 @@ async def test_codex_diagnostics_reports_target_folder(tmp_database, tmp_path):
 
 
 def test_codex_diff_events_normalize_to_edit_tool_payload():
-    import codex_client
+    from exo.providers import codex_client
 
     raw = {
         "method": "turn/diff/updated",
@@ -1411,7 +1411,7 @@ def test_codex_diff_events_normalize_to_edit_tool_payload():
 
 
 def test_only_codex_turn_status_notifications_can_finalize_turns():
-    import codex_client
+    from exo.providers import codex_client
 
     completed = {
         "method": "thread/status/changed",
@@ -1431,7 +1431,7 @@ def test_only_codex_turn_status_notifications_can_finalize_turns():
 
 
 def test_codex_status_value_unwraps_object_status_payload():
-    import codex_client
+    from exo.providers import codex_client
 
     nested_idle = {
         "method": "thread/status/changed",
@@ -1502,7 +1502,7 @@ def test_permission_hook_denies_image_reads(monkeypatch):
 
 
 def test_codex_permission_feedback_steers_only_meaningful_notes():
-    import codex_client
+    from exo.providers import codex_client
 
     assert codex_client._permission_feedback_text(
         {"feedback": "Use the reviewed destination instead."},
@@ -1584,7 +1584,7 @@ def test_permission_guard_blocks_actual_disk_management_executables(command):
 
 
 async def test_loom_permission_endpoint_returns_user_feedback_to_adapter(tmp_database):
-    import database as db
+    from exo.core import database as db
     import server
 
     server._pending_hook_permissions.clear()
@@ -1630,7 +1630,7 @@ async def test_loom_permission_endpoint_returns_user_feedback_to_adapter(tmp_dat
 async def test_permission_lifecycle_cancellation_is_not_reported_as_user_denial(
     tmp_database,
 ):
-    import database as db
+    from exo.core import database as db
     import server
 
     server._pending_hook_permissions.clear()
@@ -1686,7 +1686,7 @@ async def test_permission_lifecycle_cancellation_is_not_reported_as_user_denial(
 
 
 async def test_permission_resolution_persists_feedback_for_acp_continuation(tmp_database):
-    import database as db
+    from exo.core import database as db
 
     conv = await db.create_conversation("Permission Audit", mode="goose")
     user = await db.add_message(conv["id"], "user", "copy it")
@@ -1713,7 +1713,7 @@ async def test_permission_resolution_persists_feedback_for_acp_continuation(tmp_
 async def test_codex_permission_note_is_steered_into_the_active_turn(
     monkeypatch, tmp_path
 ):
-    import codex_client
+    from exo.providers import codex_client
 
     class FakeStdin:
         def __init__(self, proc):
@@ -1842,7 +1842,7 @@ async def test_codex_permission_note_is_steered_into_the_active_turn(
 async def test_websocket_permission_feedback_is_persisted_with_exact_draft(
     tmp_database,
 ):
-    import database as db
+    from exo.core import database as db
     import server
     from starlette.websockets import WebSocketDisconnect
 

@@ -4,7 +4,7 @@ import json
 
 import pytest
 import uvicorn
-import database as db
+from exo.core import database as db
 
 from tests.test_model_registry import canary_registry, CANARY
 from tests.test_fullstack_queue_isolation import _eventually, _free_port
@@ -13,8 +13,9 @@ playwright = pytest.importorskip("playwright.async_api")
 
 
 @pytest.mark.parametrize("old_host", [False, True])
-async def test_picker_registry_and_preserved_selections(tmp_database, canary_registry, old_host):
+async def test_picker_registry_and_preserved_selections(tmp_database, canary_registry, old_host, isolate_model_discovery):
     import server
+    isolate_model_discovery()
     port = _free_port()
     fixture_server = uvicorn.Server(uvicorn.Config(server.app, host="127.0.0.1", port=port, log_level="warning", lifespan="off", ws="websockets-sansio"))
     task = asyncio.create_task(fixture_server.serve())
@@ -64,8 +65,9 @@ async def test_picker_registry_and_preserved_selections(tmp_database, canary_reg
         await asyncio.wait_for(task, timeout=10)
 
 
-async def test_branch_picker_uses_recorded_model_and_keeps_explicit_choice(tmp_database):
+async def test_branch_picker_uses_recorded_model_and_keeps_explicit_choice(tmp_database, isolate_model_discovery):
     import server
+    isolate_model_discovery()
 
     conv = await db.create_conversation("Model picker branches", mode="claude")
     await db.update_conversation_fields(conv["id"], cc_model="sonnet")

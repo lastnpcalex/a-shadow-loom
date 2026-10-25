@@ -178,7 +178,7 @@ async function loadLlamaModels(opts = {}) {
 }
 
 // Memory services: shared visibility for local processes that intentionally
-// park GPU or system RAM (Llama, Dream/DiffusionGemma, ComfyUI).
+// park GPU or system RAM (Llama, Dream/DiffusionGemma).
 function fmtMb(mb) {
     if (mb === null || mb === undefined) return '-';
     const n = Number(mb) || 0;
@@ -238,7 +238,7 @@ async function renderMemoryServices() {
     } catch (e) { return; }
     const byKey = {};
     (data.services || []).forEach(s => { byKey[s.key] = s; });
-    for (const key of ['llama', 'dream', 'comfy']) {
+    for (const key of ['llama', 'dream']) {
         const panel = document.getElementById(key + '-memory-panel');
         if (!panel) continue;
         const svc = byKey[key];
@@ -263,7 +263,7 @@ async function llamaSwitchModel() {
     btn.disabled = false;
 }
 
-async function llamaUnloadForComfy() {
+async function llamaUnload() {
     if (!await confirmDialog('Unload Llama Server and release its model memory? This stops llama-server until you reload it.', 'Unload Llama')) return;
     const btn = document.getElementById('btn-llama-unload');
     if (btn) btn.disabled = true;
@@ -306,7 +306,6 @@ async function loadMeta() {
         ['🌐 Main EXO', `https://${h}:${META.main_port}`],
         ['🧪 Test', `http://${h}:${META.test_port}`],
         ['🦙 Llama', `http://${h}:${META.llama_port}`],
-        ['🎨 ComfyUI', `http://${h}:${META.comfy_port}`],
     ];
     document.getElementById('quick-links').innerHTML = links
         .map(([label, url]) => `<a class="quick-link" href="${url}" target="_blank" rel="noopener">${label}</a>`)
@@ -347,15 +346,6 @@ const SERVER_HEAD_ACTIONS = {
         ],
         target: 'out-llama',
     },
-    comfy: {
-        on: [
-            { cls: 'btn btn-warn', label: 'Unload', tool: 'comfyui-stop', confirm: 'Unload ComfyUI by stopping its process?' },
-        ],
-        off: [
-            { cls: 'btn btn-green', label: 'Start',  tool: 'comfyui-start' },
-        ],
-        target: 'out-comfy',
-    },
     dream: {
         on: [
             { cls: 'btn btn-cyan', label: 'Restart', tool: 'dream-restart', confirm: 'Restart Dream Engine? This unloads Dream, releases cache, then starts it again.' },
@@ -393,18 +383,18 @@ async function refreshPorts() {
         const r = await fetch('/api/ports-status', { cache: 'no-store' });
         if (r.ok) d = await r.json();
     } catch (e) { return; }
-    const order = [['main', 'EXO'], ['test', 'Test'], ['llama', 'Llama'], ['dream', 'Dream Engine'], ['comfy', 'Comfy']];
+    const order = [['main', 'EXO'], ['test', 'Test'], ['llama', 'Llama'], ['dream', 'Dream Engine']];
     const health = document.getElementById('service-health');
     if (health) health.innerHTML = order.filter(([key]) => key !== 'dream').map(([key, label]) =>
         `<div class="health-tile"><span>${label}</span><strong class="${typeof d[key] !== 'boolean' ? '' : d[key] ? 'health-online' : 'health-offline'}">${typeof d[key] !== 'boolean' ? 'Unknown' : d[key] ? 'Reachable' : 'Offline'}</strong></div>`).join('');
     document.getElementById('pulse-grid').innerHTML = order
         .map(([k, label]) => `<span class="pulse-item"><span class="dot ${d[k] ? 'on' : 'off'}"></span>${label}</span>`)
         .join('');
-    for (const k of ['llama', 'comfy', 'dream']) {
+    for (const k of ['llama', 'dream']) {
         const dot = document.getElementById('dot-' + k);
         if (dot) dot.className = 'dot ' + (d[k] ? 'on' : 'off');
     }
-    for (const k of ['llama', 'comfy', 'dream']) renderServerHeadActions(k, !!d[k]);
+    for (const k of ['llama', 'dream']) renderServerHeadActions(k, !!d[k]);
 }
 
 function _instanceActionsHtml(s) {
@@ -434,6 +424,29 @@ async function refreshInstances() {
     if (d.admin_pid) window.currentAdminPid = d.admin_pid;
     const instances = d.instances || [];
 
+    const named = document.getElementById('named-loom-cards');
+    if (named) {
+        for (const s of instances.filter(s => s.data_root)) {
+            let card = document.getElementById('named-card-' + s.name);
+            if (!card) {
+                card = document.createElement('div');
+                card.id = 'named-card-' + s.name;
+                card.className = 'card server-card';
+                card.innerHTML = `<div class="card-head"><h2><span class="dot" id="dot-${s.name}"></span> <span data-loom-label></span> <span class="port-tag" id="${s.name}-port-tag"></span></h2><div class="head-actions" id="head-actions-${s.name}"></div></div>
+                    <p data-loom-paths class="empty-note"></p><div class="action-row"><a data-loom-link class="btn btn-cyan" target="_blank" rel="noopener">Open Loom</a><button type="button" class="btn btn-ghost" data-loom-edit>Settings</button><span id="${s.name}-pid-label"></span></div><pre class="server-out" id="out-${s.name}"></pre>`;
+                named.appendChild(card);
+            }
+            card.querySelector('[data-loom-label]').textContent = s.label;
+            card.querySelector('[data-loom-paths]').textContent = `Storage: ${s.data_root}\nWorkspace: ${s.workspace_root}`;
+            const url = new URL(location.href);
+            url.port = s.port;
+            url.protocol = (s.scheme || 'https') + ':';
+            url.pathname = '/'; url.search = '?folders'; url.hash = '';
+            card.querySelector('[data-loom-link]').href = url.href;
+            card.querySelector('[data-loom-edit]').onclick = () => editNamedLoom(s);
+        }
+    }
+
     // Mirror state onto the matching server-cards, so the
     // start/stop/restart controls and PID/DB readouts live there.
     for (const s of instances) {
@@ -453,11 +466,75 @@ async function refreshInstances() {
     }
 }
 
+async function openNewLoomForm() {
+    const form = document.getElementById('new-loom-form');
+    form.hidden = !form.hidden;
+    if (form.hidden) return;
+    const status = document.getElementById('new-loom-status');
+    try {
+        const r = await fetch('/api/instances/options');
+        if (!r.ok) throw new Error('Could not inspect available ports');
+        const d = await r.json();
+        form.elements.port.replaceChildren(...d.available_ports.map(port => new Option(port, port)));
+        status.textContent = d.registry_errors?.length ? 'Extension port claims could not be verified.' : '';
+    } catch (e) { status.textContent = e.message; }
+}
+
+async function createNamedLoom(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('[type="submit"]');
+    const status = document.getElementById('new-loom-status');
+    const payload = Object.fromEntries(new FormData(form));
+    payload.port = Number(payload.port);
+    payload.enable_braid = form.elements.enable_braid.checked;
+    payload.enable_weave = form.elements.enable_weave.checked;
+    button.disabled = true;
+    status.textContent = 'Creating Loom and copying workspace files… (large workspaces may take several minutes; please keep this page open)';
+    try {
+        const r = await fetch('/api/instances', {method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload)});
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || 'Creation failed');
+        status.textContent = `${d.label} created. Use Start to launch it.`;
+        await refreshInstances();
+    } catch (e) { status.textContent = e.message; }
+    finally { button.disabled = false; }
+}
+
+async function editNamedLoom(instance) {
+    const card = document.getElementById('named-card-' + instance.name);
+    if (card.querySelector('form')) return;
+    const form = document.createElement('form');
+    form.innerHTML = `<label>Name <input class="select" name="label" required maxlength="80"></label>
+        <label>Initial appearance <select class="select" name="theme"><option value="exoloom">ExoLoom</option><option value="legacy">Classic</option><option value="studio">Studio</option></select></label>
+        <p class="empty-note">Applies only to browsers without saved appearance settings. Existing Loom styles are preserved.</p>
+        <label><input type="checkbox" name="enable_braid"> Braid</label> <label><input type="checkbox" name="enable_weave"> Weave</label>
+        <button class="btn btn-cyan" type="submit">Save</button><button class="btn btn-ghost" type="button">Cancel</button><p role="status" class="empty-note"></p>`;
+    form.elements.label.value = instance.label;
+    form.elements.theme.value = instance.theme;
+    for (const key of ['enable_braid','enable_weave']) form.elements[key].checked = instance[key];
+    form.querySelector('[type="button"]').onclick = () => form.remove();
+    form.onsubmit = async event => {
+        event.preventDefault();
+        const payload = {label: form.elements.label.value, theme: form.elements.theme.value,
+            enable_braid: form.elements.enable_braid.checked, enable_weave: form.elements.enable_weave.checked};
+        try {
+            const r = await fetch('/api/instances/' + instance.name, {method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || 'Save failed');
+            form.remove(); await refreshInstances();
+            showToast('Saved. Reload this Loom page to update its name and mode controls. Appearance defaults apply to new browsers.');
+        } catch (e) { form.querySelector('[role="status"]').textContent = e.message; }
+    };
+    card.appendChild(form);
+}
+
 
 // ── Instance + admin actions ────────────────────────────────────────
 function _writeInstanceStatus(name, text, isError) {
     // Show progress + completion on both the compact Overview note and the
     // full Servers-page server-out, so the same "starting, started" widget
+    // feedback the llama/dream cards already gave you is mirrored here.
     const stamp = new Date().toLocaleTimeString();
     const line = '[' + stamp + '] ' + text;
     const note = document.getElementById('status-' + name);
@@ -658,7 +735,7 @@ async function runTool(name, opts = {}) {
     if (/^dream-/.test(name)) {
         await renderMemoryServices();
     }
-    if (/^comfyui-|^clear-vram$|^memory-status$/.test(name)) {
+    if (/^clear-vram$|^memory-status$/.test(name)) {
         await renderMemoryServices();
     }
     scheduleRefresh(30000);
@@ -770,6 +847,8 @@ async function saveDbStorage() {
 
 // ── Boot ────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', async () => {
+    document.getElementById('btn-new-loom')?.addEventListener('click', openNewLoomForm);
+    document.getElementById('new-loom-form')?.addEventListener('submit', createNamedLoom);
     document.querySelectorAll('.nav-item').forEach(b =>
         b.addEventListener('click', () => setView(b.dataset.view)));
     document.getElementById('btn-admin-restart').addEventListener('click', () => adminAction('restart'));
@@ -783,7 +862,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('btn-extensions-refresh')?.addEventListener('click', loadExtensions);
     document.getElementById('btn-extension-register')?.addEventListener('click', registerExtension);
     document.getElementById('btn-llama-switch').addEventListener('click', llamaSwitchModel);
-    document.getElementById('btn-llama-unload').addEventListener('click', llamaUnloadForComfy);
+    document.getElementById('btn-llama-unload').addEventListener('click', llamaUnload);
     document.getElementById('btn-llama-reload').addEventListener('click', llamaReloadSelected);
     document.getElementById('btn-db-refresh').addEventListener('click', loadDbStorage);
     document.getElementById('btn-db-save').addEventListener('click', saveDbStorage);

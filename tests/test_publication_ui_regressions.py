@@ -1,7 +1,7 @@
 """User-visible regressions for exact navigation, notices and budget labels."""
 import asyncio
 from playwright.async_api import expect
-import database as db
+from exo.core import database as db
 from tests.test_agent_activity_browser import activity_browser, open_conversation
 from tests.test_exoloom_mobile_browser import mobile_browser
 from tests.test_admin_restart_browser import dashboard

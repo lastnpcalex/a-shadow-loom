@@ -7,9 +7,9 @@ import time
 import pytest
 import uvicorn
 
-import database as db
-from agent_events import ChildEventWriter
-from event_router import SubscriptionRouter
+from exo.core import database as db
+from exo.runtime.agent_events import ChildEventWriter
+from exo.runtime.event_router import SubscriptionRouter
 from tests.test_fullstack_queue_isolation import _eventually, _free_port
 from tests.lifecycle_metrics import browser_delta, browser_sample, observe
 
@@ -48,6 +48,9 @@ async def activity_browser(tmp_database, tmp_path, monkeypatch, isolate_model_di
             browser = await pw.chromium.launch(headless=True)
             context = await browser.new_context()
             page = await context.new_page()
+            # Quota monitoring starts during page boot. Mock it before goto,
+            # otherwise an in-flight live probe can outrun a test's later route.
+            await page.route('**/api/provider-usage', lambda route: route.fulfill(json={'providers': []}))
             errors = []
             page.on("pageerror", lambda exc: errors.append(str(exc)))
             await page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded")
@@ -67,9 +70,113 @@ async def open_conversation(page, conv, assistant):
     await page.wait_for_function("State.ws?.readyState === WebSocket.OPEN && !_agentRefreshJob")
 
 
+async def test_agent_latest_token_report_is_visible(activity_browser):
+    import server
+    page, conv, user, assistant, runs = activity_browser
+    await open_conversation(page, conv, assistant)
+    await page.locator('#btn-agent-manager').click()
+    event = await db.append_agent_event(runs[0]['run_id'], 'usage', {'output_tokens': 1234})
+    await server._publish_agent_event(runs[0], event)
+    await page.wait_for_function("document.querySelector('[data-run-id=\"activity-0\"] .agent-elapsed').textContent.includes('1,234 tokens')")
+    event = await db.append_agent_event(runs[0]['run_id'], 'usage', {'output_tokens': 1250})
+    await server._publish_agent_event(runs[0], event)
+    await page.wait_for_function("document.querySelector('[data-run-id=\"activity-0\"] .agent-elapsed').textContent.includes('1,250 tokens')")
+
+
+async def test_sensitive_release_without_pairing(activity_browser, monkeypatch, tmp_path):
+    import server
+    page, conv, user, assistant, runs = activity_browser
+    # Exercise the normal unpaired browser with its existing network access.
+    monkeypatch.setattr(server.loom_auth, 'PAIRING_ENABLED', False)
+    monkeypatch.setattr(server.loom_auth, '_browser_session', lambda scope: None)
+    ordinary_send = server.api_add_message
+    sent = []
+    async def save_without_provider(conv_id, data):
+        sent.append(data)
+        # Preserve real cursor/message insertion; no provider in this UI fixture.
+        message = await ordinary_send(conv_id, {**data, 'launch_generation': False})
+        message['generation_ids'] = []
+        return message
+    monkeypatch.setattr(server, 'api_add_message', save_without_provider)
+    private = await db.create_agent_run('private-review', conv['id'], 'Private inspection',
+        project_dir=str(tmp_path), model_profile='local', parent_message_id=assistant['id'],
+        access={'read': ['.'], 'write': [], 'sensitive': True})
+    await db.update_agent_run(private['run_id'], status='completed',
+                             result={'text': 'Raw private finding: SECRET'})
+    await open_conversation(page, conv, assistant)
+    await page.locator('#btn-agent-manager').click()
+    card = page.locator('[data-run-id="private-review"]')
+    assert await card.get_attribute('open') is None
+    await card.locator(':scope > summary').click()
+    assert await card.locator('.agent-release').get_attribute('open') is None
+    await page.evaluate('() => refreshAgentRuns()')
+    assert await card.locator('.agent-release').get_attribute('open') is None
+    await card.locator('.agent-release > summary').click()
+    await card.locator('[data-agent-release]').wait_for(state='visible')
+    assert await card.locator('[data-agent-release]').is_disabled()
+    assert (await card.locator('.agent-release-text').bounding_box())['height'] >= 220
+    assert await card.locator('.agent-full-result').text_content() == 'Raw private finding: SECRET'
+    # A native parent still cannot see raw results or release anything itself.
+    assert (await server.api_get_agent_run('private-review'))['result'] is None
+    await card.locator('[data-agent-use-result]').click()
+    assert await card.locator('.agent-release-text').input_value() == 'Raw private finding: SECRET'
+    assert await card.locator('.agent-release-preview').text_content() == 'Raw private finding: SECRET'
+    assert (await server.api_get_agent_run('private-review'))['result'] is None
+    await page.evaluate('() => refreshAgentRuns()')
+    assert await card.locator('.agent-release-text').input_value() == 'Raw private finding: SECRET'
+    await card.locator('.agent-release-text').fill('Reviewed: inspection passed')
+    assert await card.locator('.agent-release-preview').text_content() == 'Reviewed: inspection passed'
+    await card.locator('.agent-release-text').scroll_into_view_if_needed()
+    await page.locator('#agent-manager-panel').screenshot(path=str(tmp_path / 'handoff-editor.png'))
+    await page.set_viewport_size({'width': 390, 'height': 844})
+    await page.wait_for_function("""() => {
+        const box = document.querySelector('[data-run-id="private-review"] .agent-release-text').getBoundingClientRect();
+        return box.x >= 0 && box.right <= innerWidth;
+    }""")
+    editor_box = await card.locator('.agent-release-text').bounding_box()
+    assert editor_box and editor_box['x'] >= 0 and editor_box['x'] + editor_box['width'] <= 390
+    await page.set_viewport_size({'width': 1280, 'height': 720})
+    await page.locator('#user-input').fill('Unsent composer draft')
+    await card.locator('[data-agent-release]').click()
+    await page.wait_for_function("State.agentRuns.find(r => r.run_id === 'private-review').released_result === 'Reviewed: inspection passed'")
+    projected = await server.api_get_agent_run('private-review')
+    assert projected['result'] == {'text': 'Reviewed: inspection passed'}
+    assert 'SECRET' not in json.dumps(projected)
+    assert sent[-1]['content'] == 'Reviewed: inspection passed' and sent[-1]['launch_generation']
+    assert await page.locator('#user-input').input_value() == 'Unsent composer draft'
+    # Saved state survives a panel refresh, including the release confirmation.
+    await page.evaluate('() => refreshAgentRuns()')
+    await page.wait_for_function("!document.querySelector('[data-run-id=\"private-review\"]').dataset.releasing")
+    assert await card.locator('.agent-release-status').text_content() == 'Handoff released to parent.'
+    assert await card.locator('[data-agent-release]').is_disabled()
+    assert await card.locator('.agent-released-text').text_content() == 'Reviewed: inspection passed'
+    await card.locator('.agent-release-text').fill('Updated findings')
+    async def fail_release(route):
+        await route.fulfill(status=503, json={'detail': 'Temporary failure. Try again.'})
+    await page.route('**/api/agent-runs/private-review/release', fail_release)
+    await card.locator('[data-agent-release]').click()
+    await page.wait_for_function("document.querySelector('[data-run-id=\"private-review\"] .agent-release-status').textContent.includes('Temporary failure')")
+    assert await card.locator('.agent-release-text').input_value() == 'Updated findings'
+    assert (await server.api_get_agent_run('private-review'))['result']['text'] == 'Reviewed: inspection passed'
+    await page.unroute('**/api/agent-runs/private-review/release', fail_release)
+    await card.locator('[data-agent-release]').click()
+    await page.wait_for_function("State.agentRuns.find(r => r.run_id === 'private-review').released_result === 'Updated findings'")
+    await page.wait_for_function("!document.querySelector('[data-run-id=\"private-review\"]').dataset.releasing")
+    assert len(sent) == 2 and sent[-1]['content'] == 'Updated findings'
+    await page.reload(wait_until='domcontentloaded')
+    await page.wait_for_function("!document.body.classList.contains('app-booting')")
+    await open_conversation(page, conv, assistant)
+    await page.locator('#btn-agent-manager').click()
+    await card.locator(':scope > summary').click()
+    assert await card.locator('.agent-release').get_attribute('open') is None
+    await card.locator('.agent-release > summary').click()
+    await card.locator('.agent-release-text').wait_for(state='visible')
+    assert await card.locator('.agent-release-text').input_value() == 'Updated findings'
+
+
 async def test_failed_child_resume_updates_without_refresh_or_cursor_move(activity_browser, monkeypatch):
     import server
-    from agent_supervisor import AgentSupervisor
+    from exo.runtime.agent_supervisor import AgentSupervisor
     page, conv, user, assistant, runs = activity_browser
     run = runs[0]
     await db.update_agent_run(run["run_id"], pid=123456789)
@@ -290,6 +397,10 @@ async def test_dock_approval_preserves_large_inputs_note_and_cursor(activity_bro
     await page.set_viewport_size({'width': size[0], 'height': size[1]})
     await db.update_conversation_fields(conv["id"], permission_profile="strict")
     monkeypatch.setattr(server, "_pending_hook_permissions", {})
+    # An older permission owner must remain reachable beyond the ordinary cap.
+    for i in range(25):
+        row = await db.create_agent_run(f'newer-{i}', conv['id'], f'Newer task {i}')
+        await db.update_agent_run(row['run_id'], status='running')
     await open_conversation(page, conv, assistant)
     before = await page.evaluate("JSON.stringify({cursor:State.loomCursor, branch:State.activeBranchId})")
     request = asyncio.create_task(server.handle_cc_permission({
@@ -318,3 +429,19 @@ async def test_dock_approval_preserves_large_inputs_note_and_cursor(activity_bro
     finally:
         if not request.done(): request.cancel()
         await asyncio.gather(request, return_exceptions=True)
+
+
+async def test_attention_opens_paused_worker_beyond_list_limit(activity_browser):
+    page, conv, user, assistant, runs = activity_browser
+    await db.update_agent_run(runs[0]['run_id'], status='paused', pid=None, error='Waiting for a prerequisite')
+    for i in range(25):
+        row = await db.create_agent_run(f'busy-{i}', conv['id'], f'Newer task {i}')
+        await db.update_agent_run(row['run_id'], status='running')
+    await open_conversation(page, conv, assistant)
+    before = await page.evaluate('JSON.stringify(State.loomCursor)')
+    await page.locator('#agent-dock-attention').click()
+    card = page.locator('[data-run-id="activity-0"]')
+    await card.locator('[data-agent-resume]').wait_for(state='visible')
+    assert await card.get_attribute('open') is not None
+    assert await card.locator('.agent-error').text_content() == 'Waiting for a prerequisite'
+    assert before == await page.evaluate('JSON.stringify(State.loomCursor)')
