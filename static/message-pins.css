@@ -1,17 +1,334 @@
-#workspace-message-pins { width: 310px; flex: 0 0 310px; overflow: auto; padding: 16px; box-sizing: border-box; background: var(--bg-secondary); border: 1px solid var(--border); font-family: var(--font-main); }
+#workspace-message-pins {
+    width: 320px;
+    flex: 0 0 320px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+    box-sizing: border-box;
+    background: var(--bg-secondary);
+    border-right: 1px solid var(--border);
+    font-family: var(--font-main);
+    color: var(--text-primary);
+}
 #workspace-message-pins[hidden] { display: none; }
-#workspace-message-pins .message { max-width: 100%; margin: 12px 0; overflow-wrap: anywhere; }
-#workspace-message-pins .message-actions { display: flex; flex-wrap: wrap; opacity: 1; }
 #workspace-message-pins button { cursor: pointer; }
-#btn-agent-manager[aria-expanded="true"], #workspace-toggle-pins[aria-expanded="true"] { background: var(--bg-tertiary); color: var(--cyan); box-shadow: inset 0 -3px var(--cyan); }
-.workspace-controls-flanking #workspace-message-pins { margin-bottom: var(--workspace-composer-height); }
-html.true-mobile #workspace-message-pins { position: absolute; inset: 0 auto 0 0; width: min(320px, 88vw); padding: 16px; z-index: 25; box-shadow: 0 0 30px #000a; }
-html.true-mobile #workspace-message-pins, html.true-mobile #workspace-left { background: var(--bg-primary); }
-html.true-mobile #workspace-message-pins .message { margin: 8px 0; }
-#workspace-message-pins .message-actions button { min-width: 36px; min-height: 36px; }
-html.true-mobile #workspace-message-pins .message-actions button,
-html.true-mobile #workspace-message-pins > .workspace-actions button { min-width: 44px; min-height: 44px; }
+#btn-agent-manager[aria-expanded="true"], #workspace-toggle-pins[aria-expanded="true"] {
+    background: var(--bg-tertiary);
+    color: var(--cyan);
+    box-shadow: inset 0 -3px var(--cyan);
+}
+.workspace-controls-flanking #workspace-message-pins { margin-bottom: 0; }
+
+.leaves-pane-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+    padding: 8px 12px;
+    box-sizing: border-box;
+    border-bottom: 1px solid var(--border);
+    background: rgba(10, 12, 24, 0.65);
+    flex-shrink: 0;
+}
+.leaves-pane-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+.leaves-brand-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-display);
+    font-size: 10.5px;
+    line-height: 1.3;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--cyan);
+    padding: 2px 8px;
+    border: 1px solid color-mix(in srgb, var(--cyan) 38%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cyan) 10%, transparent);
+    flex-shrink: 0;
+}
+#workspace-message-pins .leaves-pane-header h3 {
+    margin: 0;
+    font-family: var(--font-main);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.leaves-pane-close,
+.leaves-inspector-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 26px;
+    min-height: 26px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    border-radius: 5px;
+    padding: 2px 6px;
+    font: 13px/1 var(--font-main);
+    flex-shrink: 0;
+}
+.leaves-pane-close:hover,
+.leaves-inspector-close:hover {
+    color: var(--cyan);
+    border-color: var(--cyan);
+}
+.leaves-pane-subbar {
+    display: flex;
+    align-items: center;
+    min-height: 28px;
+    padding: 5px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    flex-shrink: 0;
+}
+.leaves-pane-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 10px 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.leaves-empty {
+    margin: 18px 6px;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+.leaves-section {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.leaves-this-tree-shelf {
+    position: relative;
+    flex: 0 0 auto;
+    background: var(--bg-primary);
+    border: 1px solid color-mix(in srgb, var(--cyan) 30%, transparent);
+    border-radius: 9px;
+    padding: 8px;
+    max-height: min(30vh, 240px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+.leaves-pinned-shelf {
+    position: relative;
+    flex: 0 0 auto;
+    background: var(--bg-primary);
+    border: 1px solid color-mix(in srgb, var(--warning) 32%, transparent);
+    border-radius: 9px;
+    padding: 8px;
+    max-height: min(30vh, 240px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.leaves-this-tree-shelf > .leaves-section-head,
+.leaves-pinned-shelf > .leaves-section-head {
+    position: sticky;
+    top: -8px;
+    z-index: 2;
+    background: var(--bg-primary);
+    margin: -8px -4px 6px;
+    padding: 8px 4px 5px;
+}
+.leaves-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin: 0 2px 6px;
+}
+.leaves-section-head h4 {
+    margin: 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-secondary);
+}
+.leaves-this-tree-shelf .leaves-section-head h4 { color: var(--cyan); }
+.leaves-pinned-shelf .leaves-section-head h4 { color: var(--warning); }
+.leaves-section-count {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+}
+#workspace-message-pins .leaves-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 2px 0;
+    min-width: 0;
+    max-width: 100%;
+}
+#workspace-message-pins .workspace-item {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    padding: 6px 8px;
+    text-align: left;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-primary);
+    font: 500 12.5px/16px var(--font-main);
+    overflow: hidden;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    box-sizing: border-box;
+}
+#workspace-message-pins .workspace-item:hover {
+    background: var(--bg-tertiary);
+    border-color: var(--border);
+}
+#workspace-message-pins .leaves-row.is-selected .workspace-item,
+#workspace-message-pins .workspace-item[aria-current="true"] {
+    background: color-mix(in srgb, var(--cyan) 10%, transparent);
+    border-color: color-mix(in srgb, var(--cyan) 55%, transparent);
+}
+#workspace-message-pins .workspace-item-title,
+#workspace-message-pins .workspace-item small {
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+#workspace-message-pins .workspace-item-title {
+    font: 500 12.5px/16px var(--font-main);
+}
+#workspace-message-pins .workspace-item-sub {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 2px;
+    min-width: 0;
+    max-width: 100%;
+    color: var(--text-secondary);
+    font: 11px/15px var(--font-main);
+    overflow: hidden;
+}
+#workspace-message-pins .workspace-item-meta {
+    min-width: 0;
+    flex: 1 1 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+#workspace-message-pins .leaves-star-btn,
+#workspace-message-pins .leaves-preview-btn {
+    min-width: 28px;
+    height: 28px;
+    padding: 0;
+    font-size: 13px;
+    border-radius: 6px;
+    flex-shrink: 0;
+}
+#workspace-message-pins .leaves-star-btn.active {
+    color: var(--warning);
+    border-color: color-mix(in srgb, var(--warning) 48%, transparent);
+    background: color-mix(in srgb, var(--warning) 12%, transparent);
+}
+#workspace-message-pins .leaves-preview-btn[aria-expanded="true"] {
+    color: var(--cyan);
+    border-color: var(--cyan);
+    background: color-mix(in srgb, var(--cyan) 12%, transparent);
+}
+#workspace-message-pins .leaves-preview-btn[aria-expanded="true"] .ws-chevron {
+    transform: rotate(180deg);
+}
+
+.leaves-pane-inspector {
+    flex-shrink: 0;
+    max-height: 48%;
+    overflow-y: auto;
+    padding: 10px 12px 12px;
+    border-top: 1px solid var(--border);
+    background: var(--bg-secondary);
+}
+.leaves-pane-inspector:empty { display: none; }
+.leaves-inspector-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+}
+#workspace-message-pins .message {
+    max-width: 100%;
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+#workspace-message-pins .message-header {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 6px;
+}
+#workspace-message-pins .message-header-left {
+    flex: 1 1 100%;
+    min-width: 0;
+    gap: 4px 6px;
+}
+#workspace-message-pins .model-attestation {
+    margin-left: 0;
+    max-width: 100%;
+    min-width: 0;
+}
+#workspace-message-pins .model-attestation > summary {
+    max-width: 100%;
+}
+#workspace-message-pins .message-actions {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    opacity: 1;
+    margin-left: auto;
+}
+#workspace-message-pins .message-actions button { min-width: 30px; min-height: 30px; }
 #workspace-message-pins .message[hidden] { display: none; }
-#workspace-message-pins .workspace-item { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#workspace-message-pins .workspace-item small { overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 1100px) { html:not(.true-mobile) #workspace-message-pins { width: 240px; flex-basis: 240px; } }
+
+html.true-mobile #workspace-message-pins {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: min(320px, 88vw);
+    padding: 0;
+    z-index: 25;
+    box-shadow: 0 0 30px #000a;
+    background: var(--bg-primary);
+}
+html.true-mobile #workspace-message-pins .leaves-star-btn,
+html.true-mobile #workspace-message-pins .leaves-preview-btn,
+html.true-mobile #workspace-message-pins .leaves-pane-close,
+html.true-mobile #workspace-message-pins .leaves-inspector-close {
+    min-width: 36px;
+    min-height: 36px;
+}
+html.true-mobile #workspace-message-pins .message-actions button { min-width: 44px; min-height: 44px; }
+@media (max-width: 1100px) {
+    html:not(.true-mobile) #workspace-message-pins { width: 260px; flex-basis: 260px; }
+}

@@ -12,6 +12,8 @@ FIELDS = [
     ('max_tokens', 'Default output limit', 'integer', 64, 131072, 'Maximum tokens for direct local generation and helper passes.'),
     ('repeat_penalty', 'Repetition penalty', 'number', 1, 2, 'Local pressure against repeated wording. Higher values can make wording brittle.'),
     ('max_context_tokens', 'Local history budget', 'integer', 4096, 262144, 'History budget used by local context preparation.'),
+    ('agent_max_concurrent', 'Maximum concurrent child agents', 'integer', 0, 32, '0 uses the conservative default of 8; values 1–32 cap concurrent cloud and tool workers. Applies live to new queue admissions.'),
+    ('swarm_land_gate', 'Default swarm land gate', 'text', None, None, 'Optional command run in the isolated integration worktree when a swarm is landed without an explicit gate.'),
     ('verbatim_window', 'Recent messages kept exact', 'integer', 2, 50, 'Messages retained word for word when local history is summarized.'),
     ('enable_umans_models', 'Show legacy Umans models', 'boolean', None, None, 'Compatibility option for existing Umans conversations.'),
 ]

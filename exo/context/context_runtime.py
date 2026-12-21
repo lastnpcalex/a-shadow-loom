@@ -14,6 +14,13 @@ from exo.workspace.loom_agent_prompt import load_loom_agent_prompt
 from exo.context.replay_budget import assess_payload, estimate_tokens
 
 
+# A handoff is the first exchange of a new native session. Filling a nominal
+# million-token window with replay leaves no working room for CLI-owned context
+# or the first tool results, and the CLI cannot compact that single exchange.
+# This is an additional replay ceiling, not a claim about hidden token counts.
+MAX_FRESH_REPLAY_TOKENS = 64_000
+
+
 class DisabledLocalSummarizer:
     """The local summarizer that Astra added has been removed.
 
@@ -106,7 +113,19 @@ async def prepare_snapshot(snapshot, *, model, harness, backend, reason, status,
     # Canvas/continuity/permission notices and adapter-specific instructions are
     # added after this layer. Their reserve is explicit and the adapter's final
     # rendered admission remains mandatory (including native hidden overhead).
-    input_budget = budget.context_tokens - budget.total_tokens - 4096
+    input_budget = min(MAX_FRESH_REPLAY_TOKENS,
+                       budget.context_tokens - budget.total_tokens - 4096)
+    if reason == "context_exhausted_at_recorded_boundary":
+        # The destination rejected the actual harness request despite admission.
+        # Its hidden overhead/tokenizer defeated our estimate. Reusing the same
+        # replay allowance would only reproduce the rejection in a fresh session.
+        # Halve the last admitted prompt allowance (native resumes have no replay
+        # measurement, so use a small recovery ceiling). Existing teardown/tool
+        # outcome checks and the one-recovery gate still govern execution.
+        previous = getattr(asyncio.current_task(), "_context_plan", {}) or {}
+        previous_tokens = (previous.get("budget") or {}).get("prompt_tokens")
+        recovery_budget = max(1, int(previous_tokens) // 2) if previous_tokens else 8192
+        input_budget = min(input_budget, recovery_budget)
 
     counter = None
     if backend == "llama":
@@ -189,13 +208,15 @@ async def admit_rendered(prompt, *, model, harness, resume_session_id=None, **kw
         return prompt
     budget = await assess_payload(prompt, model=model, harness=harness, **kwargs)
     old = state["plan"]
-    if budget.total_tokens > budget.context_tokens:
+    if (budget.total_tokens > budget.context_tokens
+            or estimate_tokens(old.prompt) > MAX_FRESH_REPLAY_TOKENS):
         if state["attempts"] >= 2 or not old.prompt or prompt.count(old.prompt) != 1:
             raise ContextLimit("Final destination payload cannot be reduced safely; evidence is preserved")
         state["attempts"] += 1
         shell = prompt.replace(old.prompt, "", 1)
         overhead = await assess_payload(shell, model=model, harness=harness, **kwargs)
-        available = overhead.context_tokens - overhead.total_tokens - 128
+        available = min(MAX_FRESH_REPLAY_TOKENS,
+                        overhead.context_tokens - overhead.total_tokens - 128)
         async def measure(text):
             return estimate_tokens(text)
         engine = ContextEngine(store=state["store"], summarizer=None, measure=measure)

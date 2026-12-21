@@ -6,93 +6,146 @@
 
 # EX umbra Omnia
 
-![Python](https://img.shields.io/badge/python-3.12+-blue)
+![Python](https://img.shields.io/badge/python-3.11+-blue)
 
-**EXO** is a self-hosted web interface for branching AI conversations across Claude Code, ChatGPT Codex, Antigravity (`agy`), Goose ACP, direct OpenRouter, Dream, and local llama.cpp models — and for handing off between them mid-conversation. Every conversation is a tree: branch, fork, regenerate, and full-text search across every path without losing anything.
+**EX umbra Omnia (EXO)** is a self-hosted web interface for branching AI conversations across **Claude Code**, **ChatGPT Codex**, **Antigravity (`agy`)**, **Goose ACP**, **direct OpenRouter**, **Dream**, and local **llama.cpp** models — with mid-conversation handoff, durable subagents, parallel multi-agent **Mycelium Swarms**, unified permission proxying, and a full-text searchable archive in one SQLite database.
 
-Browser tabs use `EXO: <workspace title>` (the conversation's display title). The home page uses the full name. Existing repository URLs, `Loom` mode/API names, `LOOM_*` settings, databases, and recovery locations keep their names for compatibility; this rename requires no data migration.
+Every conversation is a **tree, not a linear thread**: regenerate, branch, compare models side-by-side on alternate forks, and search across every path without losing earlier work.
 
-Choose **Settings → Appearance → Exoloom** for the animated portal black hole and metallic lettering. **Admin → Settings → Background studio** configures the shared orbit, camera, disk, nebula and floor preset with a preview and explicit Save. Main has simple browser-local appearance options. Legacy Loom remains available; reduced-motion browsers use the still artwork. Asset provenance and bundled font licenses are in [static/exoloom](static/exoloom/SOURCE.md).
+> **Compatibility & status:** Browser tabs show `EXO: <workspace title>`. Existing API names, `Loom` mode names, `LOOM_*` environment variables, and SQLite paths stay compatible with earlier versions. EXO is an active experimental project built around real provider CLIs and local servers (not official vendor SDK wrappers) — expect sharp edges and fast-moving workflows.
 
-Hermes, its Dream Space mode, and Prometheus are retired. Existing conversations and model labels remain readable. To continue one, explicitly choose and save a supported harness/model in conversation settings. The external Hermes installation and personal state are not removed. The Dream model server and its Claude Code/Goose/Weave routes remain supported.
+---
 
 ## Contents
 
-- [Repository index](INDEX.md) and [agent map](AGENTS.md)
-- [Provider lanes](#six-spaces-multiple-provider-lanes)
-- [Fresh-machine setup](#fresh-machine-setup)
+- [Why a loom?](#why-a-loom)
+- [Quick start](#quick-start)
+- [Supported providers & lanes](#supported-providers--lanes)
+- [Core features](#core-features)
+  - [Branching tree, Leaves & chat workspace](#branching-tree-leaves--chat-workspace)
+  - [Model picker, Pareto Frontier, effort & attestation](#model-picker-pareto-frontier-effort--attestation)
+  - [Mycelium Swarm & durable subagents](#mycelium-swarm--durable-subagents)
+  - [Permissions & workspace safety](#permissions--workspace-safety)
+  - [Context continuity & recovery](#context-continuity--recovery)
+  - [Weave (roleplay & creative writing)](#weave-roleplay--creative-writing)
+  - [Search Space](#search-space)
+  - [Appearance, Studio & Braille black hole](#appearance-studio--braille-black-hole)
+  - [Media generation & Canvas](#media-generation--canvas)
+  - [Extensions & custom skills](#extensions--custom-skills)
+- [Admin dashboard](#admin-dashboard)
+- [Configuration & environment variables](#configuration--environment-variables)
+- [Access control & security](#access-control--security)
 - [Project structure](#project-structure)
-- [Configuration](#configuration)
-- [Validation](#validation)
-- [Documentation index](docs/AGENTS.md)
+- [Validation & formal proofs](#validation--formal-proofs)
+- [Known limitations & rough edges](#known-limitations--rough-edges)
+- [Credits](#credits)
 
-## Project status and implementation model
+---
 
-EX umbra Omnia is an active experimental project. The harnesses in this repo are
-WIP operational integrations, not polished product SDK wrappers. Expect sharp
-edges, frequent schema and workflow changes, and local state that may need
-operator attention while features are being hardened.
+## Why a loom?
 
-The provider integrations are built around the tools you would run from a
-terminal, not official application SDKs:
+LLM outputs are non-deterministic. A linear chat hides that variance — regenerate and you overwrite the previous answer; switch models and you start over in another app.
 
-- **Claude** uses the Claude Code CLI as a subprocess.
-- **Codex** uses the ChatGPT Codex CLI/app-server flow.
-- **Antigravity/Gemini** uses the `agy` CLI.
-- **Goose** uses Goose over ACP and can target OpenRouter, llama-server, or Dream.
-- **OpenRouter** can also be used directly through the Claude Code-compatible shim.
-- **Braid/Weave** use local `llama.cpp` / `llama-server`.
-- **Dream** is a DiffusionGemma model server used by Claude Code, Goose, and Weave.
-  the authority boundary.
+EXO treats every message as a node in a tree stored in SQLite:
 
-That design is deliberate: Loom is a branching UI, state store, permission
-bridge, and orchestration layer around active agent tools. It does not replace
-those tools' own auth/session behavior, and it does not guarantee that
-experimental provider CLI behavior will remain stable.
+- **One tree, many engines.** Start a refactor on Claude Code, fork the branch, retry on Codex or a local GGUF model, and compare the results.
+- **No lost history.** Edit a user message, regenerate five replies, switch branches with Unicode Greek labels (alpha, beta, gamma, extending to multi-letter labels past 24), and search across every conversation regardless of harness.
+- **Shared infrastructure.** Permissions, attachments, image paste, highlight-to-reply, queueing, and subagent control work consistently across supported harnesses.
 
-The repository is the source-code boundary, not a backup of a running Loom
-installation. A clone contains the server, UI, provider adapters, schema
-migrations, tests, and default content. Git deliberately excludes credentials,
-`config.json`, SQLite databases, uploads, generated workspaces, certificates,
-local model binaries, provider home directories, and recovery artifacts.
+---
 
-## What is a loom?
+## Quick start
 
-An LLM loom treats every conversation as a **tree, not a thread**. Each message is a node. At any point you can branch — regenerate, edit, fork — and explore alternate paths without losing the originals. The metaphor comes from weaving: every response is a thread, and the loom holds them all in tension so you can compare, backtrack, and choose.
+EXO is developed and tested primarily on **Windows** with **Python 3.14** (CI runs `windows-latest`, Python 3.14, Node.js 22). `pyproject.toml` does not enforce a strict `requires-python` pin; Python 3.11+ is needed for `tomllib` in `tools/check.py`. `requirements.txt` uses minimum compatible versions rather than a lockfile.
 
-This matters because LLM output is non-deterministic. The same prompt can produce a brilliant answer on one roll and a mediocre one on the next. A linear chat hides that variance — you see one path and lose the rest. A loom preserves them all. Regenerate five times, keep the best, branch from the second-best later. Edit a message from ten turns ago and watch the conversation diverge. The tree is the conversation's real shape; a single thread is just one path through it.
+```powershell
+# Clone
+git clone https://github.com/lastnpcalex/a-shadow-loom.git
+cd a-shadow-loom
 
-## The point of the system
+# Create a virtual environment and install dependencies
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-Different work wants different engines. Frontier Claude for hard problems, a local model for private or always-on work, an RP harness for creative writing, a locked-down operator for tasks where the model must not freelance. Normally each of those is a separate app with separate history, separate UI habits, and no way to move a conversation between them.
+# Start the main chat server (default port 3000)
+.\.venv\Scripts\python.exe server.py
+```
 
-EX umbra Omnia runs them all on one branching infrastructure: one database, one tree UI, one search index, one set of chat habits. Start a refactor on a frontier model, branch the conversation, rerun the branch on a local model, compare. Search across months of agent sessions regardless of which engine produced them. The loom is the constant; the engines are interchangeable shuttles.
+On POSIX systems, use `.venv/bin/python` in place of `.\.venv\Scripts\python.exe`. Admin tooling, default model paths, and CI remain Windows-oriented.
 
-## Six spaces, multiple provider lanes
+Optional Admin dashboard (default port 3002):
 
-### Loom — Claude Code in the browser
+```powershell
+.\.venv\Scripts\python.exe admin_server.py
+```
 
-Connects to the [Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code) as a subprocess. Full tool suite with streaming responses, thinking blocks, and permission proxying.
+Additional tooling for development and checks:
 
-- Tool call blocks with expandable input/output and success/error indicators
-- Edit tool diff rendering (red/green inline diffs)
-- Collapsible extended thinking display
-- Permission proxying — tool approvals appear in the browser UI
-- A shared model picker for Anthropic, Antigravity/Gemini, ChatGPT Codex, Goose ACP, direct OpenRouter, Dream, and enabled compatibility providers — changeable mid-conversation
-- Per-turn model attestation — the UI records the harness, requested model, launch model, effective model, evidence source, and verification level when the provider exposes them; configured-only and mismatch states remain visibly distinct from verified runtime evidence
-- Thinking effort control for Anthropic and Codex models (`max` is Opus-only, `xhigh` is Opus/Codex)
-- Plan/Act mode toggle
-- Immutable session snapshots — every turn forks the CC session, enabling clean branching at any point
-- Progressive draft saving — partial output survives navigation and reconnects; after a Loom host restart, an interrupted turn is retained or marked orphaned rather than silently resumed
-- Per-turn and cumulative cost tracking
-- Slash commands — Claude Code skills are scanned and exposed with autocomplete
+- **Node.js 22+** — JavaScript syntax checks and CJS unit tests
+- **Playwright Chromium** — `python -m playwright install chromium` for browser tests
+- **Lean / elan** — only if running `tools/check.py formal`
+- **`.env` file** — `exo/providers/openrouter_client.py` reads/writes repo-local `.env` for OpenRouter keys
 
-### Adding models
+By default, both servers bind `0.0.0.0` and start over **HTTP** unless both configured SSL certificate and key files exist (`certs/cert.pem` and `certs/key.pem`, or `LOOM_SSL_CERT` / `LOOM_SSL_KEY`), in which case **HTTPS** activates with **TLS 1.3 minimum** (and post-quantum `X25519MLKEM768` reported when OpenSSL >= 3.5).
 
-Curated models live in `model_catalog.json`. Add one entry to its `models` array;
-the shared registry supplies picker choices, Python/browser routing, context
-budgets, and configured identity metadata. For example (fictional ID — verify an
-actual provider ID and supported context before adding it):
+### What a clone does not include
+
+Git tracks source code, schemas, default characters/templates, tests, and formal proofs — not runtime state. Provision these separately:
+
+- `.env`, API keys, and provider CLI logins/home directories
+- `config.json` and machine-specific executable/model paths (`llama-server`, GGUFs, Dream)
+- SQLite databases (`loom.db`, `loom_cron.db`), uploads, generated canvases, and recovery stores
+- SSL certificates and external extension repositories
+
+---
+
+## Supported providers & lanes
+
+The base web server starts without every provider installed. Each lane has its own runtime prerequisite:
+
+| Lane / mode | How EXO runs it | Requirement |
+| --- | --- | --- |
+| **Claude Code (`anthropic`)** | `claude` CLI subprocess with `--resume ... --fork-session` | Authenticated `claude` CLI on `PATH` |
+| **ChatGPT Codex (`codex`)** | `codex` CLI app-server protocol | Authenticated `codex` CLI |
+| **Antigravity (`gemini`)** | `agy` CLI over ACP | Authenticated `agy` CLI |
+| **Goose ACP (`goose`, `goose_smart`)** | Goose over ACP (OpenRouter, local llama-server, or Dream) | `goose` on `PATH` or `GOOSE_EXE` (`LOOM_ENABLE_GOOSE`) |
+| **Direct OpenRouter (`openrouter`)** | Claude Code-compatible shim via base-URL env | `OPENROUTER_API_KEY` |
+| **Local models (`local` / Braid)** | Local GGUFs routed under the Claude Code picker (`*.gguf` / `@llama-server`) | `llama-server`, compatible GGUF, chat template |
+| **Weave (`weave`)** | Chat-completion roleplay & creative writing on local llama-server (or legacy Dream/OpenRouter) | `llama-server` + GGUF (or OpenRouter/Dream) |
+| **Dream (`dream:<model>`)** | DiffusionGemma sidecar via `anthropic_dream_router.py` shim (used by Claude Code, Goose, Weave) | DiffusionGemma binary/model + `DREAM_*` settings |
+
+**Retired / deprecated lanes:**
+
+- **Hermes**, **Dream Space**, and **Prometheus** are retired (`retirement_reason` rejects new launches while keeping historical conversations readable). `LOOM_ENABLE_DREAM` is a legacy flag with no active consumer.
+- **Umans** is deprecated and hidden by default unless explicitly enabled with `LOOM_ENABLE_UMANS`.
+
+---
+
+## Core features
+
+### Branching tree, Leaves & chat workspace
+
+- **Interactive tree (`static/tree.js`)** — radial (default), wrapped, horizontal, or vertical layouts; `auto`/`skeleton`/`compact`/`fine` grain; semantic-zoom galaxy view for large trees (>8 roots or >160 messages); minimap, search, Jump menu (Pins & Threads), ghost nodes for active runs, and a node inspector (Open/Run/Pin/Save Leaf/Delete).
+- **Docked Tree View branch map (`static/chat/branch-map.js`)** — compact in-workspace branch navigator.
+- **Leaves (`static/message-pins.js`)** — save and organize messages across *This tree*, *Pinned leaves*, and *Other trees* (`/api/bookmarks`), with preview inspector, Go/Branch/Copy/Edit/Unpin, and localStorage star shelf. Branch pins live in the *Saved pins* popup.
+- **Highlight-to-reply (`static/chat/message-actions.js`)** — select text inside any bubble to quote it in your next prompt.
+- **Edit & fork** — inline edit is supported for **user messages** (with drag/drop attachments); **fork** moves the cursor to that branch point inside the same conversation; regenerate creates a sibling branch from any assistant turn.
+- **Queueing & streaming** — progressive draft saving and one queued continuation while a turn is streaming (with Edit/Cancel/Resume).
+- **Slash commands (`static/chat/slash-goal.js`)** — autocomplete from `/api/skills` plus meta commands (`plan`, `tasks`, `goal` for Codex, `artifact`/`artifacts`, `help`, `skills`, `status`, `stats`, `usage`, `permissions`, `export`, `settings`, `fast`, `passes`, `privacy`, `hooks`, `compact`, `clear`).
+- **Workspace pane & ExoHome** — inspect workspace artifacts, bounded files, git state, and managed extensions; **ExoHome** provides a clean blank chat view with model picker and session draft recovery. Collapsible top header saves vertical space.
+- **Codex Goals pane** — visible when running Codex conversations.
+
+### Model picker, Pareto Frontier, effort & attestation
+
+- **Curated catalog + hot-reloaded overrides** — `model_catalog.json` defines base models, routes, context lengths, and capability flags (`tools`, `vision`, `effort`, `xhigh`, `max`). Changes to `model_catalog.json` load on host restart; OpenRouter overrides in `model_overrides.json` hot-reload via `GET/POST /api/models/openrouter` (including hiding models).
+- **Live discovery (`GET /api/cc-models`, `POST /api/cc-models/refresh`)** — discovers Anthropic, Gemini (`agy`), and Codex models with stale-refresh guards and status reporting (complete/cached/failed/skipped).
+- **Customizable picker (`static/ui/model-picker-editor.js`, `GET/PUT /api/model-picker`)** — per-instance DB preferences with CAS conflict detection (`409` returns winning revision). Hide models, organize custom sections (up to 40 sections / 2,000 refs), set per-model default effort, custom display labels/notes, and toggle `custom` vs `benchmark` (AA) ordering.
+- **Pareto Frontier group (`/api/model-benchmarks`)** — pulls live benchmark rankings from the bundled `pareto-frontier` extension on port `8775` (60s cache + stale disk fallback).
+- **Effort controls (`static/ui/model-controls.js`)** — honors catalog `capabilities.effort/xhigh/max` across Anthropic, Codex, OpenRouter, and Goose models (Gemini variants encode effort directly in the selector).
+- **Per-turn model attestation (`static/chat/attestation.js`)** — stores harness, requested model, launch model, effective model, source, and verification level per message (`verified`, `mismatch`, `configured`, `unverified`, `requested`).
+- **Subagent model ordering (`static/admin/admin-subagents.js`)** — configure `subagent_model_order`, `subagent_disabled_models`, `subagent_disabled_harnesses`, and `subagent_disfavored_harnesses`. `list_subagent_models` returns the ordered list plus cached account-wide quota.
+
+Example `model_catalog.json` entry (use a verified provider ID and context size):
 
 ```json
 {
@@ -105,638 +158,228 @@ actual provider ID and supported context before adding it):
 }
 ```
 
-`openrouter` is Claude Code through OpenRouter; `goose` and `goose_smart` are Goose
-ACP routes; `weave` keeps its existing chat-completion interface. Native pins can
-use backend/route pairs `anthropic`/`anthropic`, `openai`/`codex`,
-`antigravity`/`gemini`, or `umans`/`umans`. Use the exact provider ID, not a display
-name, for a new pin. A genuinely new backend/harness still needs an adapter.
+### Mycelium Swarm & durable subagents
 
-Optional fields: `aliases` (historical OpenRouter aliases), `handoff_threshold`
-(legacy compatibility; otherwise derived from context), and boolean capability
-metadata (`tools`, `vision`, `effort`, `xhigh`, `max`). Explicit effort flags drive
-the picker controls; omitted flags retain existing harness behavior. Tool/vision
-metadata does not create capabilities the harness or backend lacks. Catalog
-identity is configuration, never evidence for a green verification check.
+- **Docked Subagents workspace (`static/chat/agents.js`)** — resizable right-side pane replacing the old Canvas side pane. Shows durable child runs with live batched output (50 ms / 64 events / 64 KiB flush), hierarchy, harness/effective model, cancel/resume, and airlock review queues.
+- **Durable child agents (`exo/runtime/agent_supervisor.py`)** — spawned through `loom-agent-control` (`spawn_agent`, `list_agents`, `get_agent`, `wait_agent`, `cancel_agent`, `resume_agent`). Runs persist in SQLite outside the parent transcript and survive parent turn completion. Defaults: `max_concurrent=8` (clamp `1..32`), `max_local_concurrent=1`, `max_depth=4`. Failed stopped runs expose **Resume** after confirmed process exit (never auto-retried).
+- **Mycelium Swarm (`exo/runtime/swarm_manager.py`, `static/chat/mycelial.js`)** — multi-agent coordination on a shared monotonic `#seq` message board with channels, roles (`worker`, `verifier`, `grinder`, `narrator`, `monitor`), lifecycle actions (`status`, `models`, `list`, `add`, `model`, `kill`, `title`, `channel`, `archive`, `reopen`, `fork`, `delete`, `land`), and up to 32 shards per `add`.
+  - **Workspace isolation:** `inherit` (shared checkout, serialized for writers / parallel for read-only `verifier`), `share` (git worktree), or `branch` (isolated clone).
+  - **Guarded landing (`exo/runtime/swarm_land.py`):** auto-commits worker edits, merges `--no-ff` into an integration worktree, runs the configured `gate` command (default 900 s, max 3600 s), bisects failures to eject the first breaking member, and fast-forwards only when clean and green.
+  - **Pareto + live-quota model selection:** ranks launchable models into `heavy_author`, `bounded_author_or_verifier`, `monitor_or_narrator`, and `grinder` tiers and refuses exhausted, unavailable, or restricted paid routes.
+- **Cooperative sensitive agent airlock (`exo/runtime/airlock_scanner.py`)** — three modes: `strict` (default; always requires human release), `guarded` (auto-releases clean local completions), and `trusted_local`. Scans up to 32,000 chars against a configurable blocklist (up to 200 terms) and detects private keys, tokens, SSNs, emails, phones, external paths, and obfuscated variants (up to 50 findings). Supports dismiss and release-with-continuation.
+- **Run-scoped WebSocket event bus (`exo/runtime/event_router.py`)** — 29 run-scoped event kinds routed only to sockets subscribed to that exact run, plus 5 content-free global notifications.
 
-Native discovery and saved selectors remain intact. Runtime context wins over
-catalog values; local GGUF tuning stays in `models_config.json`, and llama-server
-uses its live per-slot capacity. Ordinary native resumes do not run replay checks.
-Catalog definitions load with the Python process; activate edits during a
-human-controlled host reload, then refresh the tab. No frontend rebuild or
-per-model JavaScript edits are needed.
+### Permissions & workspace safety
 
-### Braid — Claude Code on local models
+- **Permission profiles (`exo/permissions/permission_policy.py`)** — `strict`, `balanced` (DB default), `trusted` (config default), and `trust_review` (**Full Trust \***: auto-allows all non-destructive bridged requests including `ExitPlanMode`; prompts only on recognized destructive targets).
+- **Hook & browser bridge (`cc_permission_hook.py`, `exo/permissions/cc_hook.py`)** — handles `PreToolUse`, `BeforeTool`, `PermissionRequest`, and `PostToolUse` across Claude Code, Antigravity, and Codex. Checks repeat-refusal blocks, workspace isolation, child access grants, session-local *Allow for Branch* literal rules, policy audit, and integrity prechecks before bridging to the UI.
+- **MCP servers injected per harness:**
+  - `loom-agent-control` — injected into Claude, Codex, AGY, and Goose (subagents, swarms, media jobs/pins, history retrieval)
+  - `loom-workspace` — injected into ordinary Claude turns and Codex child runs (`write_file`, `replace_in_file`, `apply_unified_patch`, `run_command`, `read_text_file`, `describe_image`)
+  - `loom-web-tools` — injected into local/Umans/Dream/OpenRouter Claude turns, Goose, and Codex operator turns (`web_search`, `web_fetch`)
+  - `loom-image-tools` — injected into AGY (`describe_image`)
+  - `loom-state-cards` — injected into Backstage turns (6 state-card CRUD tools)
+  - Deprecated stubs (`mcp_loom_actions.py`, `mcp_loom_file_edits.py`) raise `RuntimeError`.
+- **`AskUserQuestion` disabled in Claude Code** — headless `-p` mode cannot send interactive answers back to stdin.
+- **Workspace protection:** pre-write preimages (`workspace_integrity.py`) and pre-delete captures (`predelete_capture.py`) always run. Full pre-turn workspace snapshots (`turn_start_snapshot`) are **off by default** since 2026-11-02 (`exo/core/config.py:188`) because walking large folders delayed launches and excluded ignored files/`.git`. When enabled, snapshots store blobs outside the checkout (`LOOM_WORKSPACE_RECOVERY_DIR`, 8 MiB/file, 256 MiB new-read, 60 s timeout, 20 snapshots/conv / 2 GiB cap). For full-folder protection including `.git`, use Admin **Backups**.
 
-The full Claude Code harness running against a local llama.cpp `llama-server`. Same tools, same permissions, same UI — just running on your hardware.
+### Context continuity & recovery
 
-- Full Claude Code tool suite (Bash, Read, Write, Edit, Grep, etc.)
-- Web search and page fetch via the bundled DuckDuckGo/trafilatura MCP server
-- Permission prompts proxied through the browser UI
-- Works with compatible tool-capable GGUFs and chat templates; 64k+ context is recommended
+- **Shared resume contract (`exo/context/provider_contract.py`)** — native resume/fork stops at the nearest compatible assistant boundary; provider or model boundaries trigger bounded rebuilds (except Goose ACP in-place model switches when the window does not shrink).
+- **Fresh payload admission (`exo/context/replay_budget.py`)** — native resumes bypass preflight. Fresh replays estimate the full rendered prompt with reserves (8,192 tool, 4,096/image, 8,192 output, 10% safety) and enforce a **64,000 estimated-token cap** even on million-token destinations (`MAX_FRESH_REPLAY_TOKENS = 64000`). Oversized replays fail cleanly rather than silently truncating history.
+- **Destination-owned preparation & checkpoints** — revision-bound SQLite checkpoints and tool-free destination preparation replace the retired local auto-summarizer. Scoped retrieval routes keep original evidence accessible.
+- **Local context guard (`exo/context/local_context_guard.py`)** — outbound-view compaction with `compact_boundary` markers while preserving original messages.
+- **One-attempt failure recovery (`exo/context/turn_recovery.py`)** — partial text and tool outcomes are preserved; failed turns never silently retry after activity, and queued successors stay paused until resumed.
 
-### Weave — structured roleplay and creative writing
+### Weave (roleplay & creative writing)
 
-Character cards, personas, lore files, style nudges, and incremental summarization. A full RP harness on local models with context management that scales beyond the model's native window.
+- **Full Weave (`exo/generation/weave_turn.py`, `exo/roleplay/weave_runtime.py`)** — on local llama-server with `ooda_enabled=1` (default), uses **native world tools** (`inspect_scene`, `recall`, `record_changes`): up to 3 tool rounds, 4 calls/round, 16 changes/turn, exact-quote evidence (up to 500 chars), secret visibility filtering by viewpoint, immutable human-controlled cast, and atomic `weave_state_events` commits (nothing committed on truncated turns).
+- **Minimal Weave** — `system_only` drops character/persona/lore/examples; keeps your system prompt plus optional private OODA guidance (`minimal_ooda_enabled`, default true); turns off world tools and defaults thinking off where supported.
+- **Legacy XML OODA (`exo/generation/ooda_turn.py`)** — used only when `full_mode=legacy` or on Dream/OpenRouter full-Weave runs: single-pass `<ooda>` block + prose, with reads resolved after prose and updates saved as `messages.state_deltas`.
+- **Per-conversation Weave controls (`static/weave-settings.js`)** — sampling, `thinking` (`auto`/`on`/`off`), `reasoning_effort`, `reasoning_budget` (`0-32768`), `response_length` (`short`/`medium`/`long`/`free`), `full_mode` (`world`/`legacy`), `cast` (up to 24), viewpoint, and narration. Includes capability probe routes (`GET /api/conversations/{id}/weave/capabilities`, `POST .../verify-budget`) and memory endpoint (`GET/PUT .../weave/memory`).
+- **State cards (3 tiers) & Backstage** — Tier 1 global (`character_state_cards`), Tier 2 conversation (`state_cards`), Tier 3 branch deltas (`messages.state_deltas` inline-editable via `static/ui/state-cards.js`). **Backstage** opens a linked Claude side conversation scoped to edit the parent's state cards without touching the RP branch.
+- **Resources & transfer** — create, edit, duplicate, and import/export characters, personas, and lore from the home UI (`exo/web/transfer_routes.py`).
 
-- Character system with personality, appearance, goals, relationships, scenario, greeting, and example messages
-- Personas (player characters) and lore for richer world-building context
-- Style nudge rotation and repetition detection
-- Thinking model support (`<think>` stripping, content token counting)
-- Multi-branch generation — 1-5 parallel responses per turn, pick the best
-- Backstage — a side conversation with an agent that edits state cards while the RP stays untouched
+### Search Space
 
-#### OODA Harness
+- **Sidebar workspace controls (`static/index.html`, `static/ui/home-search.js`)** — lists workspaces with up to 4 titles, folder/title filtering, select-all, per-row policy (`Excluded` default, `Cloud`, or `Sensitive/local-only`), bulk *Set visible*, and active route badge. Setting a workspace back to `Excluded` purges its indexed docs/sync/sessions.
+- **Hybrid retrieval (`search_space/index.py`, `search_space/embeddings.py`)** — SQLite FTS5 combined with local `BAAI/bge-small-en-v1.5` embeddings via optional `fastembed` (graceful keyword fallback if not installed).
+- **Ephemeral Search Space chat (`search_space/chat.py`)** — in-memory sessions (30m idle, 4h cap, 64 chats, 10 turns, 4 tool steps). Cloud-only queries use `openrouter:z-ai/glm-5.3-flash`; any sensitive workspace forces the entire request through local `llama-server` and fails closed if unavailable.
+- **Agent history scoping** — `POST /api/history/{tool}` uses ephemeral `x-loom-history` tokens and returns explicit `403` refusal reasons (stale token, restricted mode, inactive run, changed assignment, excluded workspace, or sensitive+cloud mismatch).
 
-The OODA (Observe-Orient-Decide-Act) harness is cognitive scaffolding that guides the model through a structured reasoning loop before writing each response. Inspired by [metacog](https://github.com/inanna-malick/metacog) (tools as cognitive scaffolding — LLMs treat tool results as ground truth) and [popup-mcp](https://tidepool.leaflet.pub/3mcbegnuf2k2i) (amortize latency into fewer, richer passes).
+### Appearance, Studio & Braille black hole
 
-**The loop:** Before generating RP prose, the model emits a structured `<ooda>` block. The server parses it, executes the state operations against the database, and returns the results. The model then writes its prose grounded in fresh state reads rather than stale context.
+- **Three visual styles (`static/appearance.js`)** — `exoloom` (**default**: animated portal black hole scene `static/exoloom/scene.html` / `engine.js`, artwork fallback for reduced motion, desktop/mobile video loops, metallic lettering), `legacy`, and `studio`.
+- **Studio editor (`static/studio-editor.js`, `static/studio-picker.js`)** — live scene/camera/disk controls, element picker, presets (`blackhole`, `legacy`, `exoloom`, `custom`, `acidburnDark`, `acidburnLight`), up to 50 browser-local saved states, 50-step undo, theme export/import (up to 128 KB), custom workspace icon (up to 256 KB), and server-synced `/api/appearance`.
+- **Braille ambience & shaders (`static/studio-braille-bh.js`, `static/braille-loader.js`)** — `flat`/`braille`/`dim`/`full` ambience, scenes (`contours`, `swell`, `aurora`, `peaks`, `blackhole`), WebGL2 Schwarzschild braille black hole with 2D fallback, configurable FPS (`20`/`30`/`60`), and shared braille loading spinners. Asset provenance and font licenses are in [static/exoloom/SOURCE.md](static/exoloom/SOURCE.md).
 
-1. **Observe** — read the current state of characters, scenes, and relationships from the database
-2. **Orient** — reason about what changed, how characters would react, what the scene demands
-3. **Decide** — plan the response: what happens, who speaks, what shifts
-4. **Act** — execute state updates (mood changes, location shifts, relationship evolution) and write the prose
+### Media generation & Canvas
 
-Each step appears as a collapsible tool block in the conversation, so you can see exactly what the model observed, how it reasoned, and what state it changed.
+- **Durable media jobs & named model pins ([guide](docs/features/MEDIA_GENERATION.md))** — exposed to tool-capable agents via `loom-agent-control` (15 job/pin tools in `exo/mcp/media_tools.py`), including OpenRouter image/speech/video/music (`OPENROUTER_MEDIA_API_KEY`, separate `$12.50`/`$50` weekly/monthly budgets) and native Antigravity `generate_image` (PNG/JPEG/WebP, verified file + SHA-256). There is currently no standalone browser composer UI for media jobs; Codex native media is unavailable.
+- **Interactive Canvas (current behavior)** — the in-UI Canvas iframe pane, meta-root tree thumbnail, progressive LOD zoom, and live `postMessage` SDK (`Loom.send()`, etc.) were **removed** when the docked Subagents workspace replaced the side pane. Backend routes (`exo/web/canvas_routes.py`) remain active: enable/disable Canvas, mint slugs, Tailscale share links, file serving with dotfile and key/cert blocking (`.env`, `.git`, `.pem`, `.key`, `.p12`, `.pfx`, `.kdbx`), and 2,048-entry revision scans. Open Canvas in a separate tab from the Workspace pane (**Open Canvas**). The Canvas toggle inside `#cc-inline-controls` is hidden in Weave mode; Workspace-pane Enable remains available. Code-block preview/popout and artifact preview modals remain active in chat.
 
-**State cards** track the evolving state of the RP — character state, scene state, persona state, and read-only lore — in a three-tier hierarchy:
+### Extensions & custom skills
 
-1. **Tier 1 (Character Global)** — baseline cards defined on the character itself, editable from the home page. The template copied when a character enters a conversation.
-2. **Tier 2 (Conversation)** — copied from Tier 1 when OODA is enabled. The pristine base state.
-3. **Tier 3 (Branch Deltas)** — state changes are saved as deltas on each assistant message. Different branches see different state; navigating a branch reconstructs base cards plus deltas along the path.
+- **Extension registry (`exo/extensions/`, [guide](docs/features/EXTENSIONS.md))** — manifest schema v1 supporting `service` and `mcp` (http/stdio) entries, approval digests pinning argv/env/MCP/operator config (edits require re-registration), loopback-only URLs, blocked reserved MCP names and `LOOM_*` env keys, and operator profiles for Claude, Codex, Gemini, and Umans.
+- **Bundled vs templates:** `extensions/pareto-frontier/exo-extension.json` ships in the repo and powers the Pareto model group. `extensions/comfyui/` is a separate service template, not a built-in attached mode.
+- **Custom skills & modules (`exo/web/skill_module_routes.py`)** — browse, create, and delete user skills (`/api/skills`, `/api/skills/create`, `/api/skills/user`), sync/toggle modules (`/api/modules`), and discover builtin commands per harness plus `~/.claude/commands`.
 
-State cards are editable inline — click any field to edit, changes auto-save, the model reads them next turn.
-
-### Extension operators
-
-A registered extension can declare an operator profile with its instructions and
-supported providers. Operator conversations strip file and shell mutation tools
-and attach only approved operator MCPs. Domain-specific engines belong in
-their own workspaces and are not bundled or automatically attached.
-ComfyUI uses the generic service registry;
-see its [manifest template](extensions/comfyui/README.md).
-
-## How the harnesses interoperate
-
-The modes are different engines, but the loom around them is shared — which is what makes mid-conversation handoff work:
-
-- **One tree, one store.** Every mode writes the same message-tree schema in SQLite. Branching, bookmarks, search, import/export, and the tree visualization don't care which engine produced a node.
-- **Cross-provider switching.** A Loom conversation can move between Anthropic, Gemini, Codex, Goose, OpenRouter, Dream, and local models mid-conversation. Provider-native resume is allowed only at a compatible nearest-assistant boundary. A provider or model boundary forces a bounded rebuild from Loom's message tree instead of searching farther back for a stale native session.
-- **Per-turn provenance.** Each assistant turn stores its harness/model attestation alongside the message. A green verified badge means Loom received runtime evidence from the harness or provider response; a configured or unverified badge is not presented as proof, and a mismatch is surfaced explicitly.
-- **One chat surface.** Highlight-to-reply (select text in any message, quote it in your next send), attachments, image paste, message queuing, and slash commands work identically in every mode, because the excerpt and the attachments ride in the message itself rather than in provider-specific plumbing.
-- **One permission surface.** Claude Code, Codex, and Goose approvals are bridged into Loom's browser UI. Antigravity runs with provider-native approvals skipped so Loom remains the approval layer where the adapter supports it.
-- **One canvas.** Any mode can drive the Interactive Canvas; the AI writes files, the iframe live-refreshes.
-
-> **Note:** `AskUserQuestion` is disabled in CC modes. CC's headless `-p` mode has no mechanism to send user responses back to an active `AskUserQuestion` call — stdin is closed after the initial prompt ([open feature request](https://github.com/anthropics/claude-code/issues/16712)). Until then, CC proceeds with its best judgment instead of asking.
-
-## Parallel agents and workspace integrity
-
-Agent conversations with a working directory can opt into **Parallel agents in
-same checkout**. This is shared-checkout concurrency, not automatic Git
-worktrees: independent generations can run at the same time against the live
-files, and each launch is tied to an explicit message-tree parent. The option
-conversations.
-
-Before each tool-capable conversation turn, Loom takes a recovery snapshot of the
-workspace outside the checkout and reports post-turn changes back to the UI.
-Set `LOOM_WORKSPACE_RECOVERY_DIR` to choose that external storage location.
-Snapshots are incremental: a persistent, workspace-specific index reuses existing
-recovery blobs when file identity, size, modification time, and change-time
-metadata match. Windows uses `FILE_BASIC_INFO.ChangeTime`, not Python's creation
-time; unavailable metadata or missing/truncated blobs force a fresh read.
-This relies on the filesystem reporting file changes accurately; it is not a
-transactional snapshot of an entire concurrently edited directory.
-
-The first capture reads the selected files; subsequent captures and finalization
-read only cache misses. Exact live bytes (including CRLF, dirty/staged edits and
-untracked files) are stored outside Git, so recovery does not depend on HEAD or
-the index surviving. Every turn retains an independent before manifest and full
-after manifest; replacing the mutable cache cannot erase an earlier turn.
-Existing version-1 manifests remain readable. No files are restored automatically.
-
-The 8 MiB per-file and 256 MiB new-read limits are checked before content reads;
-reused blobs do not consume that new-read budget. Dirty files are prioritized.
-Oversized, unreadable, or unstable files are listed as skipped, and launch status
-explicitly says **recovery partial**. Read/reuse/byte counters are saved in the
-manifests and reported with preparation status. Ignored files and excluded build
-directories remain outside coverage, as before. Recovery storage inside the
-workspace is rejected to prevent the archive from snapshotting itself.
-Snapshots preserve recovery blobs and expose churn; they do not serialize
-agents, automatically merge conflicts, or authorize overwriting another
-agent's work. Destructive Git operations still go through Loom's permission
-flow.
-
-### Run-scoped event bus and child agents
-
-Loom's WebSocket events carry a typed envelope with conversation, run, draft,
-parent, browser-client, event-kind, and sequence identifiers. Stream, tool,
-permission, and workspace-change events are delivered only to sockets that
-explicitly subscribe to that exact run. Branch visibility is a navigation hint,
-not an ownership claim; opening or focusing another window cannot hijack a
-stream. Global notifications are deliberately content-free.
-
-Any ordinary provider turn can request a supervisor-owned child run through the
-`loom-agent-control` MCP server (`spawn_agent`, `list_agents`, `get_agent`,
-`wait_agent`, `cancel_agent`, and `resume_agent`). Child runs are persisted in `agent_runs` and
-`agent_events`, run outside the parent conversation tree, and continue when the
-parent model turn ends. Codex, Claude Code (including OpenRouter, Umans, and
-Dream-shim routes), Antigravity/Gemini, Goose, and local profiles
-use the same lifecycle and run-scoped routing. The browser's
-composer-adjacent **Agents** panel shows each child harness and effective model,
-live output, hierarchy, and cancellation without appending child output to chat
-messages.
-
-Child output deltas are persisted in ordered batches (50 ms, 64 events, or
-64 KiB, whichever triggers first), retaining individual event IDs and sequences.
-Lifecycle/control events flush pending output without waiting for the timer;
-bridged permissions remain immediate. Normal completion/cancellation drains
-pending output. An abrupt host/process crash can lose the not-yet-flushed output
-tail; this is not a write-ahead guarantee for each individual token.
-Batch-capable browsers receive one frame per output batch; older open tabs retain
-the individual-event format until refreshed. Reconnect replays missing events
-in pages from the last contiguous sequence, including children that finished
-while disconnected. The Agents panel updates cards in place, retains open cards
-and scroll positions, and skips card painting while closed or backgrounded.
-
-Child tasks are intentionally self-contained: Loom does not copy the parent
-transcript into them or automatically inject their results back into the parent.
-The parent uses `wait_agent`/`get_agent` when its answer depends on a child.
-Omitting `harness`, `model`, and `profile` inherits the calling agent's target
-(the conversation for top-level calls), captured when the job is queued.
-`profile="local"` explicitly selects a local model through Claude Code's
-tool-capable llama-server route; Weave's chat-completion interface is unchanged.
-Nested children inherit or narrow their parent's workspace paths. A validated
-ancestor/descendant chain shares its reservation so a waiting parent cannot block
-its own child. Overlapping siblings and unrelated jobs still serialize; disjoint
-scopes may run concurrently. Parents must not edit paths delegated to active children.
-`LOOM_AGENT_MAX_CONCURRENT` (default 4) limits independent leaf jobs, not coordinating
-ancestors. `LOOM_AGENT_MAX_DEPTH` (default 4) bounds nested parent edges, allowing
-at most five managed processes per leaf with those defaults. Parent completion or
-cancellation does not cancel durable children. A Loom shutdown pauses active child
-jobs. Explicit **Resume** prepares bounded context from that child's original task
-and recorded output/tool outcomes through the shared continuity engine; it does
-not copy the parent transcript or silently replay completed work. Uncertain tool
-outcomes require reconciliation before repeating side effects. Image jobs retain
-their separate verified artifact/relaunch workflow. Provider-native subagents are
-ephemeral and do not appear in this panel.
-
-Stopped failed children also expose **Resume**, after verified process exit.
-Failure never authorizes an automatic retry. Cancelled runs and runs retaining
-a provider PID cannot be recovered this way; duplicate Resume requests have one
-atomic admission. Recovery retains the event history and checks uncertain action
-outcomes instead of assuming the last tool either succeeded or failed.
-
-### Images through Antigravity
-
-Ordinary tool-capable Loom agents can call `loom-agent-control.generate_image`
-with a prompt and a new workspace-relative `output_path` (PNG, JPEG, or WebP).
-Optional `reference_paths` accepts up to four existing workspace images; describe
-their roles in the prompt. The call queues an Antigravity child and returns its
-run ID immediately. Use `wait_agent`, then `get_agent`; successful jobs return
-`result.artifacts` with a path, preview URL, dimensions, encoding, byte count,
-and SHA-256. The server requires both a successful native `generate_image` call
-and a decodable output file. Missing/corrupt files and prose-only success fail.
-
-Example tool call: `generate_image(prompt="A mountain observatory beneath a teal aurora", output_path="assets/generated/observatory.png")`.
-Retain its `run_id` for `wait_agent`, `get_agent`, and `cancel_agent`.
-
-Image jobs use the existing AGY login, quota, permission bridge, Agents panel,
-scope reservations, and cancellation. Their running limit is ten minutes.
-Output existence and workspace containment are checked at admission and again
-at launch; choose a new filename for each request, including retries after a
-partial result. References also participate in scope reservations. The default
-AGY agent is `gemini-3.8-flash-high`; the optional `model` argument changes the
-agent selector, not the native image model. Weave's separate chat-completion
-interface and restricted operator/backstage tool sets do not gain this tool.
-
-Deployment requires a Main reload through the human-operated admin UI for the
-image-request schema and job handling, followed by fresh provider sessions/MCP
-connections to discover the new tool and contract. Native resumes may retain
-older tool registries or instructions. No host lifecycle action is performed
-by the agent implementing this feature.
-
-Validated on 2026-09-13 using AGY `gemini-3.8-flash-high`: managed probe
-`52645aca-3e44-4b6e-945a-79cf0e8360ee` generated a 1024x1024 PNG in 113 seconds;
-`604a5436-8c01-49ee-b1d9-9f8f2db2b114` used the dedicated tool's task template
-and completed in 31 seconds. The native tool events and saved output passed
-the artifact validator. These were live child runs through the existing host;
-the new request handler/lifecycle is covered by isolated tests, not a reload
-of the active host. Probe images remain under ignored
-`canvas/agy-image-probe-20260913/`.
-
-## Search
-
-Every message across every conversation is searchable from the home page. Type a query, get highlighted snippet results grouped by conversation, click to jump directly to the matching message on its branch.
-
-This is particularly useful for **Claude Code sessions**. Loom mode stores every tool call, every thinking block, every response in SQLite — an indexed, searchable archive of your entire CC history that you can branch from at any point. Find that one-off bash command from two weeks ago, locate the conversation where you debugged that migration, pull up every time the agent touched a specific file.
-
-There's also **per-conversation search** and **tree search** (find and navigate between matching nodes on the visual tree).
-
-**Search Space** adds an opt-in natural-language search across workspace groups.
-Each workspace is explicitly classified as Excluded (the default), Cloud search,
-or Sensitive/local-only. Cloud-only selections use OpenRouter GLM 5.3 Flash; any
-sensitive workspace forces the complete request through llama-server and fails
-closed if the local server is unavailable. This classification controls only
-cross-conversation indexing/search, not which models may operate in ordinary
-branches. The FTS index stays in machine-local state outside the repository and
-is namespaced by the active Loom database. See [SEARCH_SPACE.md](docs/features/SEARCH_SPACE.md)
-for the threat boundary and current retrieval limitations.
-
-## Interactive Canvas
-
-Any conversation can enable an **Interactive Canvas** — a live website (HTML/CSS/JS) rendered within the Loom UI that the AI builds and maintains through chat. Toggle it with the Canvas button.
-
-The canvas appears as a **meta-root node** in the tree visualization — a glowing thumbnail positioned above all branch roots, connected by bezier curves. Click it to open the fullview, where the iframe fills the screen while the chat bar stays visible.
-
-- Live refresh — visible foreground Canvas frames check saved file metadata every three seconds, independent of the writing harness; existing WebSocket hints can refresh sooner
-- Progressive LOD — the thumbnail blurs as you zoom out, with a pulsing beacon at maximum zoom
-- Zero-config — enabling Canvas creates missing `index.html`, `CLAUDE.md`, `CANVAS_GUIDE.md`, and `.gitignore` files; it preserves existing content. All tool-capable harnesses, including Goose, receive a short path notice. No separate app server is required
-
-Canvas sends use normal branch, queue, and permission rules; they do not implicitly start parallel work. The standalone slug is a viewer without a chat cursor: open the conversation in Loom to send SDK messages. Refresh scans are metadata-only and capped at 2,048 entries; see [CANVAS_GUIDE.md](docs/features/CANVAS_GUIDE.md) for limitations. Canvas pages are trusted same-origin project code, not isolated untrusted content.
-
-### Canvas SDK
-
-Canvas pages can talk back to Loom through a postMessage bridge:
-
-```html
-<script src="/static/canvas-sdk.js"></script>
-<script>
-  Loom.send("Update the chart with the latest data");
-  Loom.uploadAndSend(file, "Analyze this CSV");
-  const prompt = await Loom.loadTrigger('analyze', { filename: 'data.csv' });
-  Loom.dropZone(element, { trigger: 'process' });
-  // Loom refreshes visible Canvas frames when their files change.
-</script>
-```
-
-| Method | What it does |
-|--------|-------------|
-| `Loom.send(content, opts)` | Send a message and trigger generation. Options: `imagePaths`, `parentId` |
-| `Loom.getConvId()` | Get the current conversation ID |
-| `Loom.upload(file)` | Upload a file to the conversation |
-| `Loom.uploadAndSend(file, content)` | Upload a file and send a message referencing it |
-| `Loom.loadTrigger(name, vars)` | Load a prompt template from `canvas/triggers/{name}.md` with `{{variable}}` interpolation |
-| `Loom.dropZone(element, opts)` | Wire drag-and-drop — uploads files and sends a trigger prompt |
-| `Loom.on(event, handler)` | Listen for Loom events (`canvas_updated`, `message-sent`, ...) |
-
-## Common features
-
-All modes share the same conversation infrastructure:
-
-- **Tree-based conversations** — every message is a node. Branch at any point, explore alternate paths, switch between branches. Branch names use Unicode Greek letters (`α2.β1.ε6`), extending to double/triple Greek for large trees.
-- **Highlight to reply** — select text in any message bubble and a floating Reply button pins the excerpt above the input; the next send carries it as an attributed quote.
-- **Fork and branch** — fork any message into a new conversation; regenerate creates a sibling branch; edit any message (including the root) to diverge.
-- **Ghost nodes** — active generations appear as pulsing nodes on the tree in real time.
-- **Tree visualization** — interactive pan/zoom canvas, horizontal or vertical layout.
-- **Bookmarks** — bookmark any message or branch.
-- **Streaming generation** — real-time token streaming over WebSocket with live token rate and tool indicators.
-- **Background generation** — navigate away mid-generation and come back; responses save progressively and survive reconnects and tab switches. A host restart terminates the provider process, but persisted partial work is retained or marked as an orphaned generation.
-- **Notifications** — bell dropdown for landed branches and permission requests; browser push when the tab is in the background.
-- **Cron jobs** — schedule a script against a conversation on an interval through the existing cron API; the unused admin Cron tab is retired.
-- **Image handling** — clipboard paste, attachments, vision-model description for local modes, inline display of images the agent generates.
-- **Message queuing** — send your next message while the model is still responding.
-- **Per-tab state** — each browser tab remembers its own conversation and view.
-- **HTTP or HTTPS / Tailscale** — binds `0.0.0.0`; HTTPS is enabled only when both configured certificate files exist, otherwise Loom starts over plain HTTP.
-- **WebGL black hole** — Schwarzschild raytracer background with procedural galaxy texture and glassmorphism UI.
-
-## Provider sessions and streaming recovery
-
-- **Claude fork-every-turn** — Claude Code generations use `--resume <parent_session> --fork-session`. Each assistant message gets its own immutable native session snapshot.
-- **Shared resume contract** — every provider stops at the nearest prior assistant boundary. Foreign, legacy-unscoped, unverified failed, empty, or incompatible boundaries rebuild from Loom history instead of reviving an older session. A failed turn can continue natively on the next user-directed turn only with matching session/harness/model evidence and a confirmed transient-failure terminal response. Ambiguous exits and invalid/context-overflow sessions still rebuild. Codex, Claude Code, and Goose expose this terminal evidence; adapters without it remain conservative.
-- **Partial-failure recovery** — partial text and captured tool outcomes remain available on rebuild, including an explicit warning for tools without a captured result. Loom does not automatically replay a failed attempt after text, thinking, or tool activity. Failed turns remain failed for queue scheduling; queued successors stay paused. An empty rejected native resume can fall back once to a fresh, budgeted replay.
-- **Fresh payload admission** — `exo/context/replay_budget.py` estimates the complete rendered prompt and supplied instructions, plus tool/hidden-instruction, attachment, output and tokenizer reserves. Local llama launches prefer the live per-slot `/props` capacity; remote launches use available harness configuration or model metadata with labeled conservative fallbacks. Hidden CLI/MCP schemas are reserved estimates, not exact tokenizer counts or verified model limits. Oversized replays compact a compatible source when available or stop before sending the model prompt, with an actionable capacity error; history is never silently truncated to fit. Normal native resumes/forks bypass this preflight entirely. Weave's chat-completion context handling is unchanged.
-- **Progressive drafts** — a draft message is created immediately, updated as text, thinking, tools, usage, and model attestation arrive, then finalized on stream end.
-- **Reconnect recovery** — active in-memory generation snapshots rebuild the visible stream after WebSocket reconnects. Persisted database drafts preserve completed partial output across process failure, but the terminated provider process itself is not resumed after a host restart.
+---
 
 ## Admin dashboard
 
-A separate admin server (`admin_server.py`, port 3002) runs a single-page dashboard for operating the whole stack:
+`admin_server.py` (default port `3002`) serves a separate single-page dashboard with **11 views** (`static/admin/index.html` + `static/admin/admin-layout.js`):
 
-**Overview → Add Loom instance** creates a named Loom with separate storage,
-workspace settings and browser appearance. Braid and Weave can be disabled.
-The same Admin manages its lifecycle; see [Named Looms](docs/features/NAMED_LOOMS.md) for
-workspace copying and the application-isolation boundary.
+- **Overview** — instance lifecycle (Main, Test, Named Looms), llama-server controls, **Add Loom instance** ([Named Looms](docs/features/NAMED_LOOMS.md)), and Activity shortcut.
+- **Activity** — unified live permission approvals, tracked turns/children across reachable instances, and the **Landed generations** review inbox (latest turn per root thread, up to 100/instance, 2,000 browser-local review keys).
+- **Quotas** — subscription quota pools (segmented 5-hour/weekly bars, AGY split into `AGY · Gemini` and `ExoGoo`, burn-rate pace overlay, 80%/90% warnings), **OpenRouter monitoring** (daily 00:00 UTC, weekly aligned to `min(next Monday, 1st 00:00 UTC)`, monthly 1st, provider key cap, optional account credits), and separate **media-key budgets** (`OPENROUTER_MEDIA_API_KEY`).
+- **Models & OR** — OpenRouter model overrides and pricing/visibility controls (`model_overrides.json`) plus subagent model order/disabled lists.
+- **Usage** — Fleet usage (`day`/`week`/`month`/`year`, frozen snapshots keeping 24), token history chart, all-time provider breakdown, and *"My day in tokens"* scheduled snapshots with PNG/Markdown/JSON export.
+- **Extensions** — register, start, stop, and update external workspace extensions.
+- **Secrets** — Admin-only **Shared Secrets Vault** (`exo/core/secret_vault.py`, `exo/web/admin_secrets.py`, `static/admin/admin-secrets.js`). Secrets are encrypted at rest with **AES-256-GCM** (random 96-bit IV, AAD-bound to name, scope, and allowlists) in `EXO_STATE_DIR/secrets/`, with Windows DPAPI + owner ACL key protection. Three core scopes: `wide` (default — full Loom), `repos` (selected workspace paths), and `local_only` (local models only), plus optional `allowed_commands` and `allowed_hosts` allowlists. Agents can only discover names/descriptions (`list_secrets`) and execute argument-array commands blindly (`run_with_secrets`) behind a mandatory Loom approval prompt showing command and secret names (never values), with automatic output redaction.
+- **Backups** — optional pinned, SHA-256-verified **Backrest 1.14.1** / **restic 0.19.1** ([guide](docs/features/BACKUPS.md)). Disabled by default; 30m interval (5-1440), 20 GiB cap, 0.85/0.70 high/low watermarks, `127.0.0.1:9898`; skips folders while an agent turn is active.
+- **Settings** — database folder and Admin access card (`static/admin/admin-security.js`, wired to `/api/admin-auth/*` for password + Authy TOTP setup and browser session management).
+- **Diagnostics** — acceptance status, Claude CLI OAuth check/login, disk usage, GGUF list, clear VRAM, `ttyd` status, TLS/PQ runtime report, and legacy Dream controls.
+- **Guide** — built-in operating reference *(parts lag behind the current layout)*.
 
-- **Overview** — instance and model-server lifecycle controls, database storage, live CPU/RAM/VRAM specs, and an Activity shortcut.
-- **OpenRouter monitoring** in Overview — daily, weekly, and monthly API-key spend,
-  configured EXO weekly/monthly budgets, provider key cap/reset/remaining credit,
-  and optional account credit balance. Reads Main EXO's loaded usage endpoint;
-  shared-key harnesses contribute to the same totals. EXO budgets govern direct
-  API requests; the provider key cap governs all traffic using that key. A daily
-  key cap is shown when configured; no new spending limit is imposed. Refreshes
-  at most once per minute while Overview is visible, with manual refresh and
-  explicitly stale last-known counters during outages.
-- **Activity** — unified permission requests and tracked runs across all configured, reachable EXO instances. Includes preparing turns and Loom-managed children, workspace/model identity, and exact conversation/branch/chat links. Approve once, use eligible “Allow for Branch” rules, or deny with an optional note using the same resolver as chat. Tracked assistant turns have an instance-scoped Cancel control.
-- **Extensions** — register a manifest path from another workspace and manage it
-  without adding a bespoke EXO service card. The registry stores a reference,
-  not a copy; Start/Stop/Update use the owning workspace's argument-array
-  commands and verified process identity. See [EXTENSIONS.md](docs/features/EXTENSIONS.md).
-- **Guide** — operating reference. The unused Terminal, Tools, and Cron tabs are removed; their backend APIs and any scheduled jobs are not deleted or stopped.
+> **Host safety:** Restarting Admin replaces only the dashboard backend; restarting Main controls the chat server. Agents running inside Loom must leave host restarts to the human operator.
 
-Activity polls metadata rather than conversation transcripts, preserves notes and expanded request details, and disables last-known requests when an instance is unreachable. It never changes another tab's cursor. Admin approvals are privileged operations: keep the admin on a trusted network/access-controlled proxy. Same-origin admin requests relay through loopback-only main-server endpoints; this is not a new public authentication system.
+---
 
-**Landed generations** in Activity is an admin review inbox, including finishes while the dashboard was closed. It shows the latest landed turn per root thread, grouped by workspace and isolated by instance/conversation. Continuing a thread replaces its entry; parallel root threads keep separate entries. Root grouping happens before the 100-entry limit so a busy thread cannot crowd out other roots. Durable child-job results remain separate entries. Exact branch/chat links open the displayed completion. Reviewing it hides that thread's entry, not merely the newest row in a stack of older turns; a newer landing becomes unreviewed again. Turns with final timing but no recorded outcome say **Finished — outcome not recorded**; estimated completion times are labeled. Active tasks and unreleased leases stay out of the inbox. Missing history support or an outage is shown as unavailable, never inferred completion. This is not the full conversation archive.
+## Configuration & environment variables
 
-**Mark reviewed** and **Show reviewed** affect only this browser's admin inbox. Opening a link does not mark it reviewed, change another tab's branch, delete a message, or acknowledge anything to an agent. Up to 2,000 review identities are kept in local storage; clearing storage or using another browser/device starts a separate review list. No transcript/tool output is stored there. The panel uses existing admin styles and the read-only supervision projection; main-server generation/queue/provider behavior is unchanged. Refreshing the admin page loads frontend changes; Python query changes require the main server to load the new code. Restarting admin alone cannot update main-server Python code.
+Settings persist in the gitignored `config.json` (under `LOOM_DATA_ROOT` or repo root) and are editable from the UI or Admin. Key source defaults from `exo/core/config.py`:
 
-**Restart Admin** replaces only the dashboard backend; **Restart** on the Main EXO card controls the separate chat server. The dashboard verifies the current admin PID before sending one restart request, then requires a different serving PID before reloading. Missing responses do not trigger automatic retries. Unconfirmed restarts and errors remain visible beside the admin controls; helper PID/exit status is available in `/api/status`, with restart diagnostics in `admin_server.log`.
-
-If Activity reports HTTP 404, the loaded admin backend does not support the current frontend. A browser refresh cannot load new Python routes. Activity reports unavailable data explicitly instead of implying there are no running tasks. Loading the updated admin backend remains a human-controlled lifecycle action; it does not require restarting the main chat server.
-
-llama-server is managed like a service: per-model context size, GPU layers, KV-cache quantization, flash attention, and mmproj are stored per GGUF and applied on launch, restartable from the Loom settings panel or the dashboard.
-
-## Fresh-machine setup
-
-The current deployment is developed and tested primarily on Windows with
-Python 3.14. Python 3.12+ is the intended baseline. `requirements.txt` uses
-minimum compatible versions; it is not an exact dependency lock file.
-
-```powershell
-# Clone
-git clone https://github.com/lastnpcalex/a-shadow-loom.git
-cd a-shadow-loom
-
-# Create an isolated environment and install dependencies
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-
-# Run the main server
-.\.venv\Scripts\python.exe server.py
-```
-
-On POSIX systems, use `.venv/bin/python` in place of
-`.\.venv\Scripts\python.exe`; the admin tooling and current deployment remain
-Windows-oriented.
-
-Open the URL printed at startup. With no certificate files, the default is
-`http://localhost:3000`; when both configured certificate files exist, it is
-`https://localhost:3000`.
-
-The base web application can start without every provider installed. Each
-provider lane has its own runtime prerequisite:
-
-| Lane or space | Runtime requirement |
-|---------------|---------------------|
-| Claude Code | Authenticated `claude` CLI on `PATH` |
-| ChatGPT Codex | Authenticated `codex` CLI; Loom uses its app-server protocol |
-| Antigravity | Authenticated `agy` CLI |
-| Goose ACP | Goose installed (`goose` on `PATH` or `GOOSE_EXE`); enabled by default with `LOOM_ENABLE_GOOSE` |
-| Direct OpenRouter | `OPENROUTER_API_KEY`; the optional management key enables usage/key-management features |
-| Braid / Weave | `llama-server`, a compatible GGUF, and the appropriate chat template |
-| Dream model server | DiffusionGemma sidecar/model and the relevant `DREAM_*` paths |
-
-For Braid, Weave, and Goose local targets, point `llama_server_exe` and
-`llama_models_dir` at the local installation in Settings → Advanced or
-`config.json`, select a model, and launch llama-server from Loom or the admin
-dashboard.
-
-Loom injects the bundled `exo/mcp/mcp_web_tools.py` server into supported local,
-Goose and operator sessions. A global `claude mcp add` registration is
-not required.
-
-The optional admin dashboard runs separately:
-
-```powershell
-.\.venv\Scripts\python.exe admin_server.py
-```
-
-It prints either `http://localhost:3002` or `https://localhost:3002` depending
-on whether the certificate files exist.
-
-### What a clone does not reproduce
-
-A fresh clone represents the tracked Loom code, but not the exact operational
-state of an existing machine. Provision these separately when moving an
-installation:
-
-- `.env`, API credentials, provider authentication, and provider home/config directories
-- `config.json` and machine-specific executable/model paths
-- Loom SQLite databases, uploads, generated canvases, characters, personas, and lore
-- SSL certificates, GGUF/model weights, llama-server, Dream, Goose, Codex, Claude, and `agy` installations
-- extension-owned repositories and their manifest configuration
-
-Copy secrets through an appropriate secure channel, not through Git.
-
-## Project structure
-
-Use the [root table of contents](INDEX.md) to navigate the repository. Agent
-maps live in `AGENTS.md` at the root and in each major subsystem.
-
-```text
-server.py / admin_server.py   Main and Admin HTTP entry points
-cc_permission_hook.py        Native harness permission-hook entry point
-instance_runtime.py          Named-instance launcher
-exo/                        Backend packages, grouped by responsibility
-  core/                     Config, database and model registry
-  providers/                Provider CLI/protocol adapters
-  runtime/                  Run events, children and coordination
-  context/                  Budgets, continuity, checkpoints and recovery
-  permissions/              Policy, rules and normalization
-  workspace/                Preservation, Canvas and content helpers
-  web/                      Auth, named instances and UI settings
-  roleplay/                 Weave, OODA and prompt assembly
-  metrics/                  Usage accounting and charts
-  extensions/               Generic registered extension management
-  mcp/                      Stdio MCP entry points
-  validation/               Acceptance identity and report storage
-docs/                       Development, feature and operations guides
-  architecture/             System and run/branch invariants
-  features/                 Maintained subsystem guides
-  operations/               Setup, administration and acceptance
-  agents/                   Bundled agent/Backstage instructions
-  archive/                  Historical plans, reviews and bug reports
-static/                     Plain frontend scripts, styles and assets
-tests/ / formal/ / tools/    Maintained tests, pinned proofs and checks
-extensions/                 Standalone service packages and templates
-search_space/               Workspace disclosure policy and search index
-```
-
-Configuration and data paths retain their existing meanings. Runtime config,
-databases, certificates, uploads and personal `ExoHome/` extensions are ignored.
-The local Pareto explorer belongs to ExoHome and is not part of a product clone.
-An already-running development checkout may retain ignored legacy root copies
-for its loaded hosts. New code and edits belong in the packaged source paths.
-
-## Configuration
-
-For event tracing and module responsibilities, see the
-[frontend source map](docs/frontend.md).
-
-Persisted settings are adjustable from the UI (gear icon) or by editing the
-gitignored `config.json`. Important source defaults include:
-
-| Setting | Default | Description |
-|---------|---------|-------------|
-| `llama_host` | `http://localhost:8000` | llama-server address |
-| `llama_model` | `Qwen3.6-27B-NVFP4.gguf` | Source fallback; select a model installed on your machine |
-| `llama_server_exe` | `llama-server` | Path to the llama-server binary |
-| `llama_models_dir` | `C:\LlamaServer\models` | Directory scanned for .gguf files |
-| `max_context_tokens` | `32768` | Context window budget |
-| `verbatim_window` | `6` | Recent messages kept verbatim |
-| `temperature` | `0.8` | Generation temperature |
-| `top_p` | `0.9` | Nucleus sampling |
-| `max_tokens` | `16384` | Default output cap for direct local/helper calls |
-| `weave_max_tokens` | `2048` | Weave output cap |
-| `repeat_penalty` | `1.08` | Repetition penalty |
-| `goose_model` | `goose:openrouter:z-ai/glm-5.2` | Default Goose selector |
+| Setting | Source default | Description |
+| --- | --- | --- |
+| `llama_host` | `http://localhost:8000` | Local `llama-server` endpoint |
+| `llama_server_exe` | `llama-server` | Path to `llama-server` binary |
+| `llama_models_dir` | `C:\LlamaServer\models` | Directory scanned for `.gguf` files (Windows default) |
+| `max_context_tokens` | `32768` | Default context budget |
+| `verbatim_window` | `6` | Recent turns kept verbatim |
+| `temperature` / `top_p` / `top_k` / `min_p` | `1.0` / `0.95` / `20` / `0.0` | Default generation sampling (`nonthinking_*`: `0.7` / `0.8` / `presence_penalty 1.5`) |
+| `repeat_penalty` / `presence_penalty` | `1.0` / `0.0` | Repetition and presence penalties |
+| `max_tokens` / `weave_max_tokens` | `16384` / `2048` | Default output caps |
+| `turn_start_snapshot` | `false` | Pre-turn whole-workspace snapshot (opt-in) |
+| `workspace_snapshot_timeout_seconds` | `60` | Snapshot and Canvas preparation timeout |
+| `agent_max_concurrent` | `0` (uses env/8) | Override leaf subagent concurrency (`1..32`) |
+| `swarm_land_gate` | `""` | Default test command for guarded Mycelium landing |
+| `context_preparation_max_calls` / `timeout_seconds` | `32` / `120` | Bounds for destination-owned context preparation |
 | `dream_host` | `http://127.0.0.1:8787` | Dream sidecar endpoint |
 | `db_path` | `loom.db` | SQLite database path |
 
-Per-model llama-server tuning (context size, GPU layers, KV-cache quant, threads, batch sizes, mmproj, extra args) lives in `models_config.json` and is editable from Settings → Advanced.
+Per-model `llama-server` tuning lives in `models_config.json`.
 
-Machine-specific and secret settings are environment variables rather than
-tracked configuration:
+Important environment variables:
 
-| Environment variable | Purpose / default |
-|----------------------|-------------------|
-| `LOOM_PORT` | Main server port, default `3000` |
-| `ADMIN_PORT` | Admin server port, default `3002` |
-| `LOOM_DB` | Initial database path override |
-| `LOOM_SSL_CERT`, `LOOM_SSL_KEY` | HTTPS certificate and key; both must exist to enable HTTPS |
-| `LLAMA_HOST`, `LLAMA_MODEL`, `LLAMA_SERVER_EXE`, `LLAMA_MODELS_DIR` | Local llama-server connection and installation |
-| `LOOM_ENABLE_GOOSE`, `GOOSE_EXE` | Goose visibility and executable override |
-| `LOOM_GOOSE_FAST_MODEL` | OpenRouter model for Goose auxiliary tasks, default `z-ai/glm-5.3-flash` |
-| `LOOM_GOOSE_PROGRESS_TIMEOUT_SECONDS` | Maximum silent Goose ACP/model interval, default `900`; `0` disables the watchdog |
-| `LOOM_ENABLE_DREAM`, `DREAM_*` | Dream Space enablement and sidecar/model tuning |
-| `OPENROUTER_API_KEY`, `OPENROUTER_MANAGEMENT_KEY` | Direct OpenRouter inference and optional account management |
-| `LOOM_WORKSPACE_RECOVERY_DIR` | External workspace snapshot store |
-| `EXO_STATE_DIR` | Override external state root for extension registry, Search Space index and the machine auth secret |
-| `LOOM_NETWORK_GATE` | `off` lets any network address connect; default admits only this computer and Tailscale (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) |
-| `LOOM_ALLOWED_NETWORKS` | Extra comma-separated CIDRs admitted by the network gate |
-| `LOOM_AUTH` | Default `remote`: remote browsers must pair; direct localhost access is exempt. `on` requires pairing locally too. `off` explicitly disables browser authentication. |
+| Variable | Default / purpose |
+| --- | --- |
+| `LOOM_PORT` / `ADMIN_PORT` | Main (`3000`) and Admin (`3002`) ports |
+| `LOOM_DB` | Override SQLite database path |
+| `LOOM_DATA_ROOT` / `LOOM_INSTANCE_REGISTRY` | Named-instance data directory and registry path |
+| `EXO_STATE_DIR` | External state root (`%LOCALAPPDATA%\A Shadow Loom` on Windows; `$XDG_STATE_HOME/a-shadow-loom` or `~/.local/state/a-shadow-loom` elsewhere) |
+| `LOOM_SSL_CERT` / `LOOM_SSL_KEY` | Both must exist to enable HTTPS (`certs/cert.pem`, `certs/key.pem`) |
+| `LOOM_NETWORK_GATE` / `LOOM_ALLOWED_NETWORKS` | Gate defaults on (loopback + Tailscale `100.64.0.0/10`, `fd7a:115c:a1e0::/48`); `off` disables; add extra CIDRs comma-separated |
+| `LOOM_WORKSPACE_RECOVERY_DIR` | External storage for opt-in workspace snapshots |
+| `LOOM_EXTENSIONS_DIR` | Override extensions discovery directory |
+| `LLAMA_HOST`, `LLAMA_MODEL`, `LLAMA_SERVER_EXE`, `LLAMA_MODELS_DIR`, `LLAMA_CHAT_TEMPLATE_FILE` | Local `llama-server` connection, model, and template |
+| `OPENROUTER_API_KEY`, `OPENROUTER_MEDIA_API_KEY`, `OPENROUTER_MANAGEMENT_KEY`, `OPENROUTER_BASE_URL` | OpenRouter LLM key, dedicated media key, optional management key, base URL |
+| `OPENROUTER_WEEKLY_LIMIT_USD` / `OPENROUTER_MONTHLY_LIMIT_USD` | OpenRouter LLM spend caps (defaults `$12.50` / `$50.00`) |
+| `OPENROUTER_MEDIA_WEEKLY_LIMIT_USD` / `OPENROUTER_MEDIA_MONTHLY_LIMIT_USD` | Separate media-key caps (defaults `$12.50` / `$50.00`; `0` defers to key cap) |
+| `OPENROUTER_MAX_PROMPT_PRICE_PER_MTOK` / `OPENROUTER_MAX_COMPLETION_PRICE_PER_MTOK` | Price guards (defaults `$1.00` / `$4.00` per M tokens) |
+| `LOOM_ENABLE_GOOSE`, `GOOSE_EXE`, `GOOSE_MODEL_LOOM`, `LOOM_GOOSE_FAST_MODEL`, `LOOM_GOOSE_MODE`, `LOOM_GOOSE_BUILTINS`, `LOOM_GOOSE_PROGRESS_TIMEOUT_SECONDS` | Goose ACP enablement, binary, model override, fast model (`z-ai/glm-5.3-flash`), mode (`approve`), builtins (`developer`), watchdog (`900` s, `0` disables) |
+| `LOOM_AGENT_MAX_CONCURRENT`, `LOOM_AGENT_MAX_LOCAL_CONCURRENT`, `LOOM_AGENT_MAX_DEPTH` | Subagent concurrency (`0->8`, clamp `1..32`), local concurrency (`1`), depth (`4`) |
+| `LOOM_ENABLE_UMANS` | Opt-in for deprecated Umans models (default `false`) |
+| `LOOM_PREPARATION_DURABILITY`, `VISION_MODEL`, `WEAVE_MAX_TOKENS`, `DREAM_*` | Context prep durability, vision helper, Weave output cap (`2048`), Dream sidecar tuning |
+| `LOOM_AUTH` | Legacy setting — **cannot** re-enable Main browser pairing while `PAIRING_ENABLED = False` |
 
-### Access control
+---
 
-By default both servers admit only this computer and Tailscale addresses. Remote
-browsers must sign in with a pairing code; only direct loopback connections to
-`localhost`, `127.0.0.1` or `::1` are exempt. Access through the computer's
-Tailscale hostname still requires pairing, even when opened on that computer.
-The admin approval relay always authenticates with the machine
-secret (`auth\loom-auth.key` under the external state root), never a constant
-header, and every approval records which surface answered it (`decision_channel`).
-A program running under your own Windows account can still read that secret with
-deliberate effort; only running agents under a separate account would close that.
+## Access control & security
 
-### Browser sign-in and recovery
+- **Network gate (on by default):** both Main and Admin admit only loopback and Tailscale address ranges (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) unless `LOOM_NETWORK_GATE=off` or extra CIDRs are added via `LOOM_ALLOWED_NETWORKS`. Both launchers run Uvicorn with `proxy_headers=False` so the real TCP peer stays authoritative.
+- **Main browser pairing is currently disabled in code:** `PAIRING_ENABLED = False` in `exo/web/loom_auth.py:65`. `LOOM_AUTH=on` cannot re-enable pairing without changing that constant. Compatibility routes (`/pair`, `/api/auth/*`) remain in place.
+- **Admin authentication (`exo/web/admin_auth.py`):** Admin enforces its own **independent** gate — loopback/Tailscale-only (proxy headers rejected), HTTPS-only, same-origin, password (>=12 chars, scrypt `n=2^17`) + Authy TOTP (replay-guarded counter), 5-code recovery rotation, and revocable sessions (30d TTL / 7d idle). Open `/login` directly on Admin to set it up or sign in.
+- **TLS 1.3 + post-quantum KEX (`exo/network/tls.py`):** enforces TLS 1.3 minimum and negotiates/reports `X25519MLKEM768` when OpenSSL >= 3.5. Verified by `tools/check.py pqc` (`tools/pqc_lint.py`), which checks maintained runtime code for legacy TLS versions, weak hashes/ciphers/RSA keys, and unjustified `verify=False` / `CERT_NONE` calls. Loopback-only self-signed local relays require explicit `# pqc-allow: <reason>` annotations.
+- **Admin Shared Secrets Vault:** encrypted at rest with Grover-resistant **AES-256-GCM** outside the checkout (`EXO_STATE_DIR/secrets/`). Agents never receive cleartext and cannot mutate vault entries.
+- **Relay & agent isolation:** Admin relays approvals using the machine secret (`EXO_STATE_DIR/auth/loom-auth.key`). Agents never receive browser cookies; however, processes running under the **same OS user account** can access local files outside the checkout — use separate OS accounts or a separate gateway if you need hard local isolation.
+- **Database safety:** SQLite runs in **WAL mode** with `foreign_keys=ON`, `busy_timeout=30000`, separate `BEGIN IMMEDIATE` write connection, and `wal_checkpoint(TRUNCATE)` on graceful `/shutdown`.
 
-Remote browser authentication is enabled by default on both servers. To sign in,
-double-click `pair_browser.bat` (or run `C:\Python314\python.exe tools\pair_browser.py`);
-it opens EXO with a one-time code. For a phone or another Tailscale device, open
-Admin → **Devices → Pair a device** on a paired browser, then open the shown link
-on the new device and enter the code. Each browser gets a separate random session
-token in an HttpOnly, SameSite=Strict cookie (Secure with a `__Host-` prefix on HTTPS).
-Sessions survive server reloads and last up to 90 days, expiring after 30 days of
-inactivity. They are per hostname (`localhost`, `127.0.0.1` and the Tailscale name
-each pair separately), shared by Main and Admin on that hostname. Remote access
-requires HTTPS. Admin's **Devices** card lists browsers and can revoke each one;
-revocation applies to subsequent requests and messages on existing WebSockets.
-The old shared `loom_auth` cookie is no longer accepted: previously paired browsers
-must sign in once again. Browser sessions and recovery codes are stored as digests
-in `auth\browser-sessions.sqlite3` under the external machine state root.
+---
 
-Before traveling, open Admin's **Devices** card directly through localhost and
-choose **Create recovery codes**, or run this locally:
+## Project structure
+
+See [INDEX.md](INDEX.md) for the full navigation map and `AGENTS.md` files in each subsystem.
+
+```text
+server.py / admin_server.py   Main and Admin HTTP/WebSocket entry points
+cc_permission_hook.py         Native harness permission-hook entry point
+instance_runtime.py           Named-instance launcher (requires LOOM_DATA_ROOT)
+exo/
+  core/                       Config, SQLite DB, model registry/picker, media contracts
+  providers/                  Claude, Codex, AGY, Goose, OpenRouter, Dream, llama.cpp
+  generation/                 Turn runners (Claude, Goose, Dream, Weave, OODA, compaction)
+  runtime/                    Event bus, subagents, Mycelium Swarm, airlock, media service
+  context/                    Replay budgets, checkpoints, continuity, turn recovery
+  permissions/                Policy profiles, rules, destructive targets, ACP/CC hooks
+  workspace/                  Preimages, pre-delete captures, Canvas, turn preparation
+  web/                        HTTP/WS routes, Admin/Main auth, named instances, appearance
+  roleplay/                   Weave runtime, world tools, state cards, prompt engine
+  metrics/                    Usage activity, fleet compute, snapshots, charts
+  backup/                     Backrest/restic installation and supervision
+  network/                    TLS 1.3 / PQ helpers, public HTTPS/search
+  extensions/                 Extension manifest & lifecycle management
+  mcp/                        Stdio MCP servers (agent control, workspace, web, image, cards)
+  validation/                 Acceptance identity and report storage
+static/                       Plain HTML/CSS/JS frontend (no build step)
+search_space/                 Workspace disclosure policy, FTS5 + local embeddings, chat
+extensions/                   pareto-frontier (bundled); comfyui (template)
+characters/ personas/ lore/   Default Markdown roleplay resources
+templates/                    Prompt & chat templates
+vendored/                     Read-only diffusion-gemma-server C++ snapshot (not built by Loom)
+docs/                         Development, feature, architecture, operations & agent guides
+tests/ / formal/ / tools/     12 test suites, 6 Lean 4.33.1 proof projects, check runner
+```
+
+---
+
+## Validation & formal proofs
+
+Use `C:\Python314\python.exe` on Windows (see [docs/development.md](docs/development.md)):
 
 ```powershell
-C:\Python314\python.exe tools\pair_browser.py --recovery-codes
+C:\Python314\python.exe tools/check.py audit    # test & proof inventory check
+C:\Python314\python.exe tools/check.py syntax   # Python AST + Node JS syntax
+C:\Python314\python.exe tools/check.py pqc      # post-quantum crypto & TLS hygiene lint
+C:\Python314\python.exe tools/check.py test     # offline Python/browser + Node suites
+C:\Python314\python.exe tools/check.py formal   # Lean 4.33.1 proofs + exact oracle diff
 ```
 
-Save the five codes privately in a password manager or offline. Enter a code on
-`/pair` to sign in a replacement browser; each works once. Generating a new set
-invalidates unused codes from the previous set. Recovery codes can only be created
-through direct local access (or an authenticated local relay); an already paired
-remote browser cannot create them. Recovery restores a Loom session, and does not
-bypass the network gate, Cloudflare, device certificates, or a separate gateway's
-authentication. Keep a second enrolled device/security key for those layers.
+- **Test inventory (`tests/suites.toml`):** 12 suites (11 offline + opt-in `native`).
+- **Formal proofs (`formal/projects.toml`):** 6 Lean 4.33.1 projects — `permission_policy`, `coordination`, `agent_access`, `search_space`, `portable_context`, and `media_jobs`.
+- **Isolated acceptance:** `tools/check.py acceptance lifecycle permission` ([lifecycle](docs/operations/LIFECYCLE_PREFLIGHT.md), [permission](docs/features/PERMISSION_POLICY.md#pre-deployment-acceptance)).
+- **CI (`.github/workflows/checks.yml`):** runs on `windows-latest` with Python 3.14 and Node.js 22 across inventory, syntax, offline suite matrix, Lean proofs, and both acceptance preflights.
+- **Optional model review:** [Adversarial review](docs/features/ADVERSARIAL_REVIEW.md) (`tools/adversarial_review.py`).
 
-Changes to the authentication default need a human-initiated reload of **both**
-servers through the admin UI. Remove any explicit `LOOM_AUTH=off` launch override
-or use `LOOM_AUTH=remote`; `LOOM_AUTH=on` requires local browsers to pair as well.
-No reload or live recovery-code generation is performed by tests.
-
-### Proxies and isolation
-
-Both built-in launchers disable Uvicorn's proxy-header trust so the actual TCP
-peer remains authoritative. If launching Uvicorn yourself, use `--no-proxy-headers`.
-A proxy must preserve the public Host header and must not forward the machine
-relay credential. A public hostname or forwarding headers prevent the local
-browser and local-agent exemptions. Do not configure an unauthenticated proxy that
-rewrites its public Host to localhost and strips all forwarding markers: it would
-be indistinguishable from direct local traffic. Gateway Tailscale IPs receive no
-automatic exemption. The network gate is still an address filter, not proof of
-tailnet membership; enforce that membership with Tailscale and host firewall rules.
-
-This adds Loom's own pairing/session layer. OAuth, MFA, hardware-key login and
-device certificates at an external portal still need separate configuration.
-Agent processes never receive the browser cookie. They reach only the agent-channel
-routes (permission requests, tool events, child runs, context retrieval, state
-cards) from this computer.
-Local exemptions and files outside the checkout do not isolate authentication from
-agents running under the same OS account. Separate OS accounts or a separate
-gateway with restricted management access are required for that boundary.
-
-## Character file format
-
-Characters are Markdown files in `characters/` with YAML frontmatter:
-
-```markdown
 ---
-name: Lyra Ashwood
-avatar: null
-tags: [fantasy, rogue, adventurer]
+
+## Known limitations & rough edges
+
+This list reflects the live code as audited:
+
+- **Plan/Act UI toggle removed:** `static/index.html` has no permission-mode selector and frontend code forces `cc_permission_mode='default'` (backend still honors stored mode and renders `plan_ready`).
+- **Weave repetition detection:** config thresholds remain, but active repetition detection is not implemented (commented vestige in `weave_turn.py`).
+- **Character card parser:** supports `personality`, `scenario`, `greeting`, and `example messages` (not `appearance`, `goals`, or `relationships` headings).
+- **Canvas iframe dead code:** `static/chat/canvas.js` retains unreachable iframe/poll/postMessage code; use **Open Canvas** to view generated Canvas sites in a separate tab.
+- **Browser pairing disabled:** Main pairing is turned off via `PAIRING_ENABLED = False` (`exo/web/loom_auth.py:65`).
+- **`mcp_search_space.py` wiring:** standalone server helper has no server launch path setting `LOOM_SEARCH_WORKSPACE_KEYS`.
+- **Hardcoded Windows defaults:** `llama_models_dir` and `dream_*` defaults point to Windows-specific paths; override them in `config.json` or `.env`.
+- **Packaging & deps:** `llama-cpp-python` is listed in `requirements.txt` but unused by runtime code; `pytest`/`pytest-asyncio` are included in `requirements.txt`; `fastembed`, `bcrypt`, and `qrcode` are lazy-imported optional dependencies.
+- **Cert checks:** server TLS checks test file existence and OpenSSL/PQ capability, not certificate expiry or chain validity.
+
 ---
-# Personality
-Description of who this character is, how they speak, their mannerisms...
-
-# Scenario
-The setting and situation where the RP begins...
-
-# Greeting
-The character's opening message to the player...
-
-# Example Messages
-## Example 1
-user: Player says something
-assistant: Character responds in their style
-```
-
-Characters, personas, and lore can also be created, edited, and imported/exported from the home page UI.
-
-## Data safety
-
-- **SQLite WAL mode** — Write-Ahead Logging for crash resilience
-- **WAL checkpoint on shutdown** — the `/shutdown` endpoint checkpoints the WAL before closing
-- **Graceful host lifecycle** — the admin dashboard requests `/shutdown` before starting a replacement instance; agents running inside Loom should leave host restart to the human/operator
-- **Workspace recovery snapshots** — tool-capable agent turns preserve before/after file blobs outside the checkout and report deletions, large removals, and changes to files that were already dirty
-- **Live workspace is canonical** — tracked-but-uncommitted and untracked files are real workspace state; snapshots are a recovery mechanism, not permission to restore from `HEAD`
-- **Git excludes runtime state** — credentials, local config, databases, logs, uploads, certificates, provider settings, generated workspaces, and recovery outputs are ignored
-
-## Validation
-
-For isolated queue/tab/handoff/child acceptance and responsiveness measurements,
-see [Lifecycle preflight](docs/operations/LIFECYCLE_PREFLIGHT.md). The separate
-[permission preflight](docs/features/PERMISSION_POLICY.md#pre-deployment-acceptance) checks
-cross-harness approval behavior. Neither runner deploys code or restarts Loom.
-
-Use the maintained test suites and proof inventory described in
-[Developing Loom](docs/development.md). Every test belongs to one suite in
-`tests/suites.toml`; every Lean project and exact oracle is registered in
-`formal/projects.toml`. Missing inventory entries fail checks.
-
-```powershell
-C:\Python314\python.exe tools/check.py audit
-C:\Python314\python.exe tools/check.py syntax
-C:\Python314\python.exe tools/check.py test
-C:\Python314\python.exe tools/check.py formal
-```
-
-`test` runs offline Python/browser and Node suites with disposable state. Native
-model tests remain explicit opt-ins and are separate evidence. Proof checks
-compile pinned Lean toolchains with warnings as errors and compare generated
-oracles without overwriting them. CI runs inventory, syntax, offline suites,
-proofs, and isolated acceptance on pushes and pull requests. Branch protection
-must require these jobs to make them a merge gate.
 
 ## Credits
 
 - Black hole raytracer based on [pyokosmeme/black-hole](https://github.com/pyokosmeme/black-hole)
-- OODA harness inspired by [metacog](https://github.com/inanna-malick/metacog) and [popup-mcp](https://tidepool.leaflet.pub/3mcbegnuf2k2i)
+- OODA scaffolding inspired by [metacog](https://github.com/inanna-malick/metacog) and [popup-mcp](https://tidepool.leaflet.pub/3mcbegnuf2k2i)

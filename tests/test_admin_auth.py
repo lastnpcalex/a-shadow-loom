@@ -279,3 +279,27 @@ def test_admin_websocket_revocation():
             ws.send_text('after')
             with pytest.raises(WebSocketDisconnect):
                 ws.receive_text()
+
+
+@pytest.mark.parametrize('method,path', [
+    ('GET', '/api/openrouter/usage'),
+    ('GET', '/api/provider-usage'),
+    ('GET', '/api/usage/activity'),
+    ('GET', '/api/usage/chart'),
+    ('POST', '/api/usage/snapshots/yesterday'),
+    ('PUT', '/api/usage/settings'),
+])
+async def test_registered_usage_relays_require_admin_session(monkeypatch, method, path):
+    """The extracted router must inherit the real Admin gate before relaying."""
+    from unittest.mock import AsyncMock
+    import admin_server
+
+    blocked = AsyncMock(side_effect=AssertionError('Unauthenticated relay reached Main'))
+    monkeypatch.setattr(admin_server, 'INSTANCES', {'main': {'port': 61011}})
+    for name in ('_get_instance', '_post_instance', '_put_instance'):
+        monkeypatch.setattr(admin_server, name, blocked)
+    async with client(admin_server.app, peer='100.101.102.103', url='https://100.100.100.100:3002') as remote:
+        response = await remote.request(method, path, json={})
+    assert response.status_code == 401, response.text
+    assert response.headers['cache-control'] == 'no-store'
+    blocked.assert_not_awaited()

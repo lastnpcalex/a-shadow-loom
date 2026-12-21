@@ -1,0 +1,964 @@
+/* Mycelial Swarm Workspace Panel, Graph, Narrator Overview & Board */
+
+#chat-workspace-body > #workspace-mycelial-pane {
+    order: 4;
+    width: min(560px, 46vw);
+    min-width: 340px;
+    max-width: 100%;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-secondary);
+    border-left: 1px solid var(--border);
+    font-family: var(--font-main);
+    color: var(--text-primary);
+    overflow: hidden;
+    z-index: 22;
+}
+#chat-workspace-body > #workspace-mycelial-pane[hidden] {
+    display: none !important;
+}
+#chat-workspace-body > #workspace-mycelial-pane.mycelial-expanded {
+    width: min(860px, 68vw);
+}
+html.true-mobile #chat-workspace-body > #workspace-mycelial-pane {
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    min-width: 0;
+    z-index: 40;
+}
+@media (max-width: 900px) {
+    #chat-workspace-body > #workspace-mycelial-pane {
+        position: absolute;
+        inset: 0;
+        width: 100% !important;
+        min-width: 0;
+        z-index: 40;
+    }
+}
+
+.workspace-controls-flanking #workspace-controls-right {
+    width: auto;
+    min-width: var(--workspace-controls-right);
+    flex-wrap: nowrap;
+}
+
+.mycelial-count-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: 5px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: rgba(155, 126, 222, 0.22);
+    color: var(--text-primary);
+    border: 1px solid rgba(155, 126, 222, 0.45);
+}
+.mycelial-count-badge.is-working {
+    background: rgba(0, 245, 212, 0.18);
+    color: var(--cyan);
+    border-color: var(--cyan);
+}
+
+.mycelial-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(10, 12, 24, 0.65);
+    flex-shrink: 0;
+}
+.mycelial-header-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+.mycelial-brand-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-display);
+    font-size: 11px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--cyan);
+    padding: 2px 7px;
+    border: 1px solid color-mix(in srgb, var(--cyan) 38%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--cyan) 10%, transparent);
+    flex-shrink: 0;
+}
+#mycelial-swarm-title {
+    font-weight: 600;
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.mycelial-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+.mycelial-header-actions button {
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    border-radius: 5px;
+    padding: 3px 7px;
+    font: 12px/1.2 var(--font-main);
+    cursor: pointer;
+}
+.mycelial-header-actions button:hover {
+    color: var(--cyan);
+    border-color: var(--cyan);
+}
+
+.mycelial-subbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-primary);
+    font-size: 12px;
+    flex-shrink: 0;
+}
+.mycelial-tabs {
+    display: flex;
+    gap: 4px;
+}
+.mycelial-tab-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    padding: 4px 9px;
+    border-radius: 5px;
+    font: 500 12px/1.2 var(--font-main);
+    cursor: pointer;
+}
+.mycelial-tab-btn.active {
+    color: var(--cyan);
+    border-color: var(--cyan);
+    background: rgba(0, 245, 212, 0.1);
+}
+.mycelial-meta-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
+.mycelial-status-pill {
+    display: inline-block;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    border: 1px solid var(--border);
+}
+.mycelial-status-pill.status-active,
+.mycelial-status-pill.status-working {
+    color: #00f5d4;
+    border-color: rgba(0, 245, 212, 0.5);
+    background: rgba(0, 245, 212, 0.12);
+}
+.mycelial-status-pill.status-waiting {
+    color: #c4b5fd;
+    border-color: rgba(196, 181, 253, 0.45);
+    background: rgba(196, 181, 253, 0.12);
+}
+.mycelial-status-pill.status-stopped {
+    color: #fbbf24;
+    border-color: rgba(251, 191, 36, 0.5);
+    background: rgba(251, 191, 36, 0.12);
+}
+.mycelial-status-pill.status-completed,
+.mycelial-status-pill.status-killed,
+.mycelial-status-pill.status-archived {
+    color: var(--text-secondary);
+    background: rgba(148, 163, 184, 0.12);
+}
+
+.mycelial-switcher-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(10, 12, 24, 0.45);
+    font-size: 12px;
+    flex-shrink: 0;
+}
+.mycelial-switcher-label {
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+}
+#mycelial-swarm-select {
+    flex: 1 1 180px;
+    min-width: 140px;
+    max-width: 100%;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border);
+    color: var(--text-primary);
+    border-radius: 5px;
+    padding: 3px 8px;
+    font: 12px/1.3 var(--font-main);
+}
+.mycelial-archived-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+.mycelial-archived-actions button {
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    border-radius: 5px;
+    padding: 2px 8px;
+    font: 11.5px/1.25 var(--font-main);
+    cursor: pointer;
+}
+.mycelial-archived-actions button:hover {
+    color: var(--cyan);
+    border-color: var(--cyan);
+}
+.mycelial-archived-actions button.btn-danger:hover {
+    color: #f87171;
+    border-color: rgba(248, 113, 113, 0.7);
+}
+.mycelial-archived-tag {
+    font-size: 11px;
+    color: #fbbf24;
+    padding: 2px 7px;
+    border-radius: 999px;
+    border: 1px solid rgba(251, 191, 36, 0.35);
+    background: rgba(251, 191, 36, 0.1);
+}
+
+.mycelial-archived-list {
+    margin-top: 14px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(10, 12, 24, 0.45);
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.mycelial-archived-list-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.mycelial-archived-list-head h5 {
+    margin: 0;
+    font-size: 12.5px;
+    color: var(--text-primary);
+}
+.mycelial-archived-list-head span {
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+.mycelial-archived-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--bg-primary);
+}
+.mycelial-archived-item-info {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.mycelial-archived-item-info strong {
+    font-size: 12.5px;
+    color: var(--text-primary);
+}
+.mycelial-archived-meta {
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+.mycelial-archived-item-actions {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+.mycelial-board-readonly {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border-top: 1px solid var(--border);
+    background: rgba(10, 12, 24, 0.55);
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+
+#mycelial-tab-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px;
+}
+
+/* Empty state */
+.mycelial-empty-state {
+    text-align: center;
+    padding: 36px 18px;
+    border: 1px dashed var(--border);
+    border-radius: 10px;
+    background: rgba(10, 12, 24, 0.4);
+}
+.mycelial-empty-icon {
+    font-size: 32px;
+    color: var(--cyan);
+    margin-bottom: 8px;
+}
+.mycelial-empty-state h4 {
+    margin: 0 0 8px;
+    font-size: 15px;
+}
+.mycelial-empty-state p {
+    margin: 0 auto 16px;
+    max-width: 420px;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+    line-height: 1.5;
+}
+.mycelial-empty-actions {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+/* SVG Topology Graph */
+.mycelial-graph-stage {
+    position: relative;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: radial-gradient(circle at 50% 45%, rgba(0, 245, 212, 0.06), rgba(8, 10, 20, 0.92) 75%);
+    overflow: hidden;
+}
+#mycelial-graph-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-width: 640px;
+    margin-inline: auto;
+}
+.mycelial-edge {
+    fill: none;
+    stroke-width: 1.6;
+}
+.mycelial-edge.edge-spawn {
+    stroke: rgba(148, 163, 184, 0.38);
+    stroke-dasharray: 4 4;
+}
+.mycelial-edge.edge-fork {
+    stroke: #fbbf24;
+    stroke-dasharray: 2 3;
+}
+.mycelial-edge.edge-mention {
+    stroke: #00f5d4;
+    stroke-width: 2;
+}
+.mycelial-edge.edge-citation {
+    stroke: #c084fc;
+    stroke-width: 1.8;
+}
+.mycelial-edge.muted {
+    opacity: 0.16;
+}
+.mycelial-node {
+    cursor: pointer;
+}
+.mycelial-node-ring {
+    fill: rgba(15, 19, 36, 0.95);
+    stroke: #9b7ede;
+    stroke-width: 2.2;
+    transition: stroke 0.2s, transform 0.2s;
+}
+.mycelial-node.state-working .mycelial-node-ring {
+    stroke: #00f5d4;
+}
+.mycelial-node.state-stopped .mycelial-node-ring {
+    stroke: #fbbf24;
+}
+.mycelial-node.state-killed .mycelial-node-ring {
+    stroke: #64748b;
+    opacity: 0.65;
+}
+.mycelial-node.selected .mycelial-node-ring {
+    stroke-width: 3.4;
+    filter: drop-shadow(0 0 8px rgba(0, 245, 212, 0.55));
+}
+.mycelial-node-pulse {
+    fill: none;
+    stroke: rgba(0, 245, 212, 0.45);
+    stroke-width: 1.5;
+    pointer-events: none;
+    animation: mycelialPulse 2s infinite ease-in-out;
+}
+@keyframes mycelialPulse {
+    0%, 100% { opacity: 0.2; }
+    50% { opacity: 0.9; }
+}
+.mycelial-node-icon {
+    fill: var(--text-primary);
+    font-size: 14px;
+    pointer-events: none;
+}
+.mycelial-node-caption {
+    display: flex;
+    height: 100%;
+    flex-direction: column;
+    justify-content: center;
+}
+.mycelial-node-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    color: var(--text-primary);
+    font: 600 14px/17px var(--font-main);
+}
+.mycelial-node-sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+    font: 12px/15px var(--font-main);
+}
+.mycelial-connections {
+    margin-top: 8px;
+    overflow-wrap: anywhere;
+}
+.mycelial-connections summary {
+    cursor: pointer;
+}
+.mycelial-connections ul {
+    padding-inline-start: 20px;
+    line-height: 1.6;
+}
+.mycelial-graph-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 6px 10px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    background: rgba(5, 7, 15, 0.7);
+}
+.mycelial-graph-legend .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 4px;
+}
+.mycelial-graph-legend .dot.state-working { background: #00f5d4; }
+.mycelial-graph-legend .dot.state-waiting { background: #9b7ede; }
+.mycelial-graph-legend .dot.state-stopped { background: #fbbf24; }
+.mycelial-graph-legend .line-mention {
+    display: inline-block;
+    width: 12px;
+    height: 2px;
+    background: #00f5d4;
+    vertical-align: middle;
+    margin-right: 4px;
+}
+.mycelial-graph-legend .line-citation {
+    display: inline-block;
+    width: 12px;
+    height: 2px;
+    background: #c084fc;
+    vertical-align: middle;
+    margin-right: 4px;
+}
+
+.mycelial-channels-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 10px 0;
+    font-size: 12px;
+}
+.mycelial-channel-chip {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border);
+    font-size: 11px;
+}
+
+/* Inspector Card */
+.mycelial-inspector-card {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    background: var(--bg-primary);
+}
+.mycelial-inspector-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.mycelial-role-badge {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    margin: 0 4px;
+}
+.mycelial-inspector-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    margin-bottom: 6px;
+}
+.mycelial-inspector-now {
+    font-size: 12px;
+    margin-bottom: 6px;
+}
+.mycelial-inspector-brief pre {
+    white-space: pre-wrap;
+    font: 11.5px/1.45 var(--font-main);
+    padding: 8px;
+    border-radius: 6px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    margin: 6px 0 0;
+    max-height: 160px;
+    overflow-y: auto;
+}
+
+/* Overview (Narrator view.json) */
+.mycelial-goal-banner {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px;
+    background: var(--bg-primary);
+    margin-bottom: 12px;
+}
+.mycelial-goal-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.mycelial-phase-badge {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    background: rgba(0, 245, 212, 0.14);
+    color: var(--cyan);
+}
+.mycelial-goal-pct {
+    margin-left: auto;
+    font-weight: 600;
+    color: var(--cyan);
+}
+.mycelial-progress-track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--bg-tertiary);
+    overflow: hidden;
+    margin: 6px 0;
+}
+.mycelial-progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #9b7ede, #00f5d4);
+    transition: width 0.3s ease;
+}
+.mycelial-running-summary {
+    margin: 6px 0 0;
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    line-height: 1.45;
+}
+.mycelial-overview-section {
+    margin-bottom: 14px;
+}
+.mycelial-overview-section h4 {
+    margin: 0 0 8px;
+    font-size: 12.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-secondary);
+}
+.mycelial-workstream-card {
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 9px 11px;
+    background: var(--bg-primary);
+    margin-bottom: 8px;
+}
+.mycelial-ws-top {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+}
+.mycelial-ws-meta {
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+.mycelial-ws-summary {
+    margin: 4px 0 0;
+    font-size: 12px;
+    color: var(--text-secondary);
+}
+.mycelial-now-grid {
+    display: grid;
+    gap: 6px;
+}
+.mycelial-now-item {
+    display: flex;
+    gap: 8px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    font-size: 12px;
+}
+.mycelial-now-agent {
+    font-weight: 600;
+    color: var(--cyan);
+    flex-shrink: 0;
+}
+.mycelial-reel-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 6px;
+}
+.mycelial-reel-list li {
+    padding: 6px 9px;
+    border-radius: 6px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    font-size: 12px;
+}
+
+/* Board */
+.mycelial-board-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.mycelial-board-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+.mycelial-ch-filter {
+    background: var(--bg-primary);
+    border: 1px solid var(--border);
+    color: var(--text-secondary);
+    padding: 3px 9px;
+    border-radius: 999px;
+    font: 11.5px var(--font-main);
+    cursor: pointer;
+}
+.mycelial-ch-filter.active {
+    border-color: var(--cyan);
+    color: var(--cyan);
+    background: rgba(0, 245, 212, 0.1);
+}
+.mycelial-board-feed {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-height: 56vh;
+    overflow-y: auto;
+}
+.mycelial-post-card {
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 10px;
+    background: var(--bg-primary);
+    transition: border-color 0.25s, box-shadow 0.25s;
+}
+.mycelial-post-card.mycelial-post-highlight {
+    border-color: var(--cyan);
+    box-shadow: 0 0 0 2px rgba(0, 245, 212, 0.25);
+}
+.mycelial-post-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11.5px;
+    margin-bottom: 4px;
+}
+.mycelial-post-seq {
+    font-weight: 700;
+    color: var(--cyan);
+}
+.mycelial-post-channel {
+    color: var(--text-secondary);
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--bg-tertiary);
+}
+.mycelial-post-time {
+    margin-left: auto;
+    color: var(--text-secondary);
+    font-size: 10.5px;
+}
+.mycelial-post-body {
+    white-space: pre-wrap;
+    font-size: 12.5px;
+    line-height: 1.45;
+}
+.mycelial-mention-pill {
+    color: var(--cyan);
+    font-weight: 600;
+}
+.mycelial-seq-link,
+.mycelial-seq-inline {
+    background: rgba(192, 132, 252, 0.15);
+    border: 1px solid rgba(192, 132, 252, 0.4);
+    color: #e9d5ff;
+    border-radius: 4px;
+    padding: 0 5px;
+    font: 600 11px var(--font-main);
+    cursor: pointer;
+}
+.mycelial-composer-row {
+    display: flex;
+    gap: 6px;
+}
+.mycelial-composer-row select {
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px;
+    font-family: var(--font-main);
+    font-size: 12px;
+}
+.mycelial-composer-row input {
+    flex: 1;
+    min-width: 0;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 9px;
+    font-family: var(--font-main);
+    font-size: 12.5px;
+}
+
+/* Models Table (Pareto Frontier + Live Quota) */
+.mycelial-tier-recs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 10px;
+}
+.mycelial-rec-card {
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 8px 10px;
+    background: var(--bg-primary);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+.mycelial-rec-card code {
+    color: var(--cyan);
+    font-size: 12px;
+    font-weight: 600;
+}
+.mycelial-rec-meta {
+    font-size: 10.5px;
+    color: var(--text-muted);
+}
+.mycelial-models-toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    margin-bottom: 8px;
+}
+.mycelial-models-table-scroll {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+}
+.mycelial-models-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 11px;
+    background: var(--bg-primary);
+}
+.mycelial-models-table th,
+.mycelial-models-table td {
+    padding: 5px 5px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+}
+.mycelial-models-table td:first-child code {
+    word-break: break-word;
+}
+.mycelial-model-sub {
+    font-size: 10.5px;
+    color: var(--text-secondary);
+}
+.mycelial-pareto-badge {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+}
+.mycelial-pareto-badge.frontier {
+    color: #fde047;
+    background: rgba(250, 204, 21, 0.16);
+    border: 1px solid rgba(250, 204, 21, 0.45);
+}
+.mycelial-pareto-badge.curated {
+    color: #00f5d4;
+    background: rgba(0, 245, 212, 0.14);
+    border: 1px solid rgba(0, 245, 212, 0.4);
+}
+.mycelial-pareto-badge.dent {
+    color: #c4b5fd;
+    background: rgba(196, 181, 253, 0.14);
+    border: 1px solid rgba(196, 181, 253, 0.4);
+}
+.mycelial-pareto-badge.dominated,
+.mycelial-pareto-badge.standard {
+    color: var(--text-primary);
+    background: rgba(148, 163, 184, 0.14);
+    border: 1px solid rgba(148, 163, 184, 0.35);
+}
+.mycelial-pareto-badge.local {
+    color: #4ade80;
+    background: rgba(74, 222, 128, 0.12);
+    border: 1px solid rgba(74, 222, 128, 0.35);
+}
+.mycelial-pareto-badge.unranked {
+    color: var(--text-muted);
+    background: rgba(100, 116, 139, 0.08);
+    border: 1px dashed rgba(148, 163, 184, 0.28);
+    font-weight: 500;
+}
+.mycelial-pareto-badge.grinder {
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.4);
+}
+.mycelial-model-caution {
+    margin-top: 2px;
+    font-size: 10.5px;
+    color: #fbbf24;
+}
+.mycelial-model-note {
+    margin-top: 2px;
+    font-size: 10.5px;
+    color: var(--text-muted);
+}
+.mycelial-quota-badge.quota-ok,
+.mycelial-quota-badge.quota-unlimited {
+    color: #4ade80;
+}
+.mycelial-quota-badge.quota-near_cap {
+    color: #fbbf24;
+}
+.mycelial-quota-badge.quota-exhausted,
+.mycelial-quota-badge.quota-restricted {
+    color: #f87171;
+    font-weight: 600;
+}
+.mycelial-quota-badge.quota-unavailable {
+    color: #94a3b8;
+    font-weight: 600;
+}
+.quota-exhausted-row {
+    opacity: 0.55;
+}
+
+.mycelial-muted {
+    color: var(--text-secondary);
+    font-size: 12px;
+    margin: 8px 0;
+}
+
+.mycelial-inspector-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.mycelial-attention-cards {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.mycelial-attention-card {
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-primary);
+    font-size: 12px;
+}
+
+.mycelial-attention-card.level-high,
+.mycelial-attention-card.level-error {
+    border-color: rgba(248, 113, 113, 0.55);
+}
+
+.mycelial-attention-card.level-medium,
+.mycelial-attention-card.level-warning {
+    border-color: rgba(251, 191, 36, 0.55);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mycelial-node-pulse {
+        animation: none;
+    }
+}

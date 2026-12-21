@@ -22,7 +22,7 @@ async def selected(monkeypatch, tmp_path, harness):
     cursor = await db.select_loom_cursor(conv['id'], 'manual-page', parent['loom_thread_id'], parent['id'])
     monkeypatch.setattr(server, '_active_generations', {})
     monkeypatch.setattr(server, '_generation_snapshots', {})
-    monkeypatch.setattr(server, '_shutdown_requested', False)
+    monkeypatch.setattr(server._application_tasks, 'stopping', False)
     monkeypatch.setattr(server, '_ws_reply', AsyncMock())
     monkeypatch.setattr(server, '_dispatch_ready_queued_generations', AsyncMock())
     data = dict(action='compact', parent_id=parent['id'], client_instance_id='manual-page',

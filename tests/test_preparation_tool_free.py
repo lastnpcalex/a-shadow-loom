@@ -124,6 +124,21 @@ def test_hook_denies_every_tool_only_in_preparation_mode(tmp_path):
     assert "preparation mode" in combined
 
 
+def test_agy_preparation_writes_empty_mcp_config(tmp_path, monkeypatch):
+    from exo.providers import gemini_client
+
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    work = tmp_path / "prep_work"
+    work.mkdir()
+    gemini_client._configure_permission_hook(
+        str(work), backstage_parent_id=42, preparation=True,
+    )
+    mcp_path = work / ".agents" / "mcp_config.json"
+    assert mcp_path.exists()
+    assert json.loads(mcp_path.read_text(encoding="utf-8")) == {"mcpServers": {}}
+
+
 # ---------------------------------------------------------------------------
 # 2. Goose ACP preparation handshake
 # ---------------------------------------------------------------------------
@@ -354,6 +369,44 @@ def test_attestation_requires_verified_exact_match():
         "goose:openrouter:z-ai/glm-5.2") == "openrouter:z-ai/glm-5.2"
 
 
+def test_attestation_accepts_mapped_agy_display_selector_and_rejects_mismatch():
+    """Antigravity display selectors translate deterministically to launch slugs
+    without weakening exact-match rejection for mismatches or suffixes."""
+    requested = "Gemini 3.8 Flash (High)"
+    assert _attestation_verified(
+        {
+            "status": "verified",
+            "harness": "Antigravity (agy)",
+            "requested_model": requested,
+            "launch_model": "gemini-3.8-flash-high",
+            "effective_model": "gemini-3.8-flash-high",
+        },
+        requested,
+    ) == "gemini-3.8-flash-high"
+
+    assert _attestation_verified(
+        {
+            "status": "verified",
+            "harness": "Antigravity (agy)",
+            "requested_model": requested,
+            "launch_model": "gemini-3.8-flash-high-mini",
+            "effective_model": "gemini-3.8-flash-high-mini",
+        },
+        requested,
+    ) is None
+
+    assert _attestation_verified(
+        {
+            "status": "mismatch",
+            "harness": "Antigravity (agy)",
+            "requested_model": requested,
+            "launch_model": "gemini-3.8-flash-high",
+            "effective_model": "gemini-3.8-flash-low",
+        },
+        requested,
+    ) is None
+
+
 async def test_transport_without_attestation_is_unverified(monkeypatch, tmp_path):
     """A provider event that only echoes a model label is request evidence,
     never effective-model evidence: the transport reports an unverified
@@ -397,7 +450,7 @@ async def test_transport_attestation_only_from_provider_event(monkeypatch, tmp_p
         async def fake_stream():
             yield {"type": "session_info", "model_attestation": attestation}
             yield {"type": "text_delta", "text": payload}
-            yield {"type": "result", "result_text": payload}
+            yield {"type": "result", "is_error": False}
         return None, fake_stream()
 
     import server
@@ -406,5 +459,190 @@ async def test_transport_attestation_only_from_provider_event(monkeypatch, tmp_p
     output, got = await context_preparation.execute_preparation_chunk(
         "prompt", {"harness": "claude", "model": "test-model", "backend": None},
         str(tmp_path), output_cap=1000)
+    assert output == payload
     assert got is attestation  # the object emitted by the provider event
     assert _attestation_verified(got, "test-model") == "test-model"
+
+
+@pytest.mark.parametrize(
+    "tail, message",
+    [
+        ([{"type": "result", "is_error": True, "result_text": "partial summary"}], "error result"),
+        ([], "without a result"),
+        ([{"type": "result", "cancelled": True}], "cancelled"),
+        ([{"type": "result", "terminal_confirmed": False}], "unconfirmed result"),
+        ([{"type": "error"}, {"type": "result", "is_error": False}], "error event"),
+        ([{"type": "result", "is_error": False}, {"type": "error"}], "error event"),
+    ],
+    ids=["error-result", "early-eof", "cancelled", "unconfirmed", "error-event", "late-error"],
+)
+async def test_transport_rejects_partial_summary(monkeypatch, tmp_path, tail, message):
+    from exo.context import context_preparation
+
+    proc = object()
+    cleanup = []
+
+    async def mock_run(*args, **kwargs):
+        async def fake_stream():
+            try:
+                yield {"type": "text_delta", "text": "partial summary"}
+                for item in tail:
+                    yield item
+            finally:
+                cleanup.append("stream closed")
+
+        return proc, fake_stream()
+
+    async def verify_teardown(process, harness):
+        assert process is proc
+        assert harness == "claude"
+        cleanup.append("process verified")
+
+    monkeypatch.setattr(claude_client, "run_claude", mock_run)
+    monkeypatch.setattr(context_preparation, "verify_process_teardown", verify_teardown)
+
+    with pytest.raises(PreparationTransportError, match=message):
+        await context_preparation.execute_preparation_chunk(
+            "prompt", {"harness": "claude", "model": "test-model"},
+            tmp_path, output_cap=1000,
+        )
+    assert cleanup == ["stream closed", "process verified"]
+
+
+async def test_agy_preparation_omits_skip_flag_isolates_ancestors_and_aborts_on_tools(tmp_path, monkeypatch):
+    from exo.providers import gemini_client
+
+    home_repo = tmp_path / "home_dot"
+    (home_repo / ".git").mkdir(parents=True)
+    iso_dir = home_repo / "prep" / "op1"
+    iso_dir.mkdir(parents=True)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    class _PrepStdin:
+        def __init__(self, proc):
+            self._proc = proc
+            self._buf = bytearray()
+
+        def is_closing(self):
+            return False
+
+        def close(self):
+            self._proc.stdout.feed_eof()
+
+        def write(self, data):
+            self._buf.extend(data)
+            while b"\n" in self._buf:
+                line, _, rest = bytes(self._buf).partition(b"\n")
+                self._buf = bytearray(rest)
+                if line.strip():
+                    self._proc._on_msg(json.loads(line.decode("utf-8")))
+
+        async def drain(self):
+            pass
+
+    class _FakePrepProc:
+        def __init__(self, *, advertise_tools=False, emit_tool_call=False):
+            self.pid = 7001
+            self.returncode = None
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+            self.stdin = _PrepStdin(self)
+            self.advertise_tools = advertise_tools
+            self.emit_tool_call = emit_tool_call
+            self.session_new_params = None
+            self.prompt_sent = False
+
+        def _emit(self, payload):
+            self.stdout.feed_data((json.dumps(payload) + "\n").encode("utf-8"))
+
+        def _on_msg(self, msg):
+            meth = msg.get("method")
+            rid = msg.get("id")
+            if meth == "initialize":
+                self._emit({"jsonrpc": "2.0", "id": rid, "result": {"protocolVersion": 1}})
+            elif meth == "session/new":
+                self.session_new_params = msg.get("params") or {}
+                res = {
+                    "sessionId": "prep-agy-1",
+                    "models": {"currentModelId": "gemini-3.8-flash-high"},
+                    "configOptions": [{"id": "mode", "currentValue": "default", "options": [{"value": "default"}]}],
+                }
+                if self.advertise_tools:
+                    res["tools"] = [{"name": "Bash"}]
+                self._emit({"jsonrpc": "2.0", "id": rid, "result": res})
+            elif meth == "session/set_model":
+                self._emit({"jsonrpc": "2.0", "id": rid, "result": {}})
+            elif meth == "session/set_config_option":
+                self._emit({"jsonrpc": "2.0", "id": rid, "result": {
+                    "configOptions": [
+                        {"id": "model", "currentValue": "gemini-3.8-flash-high", "options": []},
+                        {"id": "mode", "currentValue": "default", "options": [{"value": "default"}]},
+                    ],
+                }})
+            elif meth == "session/prompt":
+                self.prompt_sent = True
+                if self.emit_tool_call:
+                    self._emit({
+                        "jsonrpc": "2.0",
+                        "method": "session/update",
+                        "params": {"sessionId": "prep-agy-1", "update": {
+                            "sessionUpdate": "tool_call", "toolCallId": "bad-1", "name": "read_file", "args": {"Path": "x"},
+                        }},
+                    })
+                else:
+                    self._emit({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+
+        def kill(self):
+            self.returncode = 0
+            self.stdout.feed_eof()
+            self.stderr.feed_eof()
+
+        async def wait(self):
+            return 0
+
+    launched = []
+
+    def _make_launcher(proc):
+        async def fake_exec(*args, **kwargs):
+            launched.append((args, kwargs))
+            return proc
+        return fake_exec
+
+    monkeypatch.setattr(gemini_client, "_find_agy_exe", lambda: "agy")
+    monkeypatch.setattr(gemini_client, "_stop_agy_process", lambda p, **kw: asyncio.sleep(0))
+
+    # 1. Clean preparation run omits --dangerously-skip-permissions, keeps mcpServers=[],
+    #    and never writes .agents inside enclosing home_repo/.git.
+    p_clean = _FakePrepProc()
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _make_launcher(p_clean))
+    _, stream = await gemini_client.run_gemini(
+        "prep chunk", str(iso_dir), conv_id=0, model="gemini:gemini-3.8-flash-high", preparation=True
+    )
+    events = [e async for e in stream]
+    assert "--dangerously-skip-permissions" not in launched[0][0]
+    assert p_clean.session_new_params.get("mcpServers") == []
+    assert not (home_repo / ".agents").exists()
+    assert json.loads((iso_dir / ".agents" / "mcp_config.json").read_text(encoding="utf-8")) == {"mcpServers": {}}
+    assert any(e.get("type") == "result" and e.get("is_error") is False for e in events)
+
+    # 2. Advertised tools during handshake abort with PreparationTransportError before prompt.
+    p_adv = _FakePrepProc(advertise_tools=True)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _make_launcher(p_adv))
+    _, stream2 = await gemini_client.run_gemini(
+        "prep chunk", str(iso_dir), conv_id=0, model="gemini:gemini-3.8-flash-high", preparation=True
+    )
+    with pytest.raises(PreparationTransportError, match="advertised tool surfaces"):
+        async for _ in stream2:
+            pass
+    assert p_adv.prompt_sent is False
+
+    # 3. Runtime tool_call notification during preparation aborts with PreparationTransportError.
+    p_tc = _FakePrepProc(emit_tool_call=True)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _make_launcher(p_tc))
+    _, stream3 = await gemini_client.run_gemini(
+        "prep chunk", str(iso_dir), conv_id=0, model="gemini:gemini-3.8-flash-high", preparation=True
+    )
+    with pytest.raises(PreparationTransportError, match="tool activity"):
+        async for _ in stream3:
+            pass

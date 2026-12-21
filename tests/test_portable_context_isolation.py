@@ -162,9 +162,10 @@ async def test_teardown_failure_is_not_swallowed(monkeypatch):
 
         return FakeProc(), fake_stream()
 
-    import server
-    monkeypatch.setattr(server.codex_client, "run_codex", mock_run)
-    monkeypatch.setattr(server, "_teardown_child_provider", AsyncMock(side_effect=RuntimeError("Teardown crash")))
+    from exo.providers import codex_client
+    from exo.runtime import child_launch
+    monkeypatch.setattr(codex_client, "run_codex", mock_run)
+    monkeypatch.setattr(child_launch, "_teardown_child_provider", AsyncMock(side_effect=RuntimeError("Teardown crash")))
 
     summarizer = context_runtime.DestinationSummarizer(
         model="gpt-test",

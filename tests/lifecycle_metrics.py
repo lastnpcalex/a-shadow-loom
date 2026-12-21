@@ -5,6 +5,7 @@ import math
 
 SCENARIOS = {
     "mobile_rerun_foreground", "launch_lost_ack_recovery",
+    "mobile_http_owned_turn_recovery", "mobile_socket_after_reload_owned_turn_recovery",
     "queue_browser", "prelaunch_browser", "child_burst", "snapshot_io",
     "handoff_browser", "child_parent_stop", "native_interrupt", "native_cancel", "discovery_browser",
     "native_goose_interrupt", "native_goose_cancel",

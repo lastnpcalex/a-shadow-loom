@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "exo.slop-route-probe",
+  "name": "Slop Route Probe",
+  "kind": "service",
+  "workspace_root": ".",
+  "cwd": ".",
+  "start": {
+    "command": ["{python}", "probe.py", "--port", "8130"],
+    "ports": [8130]
+  },
+  "dashboard": {
+    "url": "http://127.0.0.1:8130/",
+    "label": "Open Slop Route Probe"
+  },
+  "health": {"url": "http://127.0.0.1:8130/health"}
+}

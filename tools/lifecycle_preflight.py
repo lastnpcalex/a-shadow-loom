@@ -31,10 +31,13 @@ CORE = [f"tests/{name}.py" for name in (
     "test_recovery_budget", "test_codex_completion_recheck", "test_turn_telemetry_recovery",
     "test_coordination", "test_local_context_guard", "test_workspace_integrity",
     "test_adversarial_review", "test_child_effort",
+    "test_turn_workspace_preparation", "test_workspace_preparation_lease", "test_deferred_generation_teardown",
+    "test_application_services", "test_server_shutdown_lifecycle",
 )]
 BROWSER = [
     "tests/test_regeneration_user_workflow.py", "tests/test_exoloom_mobile_browser.py",
-    "tests/test_mobile_landing_browser.py",
+    "tests/test_mobile_landing_browser.py", "tests/test_mobile_turn_recovery_browser.py",
+    "tests/test_mobile_stop_browser.py", "tests/test_mobile_auth_expiry_browser.py",
     "tests/test_fullstack_queue_isolation.py::test_real_browser_queue_waits_for_provider_exit_and_survives_reconnect",
     "tests/test_fullstack_queue_isolation.py::test_real_browser_can_cancel_visible_prelaunch_without_losing_prompt",
     "tests/test_queue_presentation_browser.py", "tests/test_agent_activity_browser.py", "tests/test_agent_goals_layout.py",
@@ -70,6 +73,7 @@ REQUIRED = {"core": {"snapshot_io"}, "browser": {"queue_browser", "prelaunch_bro
             "native_delegation": {"native_delegation_codex", "native_delegation_goose"},
             "resources": {f"browser_idle_{s}_{i}" for s in ("on", "off") for i in range(1, 4)} | {"browser_visibility_signal"}}
 REQUIRED['browser'].update({'mobile_rerun_foreground', 'launch_lost_ack_recovery'})
+REQUIRED['browser'].update({'mobile_http_owned_turn_recovery', 'mobile_socket_after_reload_owned_turn_recovery'})
 
 
 def stage_plan(codex=False, goose=False, repeats=1, *, children=False, resources=False, delegation=False):
@@ -146,7 +150,8 @@ def run_stage(name, kind, selectors, artifacts):
     with tempfile.TemporaryDirectory(prefix=f"exo-{name}-state-") as state_root:
         env["EXO_STATE_DIR"] = state_root
         with (artifacts / f"{name}.log").open("x", encoding="utf-8") as log:
-            proc = subprocess.run(command, cwd=ROOT, env=env, stdout=log, stderr=log)
+            proc = subprocess.run(command, cwd=ROOT, env=env, stdout=log, stderr=log,
+                                  creationflags=0x08000000 if sys.platform == "win32" else 0)
     result = read_stage(xml, proc.returncode, REQUIRED[kind])
     print(f"{name}: {result['tests']}; accepted={result['passed']}", flush=True)
     return result
@@ -159,7 +164,8 @@ def run_adversarial_stage(base, paths, artifacts):
     for path in paths:
         command.extend(["--path", path])
     with (artifacts / "adversarial.log").open("x", encoding="utf-8") as log:
-        completed = subprocess.run(command, cwd=ROOT, stdout=log, stderr=log)
+        completed = subprocess.run(command, cwd=ROOT, stdout=log, stderr=log,
+                                   creationflags=0x08000000 if sys.platform == "win32" else 0)
     try:
         report = json.loads((destination / "report.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):

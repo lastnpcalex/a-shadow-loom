@@ -1,14 +1,18 @@
 """Isolated quota probes and browser warnings; no live accounts or host lifecycle."""
 import asyncio
 import json
+from io import BytesIO
+from itertools import groupby
 from pathlib import Path
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from PIL import Image
 from playwright.async_api import async_playwright, expect
 
 from exo.providers import provider_usage as usage
+from tests.test_usage_activity_integration import admin_client
 
 
 @pytest.fixture(autouse=True)
@@ -173,19 +177,20 @@ async def test_rpc_cancellation_still_cleans_up(monkeypatch):
     cleanup.assert_awaited_once_with(proc)
 
 
-async def test_admin_proxies_only_main_and_reports_missing_endpoint(monkeypatch):
+async def test_admin_proxies_only_main_and_reports_missing_endpoint(monkeypatch, admin_client):
     import admin_server as admin
     monkeypatch.setattr(admin, 'INSTANCES', {'main': {'port': 61011}, 'test': {'port': 61012}})
     upstream = AsyncMock(return_value=httpx.Response(200, json={'providers': [], 'poll_seconds': 300}))
     monkeypatch.setattr(admin, '_get_instance', upstream)
-    response = await admin.api_provider_usage()
+    response = await admin_client.get('/api/provider-usage')
     assert response.status_code == 200
     assert response.headers['cache-control'] == 'no-store'
     upstream.assert_awaited_once_with(61011, '/api/provider-usage', timeout=25.0)
     upstream.side_effect = RuntimeError('PRIVATE_FIXTURE')
-    response = await admin.api_provider_usage()
+    response = await admin_client.get('/api/provider-usage')
     assert response.status_code == 503
-    assert b'PRIVATE_FIXTURE' not in response.body
+    assert response.headers['cache-control'] == 'no-store'
+    assert 'PRIVATE_FIXTURE' not in response.text
 
 
 async def test_main_endpoint_uses_shared_monitor_and_no_store(monkeypatch):
@@ -213,7 +218,7 @@ async def test_main_warning_threshold_reset_expiry_stale_and_recovery():
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
             await page.clock.install()
-            await page.route('**/*', lambda route: route.fulfill(body='<header id="app-header"></header>', content_type='text/html'))
+            await page.route('**/*', lambda route: route.fulfill(body='<header id="app-header"></header><div id="usage-summary"></div>', content_type='text/html'))
             await page.goto('http://quota.fixture/')
             now = await page.evaluate('Date.now() / 1000')
             state = {'body': browser_snapshot(now)}
@@ -269,6 +274,28 @@ async def test_admin_cards_unavailable_narrow_layout_and_refresh():
         await page.set_viewport_size({'width': 390, 'height': 844})
         assert await card.evaluate('(el) => el.scrollWidth <= el.clientWidth')
         assert not posts
+
+
+async def test_quota_meter_shows_equal_hourly_and_daily_segments():
+    from tests.test_admin_restart_browser import dashboard
+    async with dashboard({'pid': 101}) as (page, _, _):
+        data = browser_snapshot(await page.evaluate('Date.now() / 1000'))
+        data['providers'][0]['windows'] = [
+            {'label': '5-hour', 'window_minutes': 300, 'used_percent': 0},
+            {'label': 'Weekly', 'window_minutes': 10080, 'used_percent': 100},
+            {'label': 'Extra usage', 'used_percent': 0},
+        ]
+        await page.route('**/api/provider-usage', lambda route: route.fulfill(json=data))
+        await page.evaluate("specsLoaded = true; setView('quotas'); loadProviderUsage(true)")
+        for label, segments in [('5-hour', 5), ('Weekly', 7), ('Extra usage', 1)]:
+            meter = page.get_by_role('progressbar', name=f'Codex {label} usage')
+            shot = Image.open(BytesIO(await meter.screenshot())).convert('RGB')
+            # On a full or empty bar, each long run of color is one visible segment.
+            middle = (shot.getpixel((x, shot.height // 2)) for x in range(shot.width))
+            widths = [len(list(run)) for _, run in groupby(middle)]
+            segments_seen = [w for w in widths if w > shot.width / (2 * segments)]
+            assert len(segments_seen) == segments, (label, widths)
+            assert max(segments_seen) - min(segments_seen) <= 2
 
 
 async def test_admin_agy_representatives_and_extension_diagnostics():
@@ -368,3 +395,65 @@ async def test_admin_quota_loading_failure_retention_and_recovery():
         await expect(page.locator('#provider-usage-cards')).to_contain_text('0% used')
         await expect(page.locator('#provider-usage-cards')).not_to_contain_text('(stale)')
         assert not posts
+
+
+async def test_burn_rate_pace_overlay_renders_aligned_and_tracks_overspend():
+    from tests.test_admin_restart_browser import dashboard
+    async with dashboard({'pid': 101}) as (page, _, _):
+        now = await page.evaluate('Date.now() / 1000')
+        data = {
+            'providers': [{
+                'provider': 'codex', 'label': 'Codex', 'status': 'ok', 'observed_at': now,
+                'windows': [
+                    {'label': 'Weekly', 'window_minutes': 10080, 'used_percent': 65.5,
+                     'resets_at': now + 4.316 * 86400},
+                    {'label': '5-hour', 'window_minutes': 300, 'used_percent': 10,
+                     'resets_at': now + 150 * 60},
+                    {'label': 'Extra usage', 'used_percent': 40},
+                ],
+            }],
+            'stale_seconds': 900,
+        }
+        await page.route('**/api/provider-usage', lambda route: route.fulfill(json=data))
+        await page.evaluate("specsLoaded = true; setView('quotas'); loadProviderUsage(true)")
+        cards = page.locator('#provider-usage-cards')
+        overlays = cards.locator('.quota-pace-overlay')
+        await expect(overlays).to_have_count(2)
+
+        weekly = cards.locator('.quota-window').nth(0)
+        five_hr = cards.locator('.quota-window').nth(1)
+        extra = cards.locator('.quota-window').nth(2)
+        await expect(extra.locator('.quota-pace-overlay')).to_have_count(0)
+        await expect(weekly.locator('.quota-pace-overlay')).to_have_class('quota-pace-overlay quota-segmented')
+        await expect(five_hr.locator('.quota-pace-overlay')).to_have_class('quota-pace-overlay quota-segmented')
+
+        metrics = await cards.evaluate('''() => [...document.querySelectorAll('#provider-usage-cards .quota-window')].slice(0, 2).map(w => {
+            const p = w.querySelector('progress').getBoundingClientRect();
+            const o = w.querySelector('.quota-pace-overlay').getBoundingClientRect();
+            const cs = getComputedStyle(w.querySelector('.quota-pace-overlay'));
+            return {
+                dt: Math.abs(p.top - o.top),
+                dl: Math.abs(p.left - o.left),
+                dw: Math.abs(p.width - o.width),
+                dh: Math.abs(p.height - o.height),
+                elapsed: parseFloat(cs.getPropertyValue('--elapsed')),
+                overlap: parseFloat(cs.getPropertyValue('--overlap')),
+            };
+        })''')
+        for item in metrics:
+            assert item['dt'] <= 1.0 and item['dl'] <= 1.0 and item['dw'] <= 1.0 and item['dh'] <= 1.0
+        assert 37.5 <= metrics[0]['elapsed'] <= 39.2
+        assert 26.0 <= metrics[0]['overlap'] <= 28.5
+        assert 49.0 <= metrics[1]['elapsed'] <= 51.0
+        assert metrics[1]['overlap'] == 0
+
+        # Verify month-boundary clipping vs key-cap weekly periods in quotaBurnOverlay.periodWindow
+        period_check = await page.evaluate('''() => {
+            const now = new Date('2026-12-02T12:00:00Z');
+            return {
+                clipped: window.quotaBurnOverlay.periodWindow('weekly', true, now).elapsed,
+                unclipped: window.quotaBurnOverlay.periodWindow('weekly', false, now).elapsed,
+            };
+        }''')
+        assert abs(period_check['clipped'] - 25.0) < 0.01
+        assert abs(period_check['unclipped'] - (2.5 / 7 * 100)) < 0.01

@@ -322,21 +322,42 @@ async def test_recent_child_history_orders_by_finish_and_is_bounded(tmp_database
     assert [row["run_id"] for row in rows] == ["old-task-recent-finish"]
 
 
-def test_control_protocol_probe_never_replays_ambiguous_mutation(monkeypatch):
+@pytest.mark.parametrize("supported_scheme", ["http", "https"])
+def test_control_protocol_probe_never_replays_ambiguous_mutation(monkeypatch, supported_scheme):
     requests = []
     real_client = httpx.Client
     def transport(request):
         requests.append(request)
         if request.method == "GET":
-            if request.url.scheme == "http":
-                raise httpx.RemoteProtocolError("synthetic TLS-only transport", request=request)
+            if request.url.scheme != supported_scheme:
+                raise httpx.RemoteProtocolError("unsupported fixture transport", request=request)
             return httpx.Response(200, json={"source": "fixture"})
         raise httpx.ReadTimeout("synthetic uncertain mutation", request=request)
     monkeypatch.setattr(control, "_protocols", {})
     monkeypatch.setattr(control.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(transport)))
     with pytest.raises(RuntimeError, match="outcome is unconfirmed"):
         control._post("61011", "/api/agent-runs/fixture/cancel")
-    assert [(r.method, r.url.scheme) for r in requests] == [("GET", "http"), ("GET", "https"), ("POST", "https")]
+    *probes, action = requests
+    assert all(r.method == "GET" and r.url.path == "/api/build-identity" for r in probes)
+    assert any(r.url.scheme == supported_scheme for r in probes)
+    assert (action.method, action.url.scheme, action.url.path) == (
+        "POST", supported_scheme, "/api/agent-runs/fixture/cancel",
+    )
+
+
+def test_control_get_reuses_cached_scheme_without_reprobing_http(monkeypatch):
+    schemes = []
+    real_client = httpx.Client
+    def transport(request):
+        schemes.append(request.url.scheme)
+        if request.url.scheme != "https":
+            raise httpx.RemoteProtocolError("plain http rejected on https port", request=request)
+        return httpx.Response(200, json={"status": "running"})
+    monkeypatch.setattr(control, "_protocols", {"61011": "https"})
+    monkeypatch.setattr(control.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(transport)))
+    result = control._get("61011", "/api/agent-runs/child-1")
+    assert result == {"status": "running"}
+    assert schemes == ["https"]
 
 
 async def test_admin_proxy_to_main_uses_real_child_identity_and_relay_gate(tmp_database, monkeypatch):

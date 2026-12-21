@@ -1,4 +1,4 @@
-from server import _build_anthropic_model_dropdowns
+from exo.runtime.model_discovery import build_anthropic_model_dropdowns as _build_anthropic_model_dropdowns
 from exo.core.model_context import is_1m_anthropic, is_anthropic
 
 

@@ -130,7 +130,8 @@ async def prepare(run, current_task, *, model, harness, backend=None, status=Non
     evidence, sequence = await snapshot(run["run_id"])
     # The supervisor has appended agent_started for this launch already. Only
     # earlier provider activity / terminal records mean this is a recovery.
-    recovery = any(block["kind"] not in {"agent_started", "agent_queued"}
+    # Waiting for a reservation/capacity does not start a provider attempt.
+    recovery = any(block["kind"] not in {"agent_started", "agent_queued", "agent_waiting"}
                    for m in evidence.messages for block in (m.get("content_blocks") or []))
     if not recovery:
         return current_task

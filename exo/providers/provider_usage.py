@@ -192,6 +192,18 @@ class UsageMonitor:
                               'status': 'unavailable', 'observed_at': None, 'windows': [],
                               'note': 'Quota RPC unavailable. Check the installed CLI and ChatGPT login.'}
 
+    def cached(self) -> dict:
+        """Current quota state without refreshing or starting a probe.
+
+        The background monitor refreshes on its own schedule; an agent asking
+        for model names must not wait for a Codex RPC or a Claude status read.
+        """
+        providers = [self.codex, self.subscription.get("claude"),
+                     self.subscription.get("antigravity")]
+        return {"providers": deepcopy([p for p in providers if p]),
+                "poll_seconds": POLL_SECONDS, "stale_seconds": STALE_SECONDS,
+                "warning_percent": 80, "critical_percent": 90}
+
     async def snapshot(self):
         async with self.lock:
             now = time.time()

@@ -16,6 +16,7 @@ from tests.test_fullstack_queue_isolation import _eventually
 @pytest.mark.parametrize("delay_branch", [False, True])
 async def test_followup_then_edited_branch_launch_and_land_without_reload(queue_browser, monkeypatch, recover_prior, delay_branch):
     page, conv, assistant, queued = queue_browser
+    await page.evaluate("window._fixtureContinuityDocument = true")
 
     async def page_leaf(expected_content):
         # The legacy conversation-wide is_active flags are not this page's
@@ -85,7 +86,7 @@ async def test_followup_then_edited_branch_launch_and_land_without_reload(queue_
     }""")
     await page.evaluate("async id => { await switchToBranch(id, id, {exact:true}); await _refreshQueuedGeneration(); }", assistant["id"])
     await page.locator("#user-input").fill("Follow-up fixture")
-    await page.evaluate("sendMessage()")
+    await page.locator("#btn-send").click()
     await page.wait_for_function("!State.isStreaming && State.messages.some(m => m.content === 'Finished fixture 1.')")
     first = await page_leaf("Finished fixture 1.")
     first_user = await db.get_message(first["parent_id"])
@@ -110,7 +111,10 @@ async def test_followup_then_edited_branch_launch_and_land_without_reload(queue_
         await route.fulfill(response=response)
     if delay_branch:
         await page.route(f"**/api/conversations/{conv['id']}/switch-branch/*", delayed_branch_snapshot)
-    await page.evaluate("id => editMessage(id)", first_user["id"])
+    user_row = page.locator(f'.message[data-msg-id="{first_user["id"]}"]')
+    await playwright.expect(user_row).to_be_visible()
+    await user_row.hover()
+    await user_row.locator('button[title="Edit"]').click()
     await page.locator(".edit-message-input").fill("Edited follow-up fixture")
     await page.locator(".edit-save").click()
     try:
@@ -140,12 +144,13 @@ async def test_followup_then_edited_branch_launch_and_land_without_reload(queue_
     # A settled-looking edit is insufficient: its cursor must accept another
     # ordinary follow-up without a refresh or a hidden stale-revision failure.
     await page.locator("#user-input").fill("Continue the edited fixture")
-    await page.evaluate("sendMessage()")
+    await page.locator("#btn-send").click()
     await page.wait_for_function("!State.isStreaming && State.messages.some(m => m.content === 'Finished fixture 3.')")
     third = await page_leaf("Finished fixture 3.")
     third_user = await db.get_message(third["parent_id"])
     assert third_user["parent_id"] == second["id"]
     assert calls[2][1] == "native-2"
+    assert await page.evaluate("window._fixtureContinuityDocument === true"), "follow-ups must preserve the document"
     await _eventually(lambda: not server._active_generations)
 
 
@@ -167,3 +172,130 @@ async def test_navigation_merge_does_not_follow_siblings_or_another_workspace(qu
             && _reconcileNavigatedBranch(branch, convId, ['gen:50']).at(-1).id === child.id
             && _reconcileNavigatedBranch(branch, convId + 1, ['gen:50']).length === 1;
     }""", conv["id"])
+
+
+async def test_already_finished_send_integrates_user_row_before_landed_reply(queue_browser):
+    page, conv, assistant, queued = queue_browser
+    result = await page.evaluate("""() => {
+        State.messages = [
+            {id: 1, role: 'user', content: 'old'},
+            {id: 2, role: 'assistant', content: 'old reply'},
+            {id: 5, role: 'assistant', parent_id: 4, content: 'Finished fixture 1.', loom_thread_id: 't1'},
+        ];
+        renderMessages();
+        if (document.querySelector('.message[data-msg-id="4"]') !== null
+            || document.querySelector('.message[data-msg-id="5"]') === null) {
+            throw new Error('Unexpected initial DOM state before integration');
+        }
+        const msg4 = {id: 4, role: 'user', parent_id: 2, content: 'Follow-up fixture', loom_thread_id: 't1'};
+        const integrated = _integrateSentMessageWithLandedReply(msg4);
+        _integrateSentMessageWithLandedReply(msg4);
+        const unrelated = _integrateSentMessageWithLandedReply({
+            id: 99, role: 'user', parent_id: 2, content: 'other', loom_thread_id: 't2',
+        });
+        return {
+            integrated,
+            unrelated,
+            stateIds: State.messages.map(m => m.id),
+            domIds: [...document.querySelectorAll('#messages .message')].map(el => el.dataset.msgId),
+        };
+    }""")
+    assert result == {
+        'integrated': True,
+        'unrelated': False,
+        'stateIds': [1, 2, 4, 5],
+        'domIds': ['1', '2', '4', '5'],
+    }
+
+
+async def test_stale_generation_idle_during_pending_launch_does_not_drop_stream_end(queue_browser):
+    page, conv, assistant, queued = queue_browser
+    await page.evaluate("id => switchToBranch(id, id, {exact: true})", assistant["id"])
+    result = await page.evaluate("""async () => {
+        const origRecover = _recoverIdleMessages;
+        const origApiGet = API.get;
+        const origSelect = selectServerLoomCursor;
+        try {
+            selectServerLoomCursor = async () => State.loomCursor;
+
+            // Window 1: stale generation_idle completes loadMessages before stream_end arrives.
+            let w1Done;
+            const w1Promise = new Promise(r => { w1Done = r; });
+            window._recoverIdleMessages = async function(...args) {
+                try { return await origRecover.apply(this, args); }
+                finally { w1Done(); }
+            };
+            State._followingGenId = 99;
+            State._followingDraftMsgId = null;
+            State._streamIsOurBranch = true;
+            State.isStreaming = true;
+            _subscribedRunIds.add('gen:99');
+            _pendingLaunch = { genId: 99, runId: 'gen:99', parentId: 999, threadId: State.loomCursor.thread_id };
+            appendStreamingMessage('codex');
+            handleWSMessage({ type: 'generation_idle' });
+            await w1Promise;
+            await Promise.resolve();
+            const window1Preserved = !!(State.isStreaming
+                && State._followingGenId === 99
+                && _subscribedRunIds.has('gen:99')
+                && streamingDiv?.isConnected);
+            _clearTerminalStreamState({ clearParallel: true });
+            removeStreamingMessage();
+
+            // Window 2: stream_end arrives while stale _recoverIdleMessages /branch fetch is in flight.
+            let w2Done;
+            const w2Promise = new Promise(r => { w2Done = r; });
+            window._recoverIdleMessages = async function(...args) {
+                try { return await origRecover.apply(this, args); }
+                finally { w2Done(); }
+            };
+            let branchPaused, releaseBranch;
+            const branchPausedPromise = new Promise(r => { branchPaused = r; });
+            const branchReleasePromise = new Promise(r => { releaseBranch = r; });
+            API.get = async function(url) {
+                const res = await origApiGet.apply(this, arguments);
+                if (String(url).includes('/branch/')) {
+                    branchPaused();
+                    await branchReleasePromise;
+                }
+                return res;
+            };
+            State._followingGenId = 99;
+            State._followingDraftMsgId = null;
+            State._streamIsOurBranch = true;
+            State.isStreaming = true;
+            _subscribedRunIds.add('gen:99');
+            _pendingLaunch = { genId: 99, runId: 'gen:99', parentId: 4, threadId: State.loomCursor.thread_id };
+            appendStreamingMessage('codex');
+            handleWSMessage({ type: 'generation_idle' });
+            await branchPausedPromise;
+            handleWSMessage({
+                type: 'stream_end',
+                conv_id: State.currentConvId,
+                gen_id: 99,
+                run_id: 'gen:99',
+                message: {
+                    id: 5,
+                    parent_id: 4,
+                    role: 'assistant',
+                    content: 'Finished fixture 1.',
+                    loom_thread_id: State.loomCursor.thread_id,
+                    generation_ms: 10,
+                    turn_lifecycle_state: 'completed',
+                },
+            });
+            releaseBranch();
+            await w2Promise;
+            if (State._terminalSettlementPromise) await State._terminalSettlementPromise;
+            const window2KeptReply = !State.isStreaming
+                && State.messages.some(m => m.content === 'Finished fixture 1.');
+            return { window1Preserved, window2KeptReply };
+        } finally {
+            window._recoverIdleMessages = origRecover;
+            API.get = origApiGet;
+            selectServerLoomCursor = origSelect;
+            _clearTerminalStreamState({ clearParallel: true });
+            removeStreamingMessage();
+        }
+    }""")
+    assert result == {'window1Preserved': True, 'window2KeptReply': True}

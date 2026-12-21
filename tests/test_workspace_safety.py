@@ -1,5 +1,6 @@
 """Recovery snapshot and workspace-change audit tests."""
 
+from exo.workspace import turn_preparation
 from pathlib import Path
 import hashlib
 import json
@@ -502,8 +503,9 @@ async def test_launch_status_reports_actual_recovery_coverage(tmp_path, monkeypa
     import server
     conv = await db.create_conversation("Snapshot lifecycle fixture", mode="codex", project_dir=str(tmp_path))
     snapshot = SimpleNamespace(stats=stats) if stats is not None else None
-    monkeypatch.setattr(server, "capture_workspace_snapshot", lambda *a, **k: snapshot)
-    monkeypatch.setattr(server, "finalize_workspace_snapshot", lambda _: {"changed_count": 0, "warnings": []})
+    monkeypatch.setattr(server.config, "turn_start_snapshot", True)  # opt-in path
+    monkeypatch.setattr(turn_preparation, "capture_workspace_snapshot", lambda *a, **k: snapshot)
+    monkeypatch.setattr(turn_preparation, "finalize_workspace_snapshot", lambda _: {"changed_count": 0, "warnings": []})
     generation = AsyncMock()
     send = AsyncMock()
     monkeypatch.setattr(server, "_handle_generation", generation)

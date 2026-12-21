@@ -20,14 +20,15 @@ async def mobile_browser(activity_browser):
     # Exercise the /app/ proxy prefix using a real loopback response. A
     # synthetic route.fulfill document has no peer IP and newer Chromium
     # blocks its loopback WebSocket under Local Network Access checks.
+    await page.route('**/api/provider-usage', lambda route: route.fulfill(json={'providers': []}))
     await page.route('**/app/**', lambda route: route.continue_(
         url=route.request.url.replace('/app/', '/', 1)))
     origin = original.url.split('/')[0]+'//'+original.url.split('/')[2]
     await page.goto(origin+'/app/', wait_until='domcontentloaded')
     # Startup may replace the route after the shell first becomes available.
-    # Finish that navigation before tests invoke loadConversation in the page.
-    await page.wait_for_load_state('networkidle')
+    # Finish boot and background fetches before tests invoke loadConversation.
     await page.wait_for_function("typeof State !== 'undefined' && !document.body.classList.contains('app-booting')")
+    await page.wait_for_load_state('networkidle')
     try:
         yield page, conv, user, assistant, runs
         assert not errors, errors
@@ -67,7 +68,7 @@ async def test_mobile_branch_paints_while_discovery_is_pending(mobile_browser):
     async def delay(route):
         await release.wait()
         await route.continue_()
-    await page.route('**/api/cc-models', delay)
+    await page.route('**/api/model-picker', delay)
     try:
         await page.evaluate('id => { void switchToBranch(id, id, {exact:true}); }', sibling['id'])
         await page.locator(f'.message[data-msg-id="{sibling["id"]}"]').wait_for(state='visible', timeout=5000)
@@ -75,7 +76,7 @@ async def test_mobile_branch_paints_while_discovery_is_pending(mobile_browser):
         assert await page.evaluate('State.loomCursor.leaf_message_id') == sibling['id']
     finally:
         release.set()
-        await page.unroute('**/api/cc-models', delay)
+        await page.unroute('**/api/model-picker', delay)
 
 
 async def test_mobile_casual_upload_survives_navigation_and_blocks_early_send(mobile_browser):
@@ -92,6 +93,8 @@ async def test_mobile_casual_upload_survives_navigation_and_blocks_early_send(mo
     await page.evaluate("finishUpload({path:'/fixture/mobile-notes.txt',url:'/uploads/mobile-notes.txt',is_image:false})")
     await page.evaluate('uploadTask')
     assert await page.locator('.file-thumb-name').inner_text() == 'mobile-notes.txt'
+    if await page.locator('#app-header.header-collapsed').count():
+        await page.locator('#btn-header-toggle').tap()
     await page.locator('#header-search-space').tap()
     await page.locator('#workspace-search-chat').tap()
     await page.wait_for_selector('#view-chat.active')
@@ -127,6 +130,8 @@ async def test_casual_upload_finishing_during_search_keeps_draft(mobile_browser,
         API.upload = () => new Promise(resolve => window.finishUpload = resolve);
         window.uploadTask = attachImage(new File(['fixture'], 'slow.txt'));
     }''')
+    if await page.locator('#app-header.header-collapsed').count():
+        await page.locator('#btn-header-toggle').tap()
     await page.locator('#header-search-space').tap()
     if return_before_finish:
         await page.locator('#workspace-search-chat').tap()
@@ -157,6 +162,7 @@ async def test_old_casual_upload_does_not_attach_to_fresh_chat(mobile_browser):
 
 async def test_mobile_appearance_controls_persist_and_fit(mobile_browser, tmp_path):
     page, *_ = mobile_browser
+    await page.emulate_media(reduced_motion='no-preference')
     await page.evaluate("openModal('modal-settings'); document.querySelector('[data-settings-tab=display]').click()")
     await page.locator('#appearance-theme').select_option('exoloom')
     await page.locator('#appearance-font').select_option('orbitron')
@@ -170,9 +176,16 @@ async def test_mobile_appearance_controls_persist_and_fit(mobile_browser, tmp_pa
     await page.locator('#appearance-fps').select_option('20')
     assert await page.evaluate("document.documentElement.dataset.loomTheme") == 'exoloom'
     saved = await page.evaluate('EXOAppearance.settings()')
-    assert saved == {'theme':'exoloom','scene':'animated','font':'orbitron','color':'violet','grid':False,'floor':True,'stationary':True,'fps':20}
+    assert {k: saved[k] for k in ('theme','scene','font','color','grid','floor','stationary','fps')} == {
+        'theme':'exoloom','scene':'animated','font':'orbitron','color':'violet',
+        'grid':False,'floor':True,'stationary':True,'fps':20}
+    assert saved['blackhole'] is True
+    assert isinstance(saved['sceneProfile'], dict)
     assert await page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     await page.screenshot(path=str(tmp_path/'exoloom-mobile-display.png'))
+    await page.wait_for_function("document.getElementById('modal-settings').dataset.loading !== '1'")
+    await page.locator('#btn-save-settings').click()
+    await page.wait_for_function("document.getElementById('modal-settings').classList.contains('hidden')")
     await page.reload(wait_until='domcontentloaded')
     await page.wait_for_function("typeof EXOAppearance !== 'undefined'")
     assert await page.evaluate('EXOAppearance.settings()') == saved
@@ -207,6 +220,7 @@ async def test_mobile_file_picker_upload_reaches_send_payload(mobile_browser, mo
 
 async def test_mobile_blackhole_shader_and_landscape(mobile_browser, tmp_path):
     page, *_ = mobile_browser
+    await page.emulate_media(reduced_motion='no-preference')
     shader_errors = []
     page.on('console', lambda msg: shader_errors.append(msg.text)
             if msg.type == 'error' and ('Shader' in msg.text or 'WebGL' in msg.text) else None)
@@ -236,6 +250,8 @@ async def test_portal_navigation_and_reload_keep_app_prefix(mobile_browser):
     await page.reload(wait_until='domcontentloaded')
     await page.wait_for_function('State.currentConvId !== null && !document.body.classList.contains("app-booting")')
     assert await page.evaluate('State.loomCursor.leaf_message_id') == assistant['id']
+    if await page.locator('#app-header.header-collapsed').count():
+        await page.locator('#btn-header-toggle').tap()
     await page.locator('#header-search-space').tap()
     assert '/app/search' in page.url
     await page.reload(wait_until='domcontentloaded')

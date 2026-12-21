@@ -5,7 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from exo.core.asyncio_compat import install_windows_transport_cleanup
+from exo.core.asyncio_compat import (
+    install_windows_accept_retry,
+    install_windows_transport_cleanup,
+)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows Proactor transport")
@@ -69,3 +72,112 @@ def test_protocol_error_is_preserved_and_installation_is_idempotent():
 def test_non_windows_installation_does_nothing(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     assert install_windows_transport_cleanup() is False
+    assert install_windows_accept_retry() is False
+
+
+def _netname_deleted():
+    # What AcceptEx reports when a client resets between SYN and accept.
+    return OSError(22, "The specified network name is no longer available", None, 64)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Proactor accept")
+def test_listener_keeps_accepting_after_a_client_aborts_during_accept(monkeypatch):
+    """Regression: Main kept running but refused every new connection after
+    "Accept failed on a socket ... WinError 64" closed its listener."""
+    import asyncio
+    from asyncio.windows_events import IocpProactor
+
+    stdlib_accept = getattr(IocpProactor.accept, "__wrapped__", IocpProactor.accept)
+    aborted = []
+
+    def accept_after_one_abort(self, listener):
+        if not aborted:
+            aborted.append(listener.fileno())
+            failed = self._loop.create_future()
+            failed.set_exception(_netname_deleted())
+            return failed
+        return stdlib_accept(self, listener)
+
+    monkeypatch.setattr(IocpProactor, "accept", accept_after_one_abort)
+    assert install_windows_accept_retry() is True
+    assert install_windows_accept_retry() is False
+
+    async def scenario():
+        async def echo(reader, writer):
+            writer.write(await reader.readline())
+            await writer.drain()
+            writer.close()
+
+        server = await asyncio.start_server(echo, "127.0.0.1", 0)
+        async with server:
+            port = server.sockets[0].getsockname()[1]
+            await asyncio.sleep(0.05)  # let the aborted accept settle first
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection("127.0.0.1", port), 10)
+            writer.write(b"still listening\n")
+            reply = await asyncio.wait_for(reader.readline(), 10)
+            writer.close()
+            return reply
+
+    loop = asyncio.ProactorEventLoop()
+    try:
+        assert loop.run_until_complete(scenario()) == b"still listening\n"
+    finally:
+        loop.close()
+    assert len(aborted) == 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Proactor accept")
+@pytest.mark.parametrize("errors,attempts,expected", [
+    # Any other accept failure still reaches Python's own handling at once.
+    ([OSError(24, "Too many open files", None, 10024)], 1, 10024),
+    # A listener that only ever reports aborts is not retried forever.
+    ([_netname_deleted()] * 200, 65, 64),
+])
+def test_accept_retry_is_bounded_and_keeps_other_errors(monkeypatch, errors, attempts, expected):
+    import asyncio
+    from asyncio.windows_events import IocpProactor
+
+    loop = asyncio.new_event_loop()
+    remaining, calls = list(errors), []
+
+    def failing_accept(self, listener):
+        calls.append(listener)
+        future = loop.create_future()
+        future.set_exception(remaining.pop(0))
+        return future
+
+    monkeypatch.setattr(IocpProactor, "accept", failing_accept)
+    install_windows_accept_retry()
+    proactor = SimpleNamespace(_loop=loop)
+    listener = SimpleNamespace(fileno=lambda: 7)
+    try:
+        outer = IocpProactor.accept(proactor, listener)
+        loop.run_until_complete(asyncio.gather(outer, return_exceptions=True))
+    finally:
+        loop.close()
+    assert outer.exception().winerror == expected
+    assert len(calls) == attempts
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Proactor accept")
+def test_closing_the_server_cancels_the_pending_accept(monkeypatch):
+    import asyncio
+    from asyncio.windows_events import IocpProactor
+
+    loop = asyncio.new_event_loop()
+    pending = []
+
+    def waiting_accept(self, listener):
+        pending.append(loop.create_future())
+        return pending[-1]
+
+    monkeypatch.setattr(IocpProactor, "accept", waiting_accept)
+    install_windows_accept_retry()
+    try:
+        outer = IocpProactor.accept(SimpleNamespace(_loop=loop), SimpleNamespace(fileno=lambda: 7))
+        outer.cancel()
+        loop.run_until_complete(asyncio.sleep(0))
+    finally:
+        loop.close()
+    assert len(pending) == 1 and pending[0].cancelled()

@@ -152,10 +152,9 @@ async def verify_process_teardown(proc, harness: str, timeout_seconds: float = 5
     if proc is None:
         return
     try:
-        import server
-        teardown = getattr(server, "_teardown_child_provider", None)
-        if teardown is not None:
-            await teardown(proc, harness)
+        # Imported at call time: child_launch pulls in the provider stack.
+        from exo.runtime import child_launch
+        await child_launch._teardown_child_provider(proc, harness)
     except Exception as e:
         try:
             if hasattr(proc, "terminate"):
@@ -212,9 +211,15 @@ def _attestation_verified(attestation, requested: str) -> str | None:
         return None
     if requested:
         req = str(requested).strip()
-        if launch.casefold() != req.casefold() and not (
-            _strip_harness_prefix(launch).casefold() == _strip_harness_prefix(req).casefold()
-        ):
+        matches_requested = (
+            launch.casefold() == req.casefold()
+            or _strip_harness_prefix(launch).casefold() == _strip_harness_prefix(req).casefold()
+        )
+        if not matches_requested and str(attestation.get("harness") or "").strip() == "Antigravity (agy)":
+            from exo.providers import gemini_client
+
+            matches_requested = gemini_client._loom_model_to_agy(req, "high").casefold() == launch.casefold()
+        if not matches_requested:
             return None
     return effective
 
@@ -262,23 +267,7 @@ async def execute_preparation_chunk(
     from exo.core.config import config
     port = getattr(config, "port", 3000)
 
-    try:
-        import server
-        claude_client = getattr(server, "claude_client", None)
-        codex_client = getattr(server, "codex_client", None)
-        gemini_client = getattr(server, "gemini_client", None)
-        goose_client = getattr(server, "goose_client", None)
-    except (ImportError, AttributeError):
-        claude_client = codex_client = gemini_client = goose_client = None
-
-    if claude_client is None:
-        from exo.providers import claude_client
-    if codex_client is None:
-        from exo.providers import codex_client
-    if gemini_client is None:
-        from exo.providers import gemini_client
-    if goose_client is None:
-        from exo.providers import goose_client
+    from exo.providers import claude_client, codex_client, gemini_client, goose_client
 
     if status and callable(status):
         try:
@@ -322,13 +311,23 @@ async def execute_preparation_chunk(
                 f"Unsupported destination preparation harness: {harness}")
 
         full_text = ""
+        saw_result = False
         try:
             async for item in stream:
                 item = dict(item or {})
                 kind = item.get("type") or "status"
                 if kind in {"text_delta", "stream_chunk"}:
                     full_text += item.get("text") or item.get("content") or ""
+                elif kind == "error":
+                    raise PreparationTransportError("Destination preparation reported an error event")
                 elif kind == "result":
+                    if item.get("is_error"):
+                        raise PreparationTransportError("Destination preparation reported an error result")
+                    if item.get("cancelled"):
+                        raise PreparationTransportError("Destination preparation was cancelled")
+                    if item.get("terminal_confirmed") is False:
+                        raise PreparationTransportError("Destination preparation returned an unconfirmed result")
+                    saw_result = True
                     if not full_text:
                         full_text = str(item.get("result_text") or item.get("text") or "")
                     if isinstance(item.get("model_attestation"), dict):
@@ -337,8 +336,15 @@ async def execute_preparation_chunk(
                     if isinstance(item.get("model_attestation"), dict):
                         attestation = item["model_attestation"]
         finally:
-            await verify_process_teardown(proc, harness)
+            try:
+                # An event-level failure can leave the provider generator suspended.
+                if hasattr(stream, "aclose"):
+                    await stream.aclose()
+            finally:
+                await verify_process_teardown(proc, harness)
 
+    if not saw_result:
+        raise PreparationTransportError("Destination preparation stream ended without a result")
     output = full_text.strip()
     if not output:
         raise PreparationTransportError("Destination preparation produced empty text")

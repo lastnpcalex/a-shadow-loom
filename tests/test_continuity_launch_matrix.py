@@ -4,6 +4,7 @@ Exercises real DB/session/preparation/finalization wiring; NOT native acceptance
 Never launches a CLI, accesses user records, or changes a host process.
 """
 import itertools
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -157,3 +158,64 @@ async def test_native_context_error_recovers_once_at_recorded_tool_boundary(
         tools = [b for b in json.loads(result["content_blocks"]) if b["type"] == "tool_use"]
         assert len(tools) == 1 and tools[0]["outcome_recorded"] is True
         assert tools[0]["result"] == "saved"
+
+
+@pytest.mark.parametrize("harness", ["claude", "codex", "gemini"])
+async def test_fresh_branch_turn_is_a_new_session_for_every_claude_family_harness(
+        monkeypatch, tmp_database, tmp_path, harness):
+    """A first turn has nothing to rebuild, whatever the harness.
+
+    Claude Code, Codex and Antigravity share this handler, so they share the
+    reason a first turn stores: the branch exists but holds no assistant turn,
+    which `select_resume_session` reports as ``no_assistant_session``. The
+    composer chip renders that reason as "new session", not "history rebuild".
+    """
+    import server
+
+    conv = await db.create_conversation("Fresh turn", mode=harness, project_dir=str(tmp_path))
+    await db.update_conversation_fields(
+        conv["id"], cc_model=MODELS[harness], parallel_agents_enabled=1)
+    # A turn always has an explicit parent message; "fresh" means that branch
+    # carries no assistant turn yet.
+    first_user = await db.add_message(conv["id"], "user", "first prompt", parent_id=None)
+    calls = []
+
+    class Proc:
+        pid = 0
+        returncode = 0
+
+        async def wait(self):
+            return 0
+
+    async def launch(prompt, *args, **kwargs):
+        calls.append((prompt, kwargs))
+
+        async def events():
+            yield {"type": "session_info", "session_id": "first-session",
+                   "model": MODELS[harness], "model_confirmed": True}
+            yield {"type": "text_delta", "text": "first reply"}
+            yield {"type": "result", "session_id": "first-session", "is_error": False,
+                   "terminal_confirmed": True, "result_text": "first reply"}
+        return Proc(), events()
+
+    for client, name in ((server.claude_client, "run_claude"),
+                         (server.codex_client, "run_codex"),
+                         (server.gemini_client, "run_gemini")):
+        monkeypatch.setattr(client, name, launch)
+    monkeypatch.setattr(server, "_ws_send", AsyncMock())
+    monkeypatch.setattr(server, "_ws_broadcast_all", AsyncMock())
+    monkeypatch.setattr(server, "_run_compact_handoff", AsyncMock(
+        side_effect=AssertionError("a fresh branch has no session to compact forward")))
+    monkeypatch.setattr(context_runtime, "assess_payload", AsyncMock(return_value=PayloadBudget(
+        20000, "synthetic destination", 0, 0, 1000, 0, 1000, 1000)))
+
+    await server._handle_claude_generation(
+        None, conv["id"], await db.get_conversation(conv["id"]),
+        {"action": "generate", "parent_id": first_user["id"], "cc_model": MODELS[harness]})
+
+    leaf = await db.get_active_leaf(conv["id"])
+    assert leaf is not None and leaf["role"] == "assistant"
+    attestation = json.loads(leaf["model_attestation"])
+    assert attestation["session_continuity"] == "rebuilt"
+    assert attestation["session_continuity_reason"] == "no_assistant_session"
+    assert calls and calls[0][1].get("resume_session_id") is None

@@ -19,8 +19,14 @@
             if (keys.length === 1 && Object.hasOwn(next,path)) next[path] = item;
             else if (keys.length === 2 && ['observer','camera','look'].includes(keys[0]) && Object.hasOwn(next[keys[0]],keys[1])) next[keys[0]][keys[1]] = item;
         }
-        if (value.grid === true) next.neon_grid = true;
-        if (value.floor === false) next.neon_floor = false;
+        // The published preset and the Loom's own Studio profile are the
+        // explicit scene choices; the appearance flags are only a fallback for
+        // a browser that has no preset yet. Applying them last let a stale
+        // saved `grid: true` switch the disk grid back on after Studio
+        // unchecked it.
+        const profile = value.profile || {};
+        if (!Object.hasOwn(profile, 'neon_grid') && typeof value.grid === 'boolean') next.neon_grid = value.grid;
+        if (!Object.hasOwn(profile, 'neon_floor') && typeof value.floor === 'boolean') next.neon_floor = value.floor;
         if (value.stationary === true) next.observer.motion = false;
         window.EXO_FRAME_LIMIT = [20,30,60].includes(value.fps) ? value.fps : 30;
         next.look.target_fps = Math.max(24, window.EXO_FRAME_LIMIT);

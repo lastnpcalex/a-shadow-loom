@@ -112,6 +112,24 @@ def _inside(path: Path, root: Path) -> bool:
         return False
 
 
+def _norm_path(value: str | Path) -> Path:
+    resolved = Path(value).expanduser().resolve()
+    if os.name == "nt":
+        return Path(os.path.normcase(str(resolved)))
+    return resolved
+
+
+def workspace_matches(workspace: str | Path, extension_root: str | Path) -> bool:
+    """Return True when an extension workspace overlaps a conversation workfolder."""
+    work = _norm_path(workspace)
+    ext = _norm_path(extension_root)
+    if work == ext:
+        return True
+    if work.parent == work:
+        return False
+    return work in ext.parents or ext in work.parents
+
+
 def _command(value: Any, field: str, *, required: bool = False) -> list[str] | None:
     if value is None and not required:
         return None
@@ -192,6 +210,8 @@ class ExtensionManifest:
     update_command: list[str] | None
     health_url: str | None
     environment: dict[str, str]
+    description: str = ""
+    version: str = ""
     dashboard_url: str | None = None
     dashboard_label: str | None = None
     dashboard_command: list[str] | None = None
@@ -221,6 +241,8 @@ class ExtensionManifest:
             "id": self.id,
             "name": self.name,
             "kind": self.kind,
+            "description": self.description,
+            "version": self.version,
             "manifest_path": str(self.manifest_path),
             "workspace_root": str(self.workspace_root),
             "cwd": str(self.cwd),
@@ -272,7 +294,11 @@ def load_manifest(path: str | Path) -> ExtensionManifest:
     # long-running start command of its own.
     command = _command(start.get("command") or raw.get("command"), "start.command",
                        required=not stdio_only)
+    if command:
+        command = [_expand_arg(arg, root=root, cwd=cwd) for arg in command]
     update_command = _command(update.get("command"), "update.command")
+    if update_command:
+        update_command = [_expand_arg(arg, root=root, cwd=cwd) for arg in update_command]
     health_url = _loopback_url(health.get("url"), "health.url")
 
     dashboard_raw = raw.get("dashboard")
@@ -292,6 +318,9 @@ def load_manifest(path: str | Path) -> ExtensionManifest:
                 raise ExtensionError("Extension dashboard.cwd must be an existing directory inside workspace_root")
         elif dashboard_command:
             dashboard_cwd = cwd
+        if dashboard_command:
+            dash_expand_cwd = dashboard_cwd or cwd
+            dashboard_command = [_expand_arg(arg, root=root, cwd=dash_expand_cwd) for arg in dashboard_command]
 
     env = {k: _expand_arg(v, root=root, cwd=cwd)
            for k, v in _environment(raw.get("environment"), "environment").items()}
@@ -353,6 +382,8 @@ def load_manifest(path: str | Path) -> ExtensionManifest:
         id=extension_id,
         name=str(raw.get("name") or extension_id).strip()[:120],
         kind=kind,
+        description=str(raw.get("description") or "").strip()[:300],
+        version=str(raw.get("version") or "").strip()[:40],
         manifest_path=manifest_path,
         workspace_root=root,
         cwd=cwd,
@@ -409,9 +440,23 @@ def _operator_profile(value: Any, *, kind: str, mcp: dict | None, root: Path,
     }
 
 
+def default_extensions_root() -> Path:
+    """Return the shared extensions state directory.
+
+    Named Loom instances override ``EXO_STATE_DIR`` for private state while
+    Admin registers and tracks extensions in the machine-level state root.
+    ``LOOM_EXTENSIONS_DIR`` lets named instances share Admin's registry and
+    runtime state without losing private instance state.
+    """
+    override = os.environ.get("LOOM_EXTENSIONS_DIR", "").strip()
+    if override:
+        return Path(override).expanduser().resolve()
+    return state_path("extensions")
+
+
 class ExtensionRegistry:
     def __init__(self, root: str | Path | None = None):
-        self.root = Path(root).resolve() if root else state_path("extensions")
+        self.root = Path(root).resolve() if root else default_extensions_root()
         self.registry_path = self.root / "registry.json"
         self.runtime_path = self.root / "runtime.json"
         self.logs_dir = self.root / "logs"
@@ -444,9 +489,30 @@ class ExtensionRegistry:
         approvals = raw.get("approvals") or {}
         return {str(k): str(v) for k, v in approvals.items()} if isinstance(approvals, dict) else {}
 
-    def _write_registry(self, refs: dict[str, str], approvals: dict[str, str]) -> None:
+    def _disabled(self) -> set[str]:
+        raw = self._read(self.registry_path, {"schema_version": 1, "extensions": {}})
+        disabled = raw.get("disabled") or []
+        return {str(item) for item in disabled} if isinstance(disabled, list) else set()
+
+    def is_disabled(self, extension_id: str) -> bool:
+        return extension_id in self._disabled()
+
+    def _write_registry(
+        self,
+        refs: dict[str, str],
+        approvals: dict[str, str],
+        disabled: set[str] | list[str] | None = None,
+    ) -> None:
         approvals = {k: v for k, v in approvals.items() if k in refs}
-        self._write(self.registry_path, {"schema_version": 1, "extensions": refs, "approvals": approvals})
+        disabled_list = sorted(self._disabled() if disabled is None else set(disabled))
+        payload: dict[str, Any] = {
+            "schema_version": 1,
+            "extensions": refs,
+            "approvals": approvals,
+        }
+        if disabled_list:
+            payload["disabled"] = disabled_list
+        self._write(self.registry_path, payload)
 
     def approval_state(self, manifest: ExtensionManifest) -> str:
         """approved, changed (manifest edited since registration), or unapproved."""
@@ -524,7 +590,9 @@ class ExtensionRegistry:
         # registering the same path re-approves the manifest as it now reads.
         approvals = self._approvals()
         approvals[manifest.id] = manifest.approval_digest()
-        self._write_registry(refs, approvals)
+        disabled = self._disabled()
+        disabled.discard(manifest.id)
+        self._write_registry(refs, approvals, disabled)
         return self.describe(manifest.id)
 
     def unregister(self, extension_id: str) -> None:
@@ -533,7 +601,9 @@ class ExtensionRegistry:
         refs = self._refs()
         if refs.pop(extension_id, None) is None:
             raise ExtensionError("Extension is not registered")
-        self._write_registry(refs, self._approvals())
+        disabled = self._disabled()
+        disabled.discard(extension_id)
+        self._write_registry(refs, self._approvals(), disabled)
 
     def manifest(self, extension_id: str) -> ExtensionManifest:
         path = self._refs().get(extension_id)
@@ -548,6 +618,8 @@ class ExtensionRegistry:
         found: dict[str, ExtensionManifest] = {}
         duplicates: set[str] = set()
         for extension_id in sorted(self._refs()):
+            if extension_id in self._disabled():
+                continue
             try:
                 manifest = self.manifest(extension_id)
                 if manifest.id != extension_id:
@@ -732,6 +804,7 @@ class ExtensionRegistry:
         identity = self._identity(extension_id)
         return {
             **manifest.public(),
+            "enabled": extension_id not in self._disabled(),
             "approval": self.approval_state(manifest),
             "pid": identity[0].pid if identity else None,
             "health": self._health(manifest),
@@ -747,6 +820,37 @@ class ExtensionRegistry:
             except Exception as exc:
                 items.append({"id": extension_id, "state": "invalid", "error": str(exc)})
         return items
+
+    def list_for_workspace(self, workspace: str | Path) -> list[dict]:
+        """Describe registered extensions whose workspace overlaps ``workspace``."""
+        items = []
+        for extension_id, raw_path in sorted(self._refs().items()):
+            try:
+                manifest = self.manifest(extension_id)
+            except Exception as exc:
+                try:
+                    if workspace_matches(workspace, raw_path):
+                        items.append({
+                            "id": extension_id,
+                            "state": "invalid",
+                            "error": str(exc),
+                            "manifest_path": raw_path,
+                        })
+                except OSError:
+                    pass
+                continue
+            if workspace_matches(workspace, manifest.workspace_root):
+                items.append(self.describe(extension_id))
+        return items
+
+    def require_for_workspace(self, extension_id: str, workspace: str | Path) -> ExtensionManifest:
+        """Load ``extension_id`` and verify it belongs to ``workspace``."""
+        manifest = self.manifest(extension_id)
+        if not workspace_matches(workspace, manifest.workspace_root):
+            raise ExtensionError(
+                f"Extension {extension_id!r} is not associated with this workspace"
+            )
+        return manifest
 
     def _spawn_process(
         self,
@@ -771,7 +875,6 @@ class ExtensionRegistry:
             kwargs["creationflags"] = (
                 subprocess.CREATE_NO_WINDOW
                 | subprocess.CREATE_NEW_PROCESS_GROUP
-                | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
             )
         else:
             kwargs["start_new_session"] = True
@@ -816,6 +919,10 @@ class ExtensionRegistry:
         if self._identity(extension_id):
             raise ExtensionError("Extension is already running")
         self._require_ports(manifest, "main")
+        disabled = self._disabled()
+        if extension_id in disabled:
+            disabled.discard(extension_id)
+            self._write_registry(self._refs(), self._approvals(), disabled)
         self._spawn_process(
             extension_id,
             command=manifest.command,
@@ -825,10 +932,150 @@ class ExtensionRegistry:
         )
         return self.describe(extension_id)
 
+    def _find_bundled_example(
+        self, extension_id: str, examples_root: Path | None = None
+    ) -> ExtensionManifest | None:
+        base = examples_root or (ROOT / "extensions")
+        if not base.is_dir():
+            return None
+        for child in sorted(base.iterdir()):
+            manifest_path = child / "exo-extension.json"
+            if not child.is_dir() or not manifest_path.is_file():
+                continue
+            try:
+                manifest = load_manifest(manifest_path)
+            except ExtensionError as exc:
+                log.warning("Skipping invalid bundled example manifest %s: %s", manifest_path, exc)
+                continue
+            if manifest.id == extension_id:
+                return manifest
+        return None
+
+    def bundled_examples(self, examples_root: Path | None = None) -> list[dict]:
+        """Discover shipped reference extensions carrying an ``exo-extension.json``."""
+        base = examples_root or (ROOT / "extensions")
+        if not base.is_dir():
+            return []
+        refs = self._refs()
+        disabled = self._disabled()
+        items = []
+        for child in sorted(base.iterdir()):
+            manifest_path = child / "exo-extension.json"
+            if not child.is_dir() or not manifest_path.is_file():
+                continue
+            try:
+                manifest = load_manifest(manifest_path)
+            except ExtensionError as exc:
+                log.warning("Skipping invalid bundled example manifest %s: %s", manifest_path, exc)
+                continue
+            ext_id = manifest.id
+            registered = ext_id in refs
+            is_disabled = ext_id in disabled
+            custom_override = False
+            health: dict[str, Any] = {"state": "disabled" if is_disabled else "off"}
+            dash_url = manifest.dashboard_url
+            dash_label = manifest.dashboard_label
+            running = False
+            if registered:
+                try:
+                    reg_manifest = self.manifest(ext_id)
+                    custom_override = Path(refs[ext_id]).resolve() != manifest.manifest_path
+                    identity = self._identity(ext_id)
+                    running = bool(identity)
+                    health = self._health(reg_manifest)
+                    dash_url = reg_manifest.dashboard_url
+                    dash_label = reg_manifest.dashboard_label
+                except ExtensionError as exc:
+                    health = {"state": "invalid", "detail": str(exc)}
+            items.append({
+                "id": ext_id,
+                "name": manifest.name,
+                "version": manifest.version,
+                "description": manifest.description,
+                "kind": manifest.kind,
+                "manifest_path": str(manifest.manifest_path),
+                "workspace_root": str(manifest.workspace_root),
+                "dashboard_url": dash_url,
+                "dashboard_label": dash_label,
+                "ports": list(manifest.ports),
+                "bundled": True,
+                "registered": registered,
+                "disabled": is_disabled,
+                "enabled": registered and not is_disabled,
+                "custom_override": custom_override,
+                "running": running,
+                "health": health,
+            })
+        return items
+
+    def enable(
+        self,
+        extension_id: str,
+        *,
+        start: bool = True,
+        examples_root: Path | None = None,
+    ) -> dict:
+        """Enable a registered or bundled example extension and start its service."""
+        refs = self._refs()
+        if extension_id not in refs:
+            example = self._find_bundled_example(extension_id, examples_root)
+            if example is None:
+                raise ExtensionError("Extension is not registered")
+            self.register(example.manifest_path)
+        disabled = self._disabled()
+        if extension_id in disabled:
+            disabled.discard(extension_id)
+            self._write_registry(self._refs(), self._approvals(), disabled)
+        manifest = self.manifest(extension_id)
+        start_error: str | None = None
+        if start and manifest.command and not self._identity(extension_id):
+            try:
+                self.start(extension_id)
+            except (ExtensionError, OSError) as exc:
+                start_error = str(exc)
+        described = self.describe(extension_id)
+        if start_error:
+            described["start_error"] = start_error
+        return described
+
+    def disable(
+        self,
+        extension_id: str,
+        *,
+        timeout: float = 8.0,
+        examples_root: Path | None = None,
+    ) -> dict:
+        """Stop an extension (if running) and mark it disabled in the registry."""
+        refs = self._refs()
+        registered = extension_id in refs
+        example = self._find_bundled_example(extension_id, examples_root)
+        if not registered and example is None:
+            raise ExtensionError("Extension is not registered")
+        if registered:
+            self._stop_process(extension_id, timeout=timeout)
+            self._stop_process(self._dashboard_key(extension_id), timeout=timeout)
+        disabled = self._disabled()
+        disabled.add(extension_id)
+        self._write_registry(refs, self._approvals(), disabled)
+        if registered:
+            return self.describe(extension_id)
+        return next(
+            (item for item in self.bundled_examples(examples_root) if item["id"] == extension_id),
+            {"id": extension_id, "enabled": False, "disabled": True},
+        )
+
     def stop(self, extension_id: str, timeout: float = 8.0) -> dict:
         self.manifest(extension_id)
         self._stop_process(extension_id, timeout=timeout)
         return self.describe(extension_id)
+
+    def restart(self, extension_id: str, timeout: float = 8.0) -> dict:
+        manifest = self.manifest(extension_id)
+        if not manifest.command:
+            raise ExtensionError("Extension has no start command; its stdio MCP is launched per agent session")
+        if self._identity(extension_id):
+            self._stop_process(extension_id, timeout=timeout)
+        return self.start(extension_id)
 
     def start_dashboard(self, extension_id: str) -> dict:
         manifest = self.manifest(extension_id)
@@ -854,6 +1101,42 @@ class ExtensionRegistry:
         self._stop_process(self._dashboard_key(extension_id), timeout=timeout)
         return self.describe(extension_id)
 
+    def restart_dashboard(self, extension_id: str, timeout: float = 8.0) -> dict:
+        manifest = self.manifest(extension_id)
+        if not manifest.dashboard_command:
+            raise ExtensionError("Extension manifest has no dashboard command")
+        key = self._dashboard_key(extension_id)
+        if self._identity(key):
+            self._stop_process(key, timeout=timeout)
+        return self.start_dashboard(extension_id)
+
+    def read_logs(
+        self,
+        extension_id: str,
+        *,
+        component: str = "main",
+        lines: int = 120,
+        max_chars: int = 16000,
+    ) -> dict:
+        """Read the tail of an extension's main or dashboard log file."""
+        self.manifest(extension_id)
+        comp = "dashboard" if component == "dashboard" else "main"
+        log_name = f"{extension_id}.dashboard.log" if comp == "dashboard" else f"{extension_id}.log"
+        log_path = self.logs_dir / log_name
+        if not log_path.exists():
+            return {"id": extension_id, "component": comp, "log_path": str(log_path), "exists": False, "text": ""}
+        limit_lines = max(1, min(int(lines), 500))
+        limit_chars = max(256, min(int(max_chars), 64000))
+        with log_path.open("rb") as stream:
+            stream.seek(0, os.SEEK_END)
+            size = stream.tell()
+            stream.seek(max(0, size - 262144))
+            raw = stream.read().decode("utf-8", errors="replace")
+        tail = "\n".join(raw.splitlines()[-limit_lines:])
+        if len(tail) > limit_chars:
+            tail = tail[-limit_chars:]
+        return {"id": extension_id, "component": comp, "log_path": str(log_path), "exists": True, "text": tail}
+
     def update(self, extension_id: str, timeout: float = 300.0) -> dict:
         manifest = self.manifest(extension_id)
         if not manifest.update_command:
@@ -868,6 +1151,8 @@ class ExtensionRegistry:
             text=True,
             timeout=timeout,
             check=False,
+            creationflags=0x08000000 if os.name == "nt" else 0,
         )
         output = ((result.stdout or "") + (result.stderr or ""))[-8000:]
         return {"ok": result.returncode == 0, "returncode": result.returncode, "output": output}
+

@@ -152,20 +152,96 @@ function renderChatItem(item) {
     if (!/^[0-9a-f-]{36}$/i.test(item?.id || '')) return '';
     const url = `/api/chat-items/${item.id}/file`;
     const label = escapeHtml(item.label || 'File');
-    const caption = item.caption ? `<p>${escapeHtml(item.caption)}</p>` : '';
+    const caption = item.caption ? `<p class="chat-item-caption">${escapeHtml(item.caption)}</p>` : '';
     let preview = '';
     if (item.mode === 'attach' && item.kind === 'image') {
         preview = `<a href="${url}" target="_blank" rel="noopener"><img class="generated-image" src="${url}" alt="${label}" loading="lazy"></a>`;
-    } else if (item.mode === 'attach' && item.kind === 'markdown') {
-        preview = `<div class="chat-item-markdown">${formatContent(item.content || '')}</div>`;
     } else if (item.mode === 'attach' && item.kind === 'code') {
         // Escape the whole text so snippets cannot close a Markdown fence or run HTML.
         preview = `<pre><code>${escapeHtml(item.content || '')}</code></pre>`;
     }
+    const previewButton = item.mode === 'attach' && item.kind === 'markdown'
+        ? `<button type="button" class="btn-small chat-item-preview" title="Preview ${label}">Preview</button>`
+        : '';
     const description = item.mode === 'link' ? 'Current file' : 'Attached snapshot';
-    return `<section class="chat-item" data-chat-item-id="${item.id}">${preview}${caption}` +
-        `<a class="message-file-attach" href="${url}?download=true">${label}</a> <small>${description}${item.language ? ' · ' + escapeHtml(item.language) : ''}</small></section>`;
+    return `<section class="chat-item" data-chat-item-id="${item.id}" data-chat-item-label="${label}">${preview}${caption}` +
+        `<div class="chat-item-meta">` +
+            `<a class="message-file-attach" href="${url}?download=true">${label}</a>` +
+            previewButton +
+            `<small>${description}${item.language ? ' · ' + escapeHtml(item.language) : ''}</small>` +
+            `<button type="button" class="btn-small chat-item-remove" title="Remove from this reply; the file stays on the server" aria-label="Remove ${label} from this reply">Remove</button>` +
+        `</div></section>`;
 }
+
+function _findChatItem(itemId, msgId) {
+    const candidates = [];
+    if (typeof State !== 'undefined') {
+        if (State._liveStreamDraft) candidates.push(State._liveStreamDraft);
+        if (Array.isArray(State.messages)) {
+            const exact = msgId ? State.messages.find(m => String(m.id) === String(msgId)) : null;
+            if (exact) candidates.push(exact);
+            for (const message of State.messages) candidates.push(message);
+        }
+    }
+    for (const message of candidates) {
+        const found = parseChatItems(message?.chat_items).find(entry => entry.id === itemId);
+        if (found) return found;
+    }
+    return null;
+}
+
+// Markdown attachments stay collapsed as cards in chat and open in #modal-preview on demand.
+// Human-only removal from a finished reply keeps the preserved file on the server
+// and refuses while the reply's run is still live; the toast explains either refusal.
+document.addEventListener('click', async event => {
+    const previewButton = event.target.closest?.('.chat-item-preview');
+    if (previewButton) {
+        const section = previewButton.closest('.chat-item');
+        const itemId = section?.dataset.chatItemId;
+        if (!itemId) return;
+        const msgId = previewButton.closest('.message')?.dataset.msgId;
+        const item = _findChatItem(itemId, msgId);
+        const label = item?.label || section.dataset.chatItemLabel || 'Markdown preview';
+        if (item && typeof item.content === 'string') {
+            previewArtifact(label, item.content);
+            return;
+        }
+        previewButton.disabled = true;
+        try {
+            const response = await fetch(`/api/chat-items/${encodeURIComponent(itemId)}/file`, { cache: 'no-store' });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            previewArtifact(label, await response.text());
+        } catch (err) {
+            showToast(err.message ? `Could not load preview (${err.message})` : 'Could not load preview', 'error');
+        } finally {
+            previewButton.disabled = false;
+        }
+        return;
+    }
+    const button = event.target.closest?.('.chat-item-remove');
+    if (!button) return;
+    const section = button.closest('.chat-item');
+    const itemId = section?.dataset.chatItemId;
+    const msgId = button.closest('.message')?.dataset.msgId;
+    if (!itemId) return;
+    if (!msgId || !State.currentConvId) {
+        showToast('Wait for this reply to finish before removing an attachment', 'warning');
+        return;
+    }
+    if (!confirm('Remove this attachment from the reply? The file stays on the server but will no longer be shown here.')) return;
+    button.disabled = true;
+    try {
+        await API.del(`/api/conversations/${State.currentConvId}/messages/${msgId}/chat-items/${itemId}`);
+    } catch (err) {
+        button.disabled = false;
+        showToast(err.detail || 'Could not remove this attachment', 'error');
+        return;
+    }
+    section.remove();
+    const message = (State.messages || []).find(m => String(m.id) === String(msgId));
+    if (message) message.chat_items = JSON.stringify(parseChatItems(message.chat_items).filter(entry => entry.id !== itemId));
+    showToast('Attachment removed');
+});
 
 function renderChatItems(value) {
     const items = parseChatItems(value);
@@ -180,7 +256,10 @@ function _chatPresentationContainer(element) {
         container = document.createElement('div');
         container.className = 'chat-presentations';
     }
-    element.insertBefore(container, element.querySelector(':scope > .stream-thinking-footer, :scope > .message-footer'));
+    element.insertBefore(
+        container,
+        element.querySelector(':scope > .permission-prompt-dock, :scope > .stream-thinking-footer, :scope > .message-footer')
+    );
     return container;
 }
 

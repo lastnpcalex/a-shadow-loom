@@ -332,3 +332,4 @@ def test_missing_registered_manifest_prevents_incomplete_suggestions(tmp_path):
     report = registry.inspect_ports([19433])
     assert report["registry_errors"]
     assert not report["available_ports"]
+

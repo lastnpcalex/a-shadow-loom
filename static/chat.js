@@ -1,5 +1,5 @@
 /**
- * Loom — Chat rendering, WebSocket, image upload, streaming, branch nav
+ * Loom — Chat rendering, WebSocket, image upload, streaming, branch nav (Mycelial Swarm UI: see /static/chat/mycelial.js)
  */
 
 // ── Image Path Helper ──
@@ -22,6 +22,7 @@ let _wsReconnectDelay = 2000;
 let _wsReconnectTimer = null;
 let _disconnectedRecoveryTimer = null;
 let _disconnectedHistoryCheck = {key: null, at: 0, settled: false};
+let _disconnectedRunObservation = null;
 let _transportReportWindow = {minute: -1, count: 0, pending: 0};
 
 function _reportPublicSocket(socket, stage, event = {}) {
@@ -52,9 +53,20 @@ function _reportPublicSocket(socket, stage, event = {}) {
         .catch(() => {}).finally(() => {clearTimeout(timeout); _transportReportWindow.pending--;});
 }
 
-function _showConnectionStatus(text = '') {
+function _showConnectionStatus(text = '', {retry = false, observation = null} = {}) {
     const send = document.getElementById('btn-send');
     if (!send) return;
+    // Retry mechanics must not erase fresher server information about this
+    // exact view/run. This bounded cache controls presentation only.
+    if (observation) _disconnectedRunObservation = {...observation, text, at: Date.now()};
+    else if (!retry) _disconnectedRunObservation = null;
+    const seen = _disconnectedRunObservation;
+    const age = seen ? Date.now() - seen.at : Infinity;
+    if (retry && seen && age >= 0 && age < 10000
+        && _sendOwnerIsCurrent(seen.owner)
+        && State.loomCursor?.thread_id === seen.threadId
+        && State._followingGenId === seen.runId
+        && State._followingDraftMsgId === seen.draftId) text = seen.text;
     const previous = send.dataset.connectionStatus;
     if (text) {
         send.dataset.connectionStatus = text;
@@ -70,6 +82,22 @@ function _showConnectionStatus(text = '') {
     }
 }
 
+// Browsers report a handshake rejected for an expired session as an ordinary
+// 1006 close, indistinguishable from a network drop. The socket's own 4401
+// close and an authoritative HTTP 401 therefore both end in this one state.
+function _markSocketAuthExpired(ws) {
+    if (!ws || ws._authExpired) return;
+    ws._authExpired = true;
+    _showConnectionStatus('Sign-in expired. Reload to sign in; your draft is saved.');
+    if (_wsReconnectTimer) { clearTimeout(_wsReconnectTimer); _wsReconnectTimer = null; }
+    if (typeof saveComposerDraft === 'function') saveComposerDraft();
+    State.isStreaming = false;
+    document.getElementById('btn-send').disabled = false;
+    removeStreamingMessage();
+    showGenStatus('Sign-in expired. Reload this page to sign in; your draft is saved.', true);
+    showToast('Sign-in expired. Reload this page to continue.', 'warning');
+}
+
 async function _recoverDisconnectedMessages(signal) {
     const convId = State.currentConvId;
     const threadId = State.loomCursor?.thread_id;
@@ -78,35 +106,51 @@ async function _recoverDisconnectedMessages(signal) {
     const owner = {convId, conversationSeq: _conversationLoadRequestSeq,
         branchSeq: State._branchSwitchSeq || 0,
         navigationEpoch: typeof _workspaceNavigationEpoch === 'undefined' ? 0 : _workspaceNavigationEpoch};
+    const stillApplicable = () => _sendOwnerIsCurrent(owner)
+        && State._followingGenId === runId && State.loomCursor?.thread_id === threadId
+        && State._followingDraftMsgId === draftId
+        && State.ws?.readyState !== WebSocket.OPEN && !State.ws?._authExpired;
     const read = async url => {
         const response = await fetch(url, {signal, cache: 'no-store'});
         if (!response.ok) throw await apiError(response, 'GET', url);
         return response.json();
     };
-    const [cursor, active] = await Promise.all([
-        read(`/api/conversations/${convId}/cursor/${encodeURIComponent(_loomClientInstanceId)}`),
-        read('/api/generations'),
-    ]);
-    if (!_sendOwnerIsCurrent(owner) || State._followingGenId !== runId
-        || State.loomCursor?.thread_id !== threadId || State.ws?.readyState === WebSocket.OPEN) return;
-    // Active-run metadata has no transcript. Never download/re-render the
-    // history repeatedly merely to discover that a tracked turn is still running.
-    const running = active.some(run => _sameConvId(run.conv_id, convId)
-        && (draftId != null ? _sameMessageId(run.draft_msg_id, draftId)
-            : threadId != null && String(run.loom_thread_id) === String(threadId)));
-    _showConnectionStatus(running
-        ? 'Live updates disconnected. A turn is running in this thread.'
-        : 'Live updates disconnected. Checking saved replies.');
-    if (running) return;
-    const key = `${convId}/${cursor.cursor_id}/${cursor.revision}/${cursor.leaf_message_id}/${runId}`;
-    if (_disconnectedHistoryCheck.key === key
-        && (_disconnectedHistoryCheck.settled || Date.now() - _disconnectedHistoryCheck.at < 15000)) return;
-    _disconnectedHistoryCheck = {key, at: Date.now(), settled: false};
-    const recovered = await _recoverIdleMessages({requireTerminal: true, transportIndependent: true, signal});
-    if (recovered && _sendOwnerIsCurrent(owner) && !State.isStreaming && _disconnectedHistoryCheck.key === key) {
-        const settledCursor = State.loomCursor;
-        _disconnectedHistoryCheck.key = `${convId}/${settledCursor?.cursor_id}/${settledCursor?.revision}/${settledCursor?.leaf_message_id}/${State._followingGenId}`;
-        _disconnectedHistoryCheck.settled = true;
+    try {
+        const [cursor, active] = await Promise.all([
+            read(`/api/conversations/${convId}/cursor/${encodeURIComponent(_loomClientInstanceId)}`),
+            read('/api/generations'),
+        ]);
+        if (!stillApplicable()) return;
+        // Active-run metadata has no transcript. Never download/re-render the
+        // history repeatedly merely to discover that a tracked turn is still running.
+        const running = active.some(run => _sameConvId(run.conv_id, convId)
+            && (draftId != null ? _sameMessageId(run.draft_msg_id, draftId)
+                : threadId != null && String(run.loom_thread_id) === String(threadId)));
+        _showConnectionStatus(running
+            ? 'Live updates disconnected. A turn is running in this thread.'
+            : 'Live updates disconnected. Checking saved replies.',
+            {observation: {owner, threadId, runId, draftId}});
+        if (running) return;
+        const key = `${convId}/${cursor.cursor_id}/${cursor.revision}/${cursor.leaf_message_id}/${runId}`;
+        if (_disconnectedHistoryCheck.key === key
+            && (_disconnectedHistoryCheck.settled || Date.now() - _disconnectedHistoryCheck.at < 15000)) return;
+        _disconnectedHistoryCheck = {key, at: Date.now(), settled: false};
+        const recovered = await _recoverIdleMessages({requireTerminal: true, transportIndependent: true, signal});
+        if (recovered && _sendOwnerIsCurrent(owner) && !State.isStreaming && _disconnectedHistoryCheck.key === key) {
+            const settledCursor = State.loomCursor;
+            _disconnectedHistoryCheck.key = `${convId}/${settledCursor?.cursor_id}/${settledCursor?.revision}/${settledCursor?.leaf_message_id}/${State._followingGenId}`;
+            _disconnectedHistoryCheck.settled = true;
+        }
+    } catch (error) {
+        // Both metadata and history can fail after reconnect, sign-in expiry,
+        // or navigation. Only the original view/run may display that failure.
+        if (!stillApplicable()) return;
+        if (error?.status === 401) {
+            _markSocketAuthExpired(State.ws);
+            return;
+        }
+        _showConnectionStatus('Live updates disconnected. Server status unavailable.');
+        if (error.name !== 'AbortError') console.warn('[Recovery] Status check unavailable');
     }
 }
 
@@ -123,10 +167,10 @@ function _scheduleDisconnectedRecovery() {
                 && !State.ws?._authExpired) {
                 await _recoverDisconnectedMessages(controller.signal);
             }
-        } catch (error) {
-            _showConnectionStatus('Live updates disconnected. Server status unavailable.');
-            if (error.name !== 'AbortError') console.warn('[Recovery] Status check unavailable');
         } finally {
+            // Promise.all can reject while its sibling fetch is still pending.
+            // Retire that read before allowing another recovery cycle.
+            controller.abort();
             clearTimeout(deadline);
             _disconnectedRecoveryTimer = null;
             if (State.currentConvId != null && State.currentView !== 'home'
@@ -243,7 +287,7 @@ function connectWebSocket(convId, _attempt) {
     ws._handshakeTimer = setTimeout(() => {
         if (ws._replaced || State.ws !== ws || ws.readyState !== WebSocket.CONNECTING) return;
         _reportPublicSocket(ws, 'error');
-        _showConnectionStatus('Live connection did not open. Reconnecting…');
+        _showConnectionStatus('Live connection did not open. Reconnecting…', {retry: true});
         // A native CONNECTING socket can take minutes to report failure.
         // Retire it explicitly; its eventual close must not start a second retry.
         ws._replaced = true;
@@ -255,7 +299,7 @@ function connectWebSocket(convId, _attempt) {
                 && State.currentView !== 'home') connectWebSocket(convId, attempt);
         }, Math.min(500 * Math.pow(2, Math.min(attempt - 1, 4)), 8000));
     }, 10000);
-    _showConnectionStatus('Connecting live updates…');
+    _showConnectionStatus('Connecting live updates…', {retry: true});
     _scheduleDisconnectedRecovery();
 
     ws.onopen = () => {
@@ -315,8 +359,25 @@ function connectWebSocket(convId, _attempt) {
         ws._lastActivity = Date.now();
         // An upgrade followed immediately by a drop must retain backoff.
         if (Date.now() - ws._openedAt >= 10000) ws._reconnectAttempt = 0;
-        const data = JSON.parse(event.data);
-        _handleSocketMessage(data);
+        let data;
+        try {
+            data = JSON.parse(event.data);
+        } catch {
+            console.warn('[WS] Ignored a malformed frame');
+            return;
+        }
+        try {
+            _handleSocketMessage(data);
+        } catch (error) {
+            // One renderer failure must not spray an exception for every
+            // following stream chunk. Keep the socket alive and report the
+            // first failure in each window.
+            const now = Date.now();
+            if (!ws._renderErrorAt || now - ws._renderErrorAt > 5000) {
+                ws._renderErrorAt = now;
+                console.error(`[WS] ${data?.type || 'message'} render failed`, error);
+            }
+        }
     };
 
     ws.onerror = (err) => {
@@ -332,17 +393,11 @@ function connectWebSocket(convId, _attempt) {
         if (ws._pingWorker) { ws._pingWorker.terminate(); ws._pingWorker = null; }
         // If this WS was intentionally replaced, don't reconnect
         if (ws._replaced || State.ws !== ws) return;
-        _showConnectionStatus('Live updates disconnected. Reconnecting…');
+        // An HTTP 401 already proved expiry while this socket was reconnecting.
+        if (ws._authExpired) return;
+        _showConnectionStatus('Live updates disconnected. Reconnecting…', {retry: true});
         if (event?.code === 4401) {
-            _showConnectionStatus('Sign-in expired. Reload to sign in; your draft is saved.');
-            ws._authExpired = true;
-            if (_wsReconnectTimer) { clearTimeout(_wsReconnectTimer); _wsReconnectTimer = null; }
-            if (typeof saveComposerDraft === 'function') saveComposerDraft();
-            State.isStreaming = false;
-            document.getElementById('btn-send').disabled = false;
-            removeStreamingMessage();
-            showGenStatus('Sign-in expired. Reload this page to sign in; your draft is saved.', true);
-            showToast('Sign-in expired. Reload this page to continue.', 'warning');
+            _markSocketAuthExpired(ws);
             return;
         }
         // Keep partial content mounted until the replacement socket reconciles it.
@@ -413,9 +468,6 @@ function _renderBrowserTabState() {
     }
     const base = _browserTabBaseTitle();
     const workspaceIcon = State.config?.workspace_favicon || favicon?.dataset.defaultHref;
-    // Keep the tab label stable and reserve transient activity state for the
-    // favicon. Duplicating the same glyph in both places makes background tabs
-    // visually noisy and causes their labels to shift while Loom is working.
     document.title = State.config?.instance ? `${State.config.instance.label} · ${base}` : base;
     let glyph = '';
     let color = '#00ffff';
@@ -425,8 +477,12 @@ function _renderBrowserTabState() {
             color = window.EXOAppearance?.snapshot?.().faviconSpinnerColor || '#94a3b8';
         }
     } else if (_browserTabState === 'permission') {
+        // Parent and subagent approvals share the theme's warning color, so the theme alone sets it.
         glyph = '!';
-        color = '#fbbf24';
+        color = window.EXOAppearance?.snapshot?.().warningColor || '#ffaa00';
+    } else if (_browserTabState === 'subagent_permission') {
+        glyph = '\u2691';
+        color = window.EXOAppearance?.snapshot?.().warningColor || '#ffaa00';
     } else if (_browserTabState === 'done') {
         glyph = '\u2713';
         color = '#4ade80';
@@ -446,7 +502,59 @@ function _renderBrowserTabState() {
 
 document.addEventListener('loom-appearance-change', _renderBrowserTabState);
 
+function _isSubagentPermissionNotice(n) {
+    return !!(n && (n.agentRunId || n.agent_run_id || String(n.runId || '').startsWith('agent:')));
+}
+
+function _hasPendingSubagentPermission() {
+    const hasSubagentPerm = typeof _hasPendingAttentionRequests === 'function' ? _hasPendingAttentionRequests() : false;
+    const subagentsNeedYou = (State.agentRuns || []).some(run => Object.keys(run._permissions || {}).length > 0 || run._permissionPending);
+    const hasSubagentNotif = (typeof _notifications !== 'undefined' ? _notifications : []).some(
+        n => n.type === 'permission' && !n.resolved && _isSubagentPermissionNotice(n)
+    );
+    return hasSubagentPerm || subagentsNeedYou || hasSubagentNotif;
+}
+
+function _hasParentPendingPermission() {
+    const hasParentPerm = !!document.querySelector('.permission-prompt:not(.resolved-allow):not(.resolved-deny)');
+    const hasParentNotif = (typeof _notifications !== 'undefined' ? _notifications : []).some(
+        n => n.type === 'permission' && !n.resolved && !_isSubagentPermissionNotice(n)
+    );
+    return hasParentPerm || hasParentNotif;
+}
+
+function _hasAnyPendingPermission() {
+    return _hasParentPendingPermission() || _hasPendingSubagentPermission();
+}
+
+function syncBrowserTabState() {
+    if (_hasParentPendingPermission()) {
+        setBrowserTabState('permission');
+        return;
+    }
+    if (_hasPendingSubagentPermission()) {
+        setBrowserTabState('subagent_permission');
+        return;
+    }
+    if (_browserTabState === 'permission' || _browserTabState === 'subagent_permission') {
+        const anyActive = (State.agentRuns || []).some(run => ['running', 'queued'].includes(run.status));
+        if (State.isStreaming || anyActive) {
+            setBrowserTabState('looming');
+        } else {
+            setBrowserTabState('idle');
+        }
+    }
+}
+window.syncBrowserTabState = syncBrowserTabState;
+
 function setBrowserTabState(state = 'idle') {
+    if (state === 'looming') {
+        if (_hasParentPendingPermission()) {
+            state = 'permission';
+        } else if (_hasPendingSubagentPermission()) {
+            state = 'subagent_permission';
+        }
+    }
     _browserTabState = state;
     if (_browserTabDoneTimer) {
         clearTimeout(_browserTabDoneTimer);
@@ -469,6 +577,7 @@ function setBrowserTabState(state = 'idle') {
 }
 
 function syncBrowserTabIdentity() {
+    syncBrowserTabState();
     _renderBrowserTabState();
 }
 
@@ -618,15 +727,17 @@ function _syncTerminalLoomCursor(data) {
             && (currentLeaf == null || _sameMessageId(currentLeaf, messageId)
                 || _sameMessageId(currentLeaf, messageParent));
     };
+    const prior = State._cursorSyncPromise;
     // A terminal event belongs to the thread that launched it. In particular,
     // finishing an old branch must not move an empty standalone-thread cursor
-    // that the user created while the terminal event was settling.
-    if (!terminalStillOwnsCursor()) return Promise.resolve(State.loomCursor);
+    // that the user created while the terminal event was settling. Wait for
+    // any in-flight cursor sync (such as stream_start advancing to this draft
+    // before POST /messages returns) before deciding ownership.
+    if (!prior && !terminalStillOwnsCursor()) return Promise.resolve(State.loomCursor);
     // A queued continuation is a descendant already selected by this page.
     // Completion/cancellation of its ancestor must never move that cursor
     // backwards. Only settle a terminal that directly extends the selected
     // leaf or is already the selected leaf.
-    const prior = State._cursorSyncPromise;
     const sync = (async () => {
         try { if (prior) await prior; } catch {}
         if (!_sameConvId(convId, State.currentConvId)) return null;
@@ -667,7 +778,16 @@ function _settleTerminalStream(data, { clearParallel = false, reload = false } =
                 // processed. Once this terminal still owns the following
                 // pointer, that shell is never a legitimate active surface.
                 removeStreamingMessage();
+                const landedId = data?.message?.id ?? data?.draft_msg_id ?? null;
+                const landedParentId = data?.message?.parent_id ?? data?.parent_id ?? null;
+                const missingParent = landedId != null
+                    && landedParentId != null
+                    && State.currentView === 'chat'
+                    && (State.messages || []).some(m => _sameMessageId(m.id, landedId))
+                    && !(State.messages || []).some(m => _sameMessageId(m.id, landedParentId));
                 if (reload) loadMessages(State.currentConvId);
+                else if (missingParent) loadMessages(State.currentConvId, { preserveView: true });
+                else _restoreMissingMessageRows();
             }
             if (State._terminalSettlementPromise === settlement) {
                 State._terminalSettlementPromise = null;
@@ -737,7 +857,9 @@ function _probeWSOnResume(source) {
     }
     // Socket looks fresh. A light resync covers anything we missed while blurred.
     if (!State.isStreaming && !document.querySelector('.edit-message-input')) {
-        loadMessages(State.currentConvId);
+        // A resumed tab keeps the reader where they were instead of destroying
+        // paged rows and landing at the top of the fetched window.
+        loadMessages(State.currentConvId, {preserveView: true});
     }
 }
 
@@ -751,6 +873,62 @@ window.addEventListener('pageshow', (e) => {
     _probeWSOnResume(e.persisted ? 'pageshow(bfcache)' : 'pageshow');
 });
 
+// `fresh` is the newest window of the cursor's branch. Messages held before
+// its first row are that row's ancestors, because the held list is one
+// contiguous root-to-leaf path, so they are kept and only the tail is
+// replaced. Without that overlap (a large gap or an unrelated branch) the
+// held history is dropped and the reader starts again from the fresh window.
+// Set when the last merge dropped held history; rows rendered from it cannot
+// be reconciled in place, so the caller re-renders the window.
+let _branchWindowWasReset = false;
+
+function _mergeBranchWindow(fresh, truncated, held) {
+    const firstRenderedId = held[VIRTUAL_SCROLL.renderedStart]?.id;
+    const overlap = fresh.length && truncated
+        ? held.findIndex(message => !message.queued && _sameMessageId(message.id, fresh[0].id))
+        : -1;
+    if (overlap >= 0) {
+        State.messages = held.slice(0, overlap).concat(fresh);
+        _branchWindowWasReset = false;
+    } else {
+        _branchWindowWasReset = truncated
+            && held.some(message => !message.queued && !fresh.some(row => _sameMessageId(row.id, message.id)));
+        State.messages = fresh;
+        State.branchHasOlder = truncated;
+    }
+    State.branchTail = VIRTUAL_SCROLL.reloadTail;
+    const kept = firstRenderedId == null ? -1
+        : State.messages.findIndex(message => _sameMessageId(message.id, firstRenderedId));
+    VIRTUAL_SCROLL.renderedStart = kept >= 0 ? kept
+        : Math.max(0, State.messages.length - VIRTUAL_SCROLL.initialCount);
+}
+
+// A reload refreshes only the newest window, so a change to an older held
+// message is fetched on its own: the branch ending at it, one row long.
+async function _refreshHeldMessage(messageId) {
+    const convId = State.currentConvId;
+    const index = State.messages.findIndex(message => _sameMessageId(message.id, messageId));
+    if (index < 0) return;
+    if (index >= State.messages.length - VIRTUAL_SCROLL.reloadTail) {
+        loadMessages(convId);
+        return;
+    }
+    try {
+        const payload = await API.get(`/api/conversations/${convId}/branch/${messageId}?tail=1&meta=1`);
+        const fresh = (payload.messages || [])[0];
+        if (!fresh || !_sameConvId(State.currentConvId, convId)) return;
+        const current = State.messages.findIndex(message => _sameMessageId(message.id, messageId));
+        if (current < 0) return;
+        State.messages[current] = fresh;
+        const row = document.querySelector(`.message[data-msg-id="${fresh.id}"]`);
+        if (row && row !== streamingDiv && !row.querySelector('.edit-message-input')) {
+            row.replaceWith(createMessageElement(fresh));
+        }
+    } catch (err) {
+        console.error('Failed to refresh a changed message', err);
+    }
+}
+
 async function _fetchCursorBranchMessages(convId, {signal, includeTree = true} = {}) {
     const read = signal ? async url => {
         const response = await fetch(url, {signal, cache: 'no-store'});
@@ -763,11 +941,13 @@ async function _fetchCursorBranchMessages(convId, {signal, includeTree = true} =
         navigationEpoch: typeof _workspaceNavigationEpoch === 'undefined' ? 0 : _workspaceNavigationEpoch,
     };
     const previousCursor = JSON.stringify(State.loomCursor);
+    const terminalSeqAtStart = State._terminalEventSeq || 0;
     const [treeData, cursor] = await Promise.all([
         includeTree ? read(`/api/conversations/${convId}/tree`) : Promise.resolve(State.treeData),
         read(`/api/conversations/${convId}/cursor/${encodeURIComponent(_loomClientInstanceId)}`),
     ]);
-    if (!_sendOwnerIsCurrent(owner) || JSON.stringify(State.loomCursor) !== previousCursor) {
+    if (!_sendOwnerIsCurrent(owner) || JSON.stringify(State.loomCursor) !== previousCursor
+        || (State._terminalEventSeq || 0) !== terminalSeqAtStart) {
         return false;
     }
     _storeLoomCursor(cursor);
@@ -782,18 +962,24 @@ async function _fetchCursorBranchMessages(convId, {signal, includeTree = true} =
     const leaf = includeTree ? treeData.find(item => _sameMessageId(item.id, cursor.leaf_message_id))
         : {id: cursor.leaf_message_id};
     if (leaf) {
-        const branchMessages = await read(`/api/conversations/${convId}/branch/${leaf.id}`);
+        // Reloads and reconnects fetch only the newest window and merge it
+        // into the history this page already holds.
+        const payload = await read(
+            `/api/conversations/${convId}/branch/${leaf.id}?tail=${VIRTUAL_SCROLL.reloadTail}&meta=1`);
         if (!_sendOwnerIsCurrent(owner)
+            || (State._terminalEventSeq || 0) !== terminalSeqAtStart
             || `${State.loomCursor?.cursor_id}:${State.loomCursor?.revision}:${State.loomCursor?.leaf_message_id ?? ''}` !== cursorAtStart) {
             return false;
         }
-        State.messages = branchMessages;
+        _mergeBranchWindow(payload.messages || [], !!payload.truncated,
+            _sameConvId(convId, State.currentConvId) ? State.messages : []);
         rememberConversationLeaf(convId, leaf.id);
     } else {
         throw new Error('The server cursor points to a message missing from this conversation tree');
     }
     await _refreshQueuedGeneration(convId, cursorAtStart, read);
     if (!_sendOwnerIsCurrent(owner)
+        || (State._terminalEventSeq || 0) !== terminalSeqAtStart
         || `${State.loomCursor?.cursor_id}:${State.loomCursor?.revision}:${State.loomCursor?.leaf_message_id ?? ''}` !== cursorAtStart) return false;
     _mergeLiveStreamDraftIntoState();
     return true;
@@ -958,15 +1144,19 @@ function _reconcileMessageRows(previous) {
     const visible = State.messages.slice(Math.min(VIRTUAL_SCROLL.renderedStart || 0, State.messages.length));
     if (State.isStreaming && streamingDiv?.isConnected && _pendingLaunch
         && State._followingDraftMsgId == null && !streamingDiv.dataset.msgId) {
-        const candidates = visible.filter(message => message.role === 'assistant'
-            && _sameMessageId(message.parent_id, _pendingLaunch.parentId)
-            && message.loom_thread_id === _pendingLaunch.threadId
-            && message.loom_thread_id === State.loomCursor?.thread_id);
-        // The cursor chain supplies one exact child for this pending launch.
+        // The pending launch names the parent. Prefer the child on its thread; when a
+        // fork left several children, the newest is the turn this shell is streaming.
         // Bind the existing shell before row reconciliation can insert it twice.
-        if (candidates.length === 1) {
-            State._followingDraftMsgId = candidates[0].id;
-            streamingDiv.dataset.msgId = candidates[0].id;
+        const siblings = visible.filter(message => message.role === 'assistant'
+            && _sameMessageId(message.parent_id, _pendingLaunch.parentId));
+        const sameThread = siblings.filter(message => message.loom_thread_id === _pendingLaunch.threadId);
+        const candidates = sameThread.length ? sameThread : siblings;
+        const pick = candidates.length === 1 ? candidates[0]
+            : candidates.length > 1 ? candidates.reduce((a, b) => (Number(b.id) > Number(a.id) ? b : a))
+            : null;
+        if (pick && _pendingLaunch.parentId != null) {
+            State._followingDraftMsgId = pick.id;
+            streamingDiv.dataset.msgId = pick.id;
         }
     }
     const ids = new Set(visible.map(message => String(message.id)));
@@ -974,22 +1164,52 @@ function _reconcileMessageRows(previous) {
         if (!ids.has(row.dataset.msgId) && row !== streamingDiv
             && !row.querySelector('.edit-message-input')) row.remove();
     }
-    for (const message of visible) {
-        const row = container.querySelector(`.message[data-msg-id="${message.id}"]`);
-        if ((row && row === streamingDiv) || row?.querySelector('.edit-message-input')) continue;
+    // Walk newest-first so a missing row is inserted before its successor's
+    // row, not appended after it. Landed rows lost mid-thread keep their order.
+    let anchor = streamingDiv?.isConnected ? streamingDiv : null;
+    for (let index = visible.length - 1; index >= 0; index--) {
+        const message = visible[index];
+        let row = container.querySelector(`.message[data-msg-id="${message.id}"]`);
+        if ((row && row === streamingDiv) || row?.querySelector('.edit-message-input')) {
+            anchor = row;
+            continue;
+        }
         if (!row || old.get(String(message.id)) !== _rowSig(message)) {
             const replacement = createMessageElement(message);
             if (row) row.replaceWith(replacement);
-            else container.insertBefore(replacement, streamingDiv?.isConnected ? streamingDiv : null);
-        } else if (row && message.queued) {
+            else container.insertBefore(replacement, anchor?.parentNode === container ? anchor : null);
+            row = replacement;
+        } else if (message.queued) {
             _syncQueuedMessagePresentation(row, message);
         }
+        anchor = row;
     }
     if (State.messages.length) container.querySelector('.empty-loom-hint')?.remove();
     scroller.scrollTop = atBottom ? scroller.scrollHeight : top;
 }
 
-async function loadMessages(convId, { preserveView = false, signal, refreshTreeAfter = true } = {}) {
+// State.messages is the render authority; rows are derived from it. A landed
+// row removed by a stream/reconnect path (snapshot rebuild retiring the draft
+// row, a settled shell removal) must come back on the next resync. Comparing
+// State.messages with itself alone would leave it missing until a hard reload.
+function _restoreMissingMessageRows() {
+    if (State.isStreaming || State.currentView !== 'chat') return false;
+    const container = document.getElementById('messages');
+    if (!container) return false;
+    const start = Math.min(VIRTUAL_SCROLL.renderedStart || 0, State.messages.length);
+    // An empty draft shell is retired on purpose by removeStreamingMessage.
+    const landed = message => message.role !== 'assistant' || message.content?.trim()
+        || (Array.isArray(message.content_blocks) ? message.content_blocks.length : message.content_blocks)
+        || message.turn_lifecycle_state;
+    const missing = State.messages.slice(start).some(message => landed(message)
+        && !container.querySelector(`.message[data-msg-id="${message.id}"]`));
+    if (!missing) return false;
+    _reconcileMessageRows(State.messages.map(message => ({ ...message })));
+    return true;
+}
+
+async function loadMessages(convId, { preserveView = false, signal, refreshTreeAfter = true,
+                                throwOnError = false, forceBottom = false } = {}) {
     try {
         // NOTE: compactify banner is NOT cleared here — it's cleared in
         // loadConversation() when switching conversations, not on message reload
@@ -1003,6 +1223,7 @@ async function loadMessages(convId, { preserveView = false, signal, refreshTreeA
         // queued item is reconciled in place by _refreshQueuedGeneration.
         const _msgSig = m => JSON.stringify({ ...m, queue_status: undefined });
         const prevIdSig = State.messages.map(_msgSig).join(',');
+        _branchWindowWasReset = false;
         if (await _fetchCursorBranchMessages(convId, {signal, includeTree: refreshTreeAfter}) === false) return false;
         // Cheap change detection: if the message id list is identical to what
         // we already rendered, skip the container.innerHTML='' + full rebuild.
@@ -1017,10 +1238,11 @@ async function loadMessages(convId, { preserveView = false, signal, refreshTreeA
             // Recover a missing stream independently of the surrounding DOM.
             if (State.isStreaming && !_isActuallyStreaming()
                 && State._streamIsOurBranch !== false) _requestSnapshotIfStreaming();
+            _restoreMissingMessageRows();
             if (refreshTreeAfter && typeof refreshTree === 'function') refreshTree();
             return true;
         }
-        if (preserveView) {
+        if (preserveView && !_branchWindowWasReset) {
             _reconcileMessageRows(previous);
             if (refreshTreeAfter && typeof refreshTree === 'function') refreshTree();
             return true;
@@ -1036,12 +1258,15 @@ async function loadMessages(convId, { preserveView = false, signal, refreshTreeA
                 _requestSnapshotIfStreaming();
             }
         }
-        scrollToBottom();
+        scrollToBottom(forceBottom);
         if (State.messages.length > prevCount && prevCount > 0 && !State.isStreaming) {
             showToast('Response loaded');
         }
         return true;
     } catch (err) {
+        // HTTP recovery owns a scoped connection notice. Let it distinguish a
+        // failed history read from a successful read without a terminal reply.
+        if (throwOnError) throw err;
         console.error('loadMessages failed:', err);
         return false;
     }
@@ -1053,14 +1278,20 @@ async function _recoverIdleMessages({ requireTerminal = false, transportIndepend
     const convId = State.currentConvId;
     const socket = State.ws;
     const runId = State._followingGenId;
+    const liveStreamSeqAtStart = State._liveStreamEventSeq || 0;
+    const terminalSeqAtStart = State._terminalEventSeq || 0;
     const owner = {
         convId, conversationSeq: _conversationLoadRequestSeq,
         branchSeq: State._branchSwitchSeq || 0,
         navigationEpoch: typeof _workspaceNavigationEpoch === 'undefined' ? 0 : _workspaceNavigationEpoch,
     };
-    if (!await loadMessages(convId, { preserveView: true, signal, refreshTreeAfter: !transportIndependent })
+    if (!await loadMessages(convId, { preserveView: true, signal, refreshTreeAfter: !transportIndependent,
+            throwOnError: transportIndependent })
         || !_sendOwnerIsCurrent(owner) || (!transportIndependent && State.ws !== socket)
-        || State._followingGenId !== runId) return;
+        || State._followingGenId !== runId
+        || State._terminalSettlementPromise
+        || (State._liveStreamEventSeq || 0) !== liveStreamSeqAtStart
+        || (State._terminalEventSeq || 0) !== terminalSeqAtStart) return;
     const draftId = State._followingDraftMsgId;
     const saved = State.messages.find(message => draftId != null
         ? _sameMessageId(message.id, draftId)
@@ -1080,8 +1311,35 @@ async function _recoverIdleMessages({ requireTerminal = false, transportIndepend
     }
     else removeStreamingMessage();
     _clearTerminalStreamState({ clearParallel: true });
+    _restoreMissingMessageRows();
     hideGenStatus();
     _showLaunchRecoveryNotice();
+    return true;
+}
+
+function _setLoomingPhaseStatus(text = '') {
+    const phase = streamingDiv?.isConnected ? streamingDiv.querySelector('.looming-phase') : null;
+    if (!phase) return false;
+    const label = phase.querySelector('.looming-text');
+    const ellipsis = phase.querySelector('.looming-ellipsis');
+    if (!label) return false;
+    const raw = String(text || '').trim();
+    const isDefault = !raw || raw === 'Looming...' || raw === 'Looming…' || raw === 'Looming';
+    if (isDefault) {
+        label.textContent = 'Looming';
+        ellipsis?.classList.remove('hidden');
+        phase.classList.remove('has-status');
+        phase.setAttribute('aria-label', 'Looming');
+        phase.removeAttribute('title');
+        return true;
+    }
+    const hasEllipsis = /(?:\.\.\.|…)$/.test(raw);
+    const body = raw.replace(/(?:\.\.\.|…)+$/, '').trim();
+    label.textContent = body || 'Looming';
+    ellipsis?.classList.toggle('hidden', !hasEllipsis);
+    phase.classList.add('has-status');
+    phase.setAttribute('aria-label', raw);
+    phase.title = raw;
     return true;
 }
 
@@ -1100,6 +1358,12 @@ function showGenStatus(text, reconnecting = false) {
         // here instead of creating a second spinner in the footer.
         waitingText.dataset.statusText = text;
         waitingText.textContent = text;
+        inline?.classList.add('hidden');
+        _pendingTurnStatus = null;
+    } else if (_setLoomingPhaseStatus(text)) {
+        // After provider output starts, mutate the Looming label in place
+        // instead of rendering a separate status row above the footer.
+        if (inlineText) inlineText.textContent = text;
         inline?.classList.add('hidden');
         _pendingTurnStatus = null;
     } else if (inline && inlineText) {
@@ -1144,7 +1408,13 @@ function showGenStatus(text, reconnecting = false) {
 
 function hideGenStatus() {
     _pendingTurnStatus = null;
-    streamingDiv?.querySelector('.turn-lifecycle-status')?.classList.add('hidden');
+    _setLoomingPhaseStatus('');
+    const inline = streamingDiv?.querySelector('.turn-lifecycle-status');
+    if (inline) {
+        inline.classList.add('hidden');
+        const inlineText = inline.querySelector('.turn-lifecycle-text');
+        if (inlineText) inlineText.textContent = '';
+    }
 }
 
 function showRetryBar(errorMsg) {
@@ -1433,6 +1703,10 @@ function handleWSMessage(data) {
         _handleAgentEvent(data);
         return;
     }
+    if (data?.type === 'swarm_updated' || data?.type === 'swarm_deleted') {
+        if (typeof handleSwarmWSUpdate === 'function') handleSwarmWSUpdate(data);
+        return;
+    }
     if (['stream_end', 'generation_terminal', 'cancelled', 'interrupted', 'error'].includes(data.type)
         && data.conv_id != null && _canonicalClientRunId(data)) {
         _recentTerminalRuns.set(_terminalRunKey(data.conv_id, _canonicalClientRunId(data)),
@@ -1442,6 +1716,18 @@ function handleWSMessage(data) {
         }
     }
     if (_queueStreamEventDuringReconstruct(data)) return;
+    if (['generation_preparing', 'stream_start', 'stream_chunk', 'thinking_chunk',
+        'tool_start', 'tool_result', 'stream_end', 'generation_terminal',
+        'cancelled', 'interrupted', 'error'].includes(data.type)
+        && _sameConvId(data.conv_id ?? State.currentConvId, State.currentConvId)
+        && (data.gen_id == null || State._followingGenId == null
+            || String(data.gen_id) === String(State._followingGenId))) {
+        State._liveStreamEventSeq = (State._liveStreamEventSeq || 0) + 1;
+        if (['stream_end', 'generation_terminal', 'cancelled', 'interrupted', 'error'].includes(data.type)
+            && _canonicalClientRunId(data)) {
+            State._terminalEventSeq = (State._terminalEventSeq || 0) + 1;
+        }
+    }
     if (_ACTIVITY_EVENT_TYPES.has(data.type) && _isOurBranch(data)) _removeStreamWaiting();
     switch (data.type) {
         case 'chat_item': {
@@ -1477,9 +1763,22 @@ function handleWSMessage(data) {
                 && !_dismissedPermissionNoticeIds.has(String(data.request_id))) {
                 _notifications.unshift({type: 'permission-notice', requestId: data.request_id,
                     convId: data.conv_id, messageId: data.message_id, time: new Date()});
+                // A child started after load is not subscribed yet, so its approval never
+                // reaches the Agents pill. A run-list refresh subscribes it and replays the request.
+                if (typeof refreshAgentRuns === 'function') void refreshAgentRuns();
             }
             _renderNotifBell();
             if (!document.getElementById('notif-dropdown')?.classList.contains('hidden')) _renderNotifDropdown();
+            break;
+        }
+        case 'permission_run': {
+            // Sent only to pages that may recover this run's approval. A page that does not follow that
+            // reply, such as one opened mid-stream, subscribes so the pending request replays inline.
+            const askingRun = String(data.run_id || '');
+            if (askingRun.startsWith('gen:') && _sameConvId(data.conv_id, State.currentConvId)
+                && !_subscribedRunIds.has(askingRun) && State.ws?.readyState === WebSocket.OPEN) {
+                State.ws.send(JSON.stringify({action: 'subscribe_run', run_id: askingRun}));
+            }
             break;
         }
         case 'generation_terminal': {
@@ -1558,7 +1857,7 @@ function handleWSMessage(data) {
 
         case 'compact_boundary':
             if (!_isOurBranch(data)) break;
-            // Claude Code compactified its context — forked into a new branch.
+            // Every harness inserts a boundary above the owned reply.
             // When streaming, we CAN'T call switchToBranch — it rebuilds the
             // DOM and detaches the streamingDiv, so the incoming stream chunks
             // pile into an orphan div. Instead, splice the marker into State
@@ -1566,19 +1865,26 @@ function handleWSMessage(data) {
             // order matches the tree (parent → [compact marker] → draft).
             State._compactedThisGen = true;
             State._compactData = data;
-            showGenStatus('Context compactified — continuing generation...');
+            if (State.isStreaming) showGenStatus('Context compacted — continuing generation...');
             if (data.marker_id) {
+                if (State.messages.some(m => _sameMessageId(m.id, data.marker_id))) break;
                 const trigger = data.trigger || 'auto';
                 const preTokens = data.pre_tokens;
                 const tokenInfo = preTokens ? ` — ${preTokens.toLocaleString()} tokens before` : '';
-                const markerContent = `[CC context compactified (${trigger})${tokenInfo}]`;
+                // Harness-invariant markers carry their own text (Goose, Codex,
+                // local guard); Claude's historical shape is rebuilt when the
+                // server does not supply one.
+                const markerContent = data.text
+                    || `[CC context compactified (${trigger})${tokenInfo}]`;
                 // Find the draft (streaming) message — it should be the active leaf.
-                const draftMsg = State.messages.find(m => m.role === 'assistant' && !m.content?.trim());
+                const draftId = Object.prototype.hasOwnProperty.call(data, 'draft_msg_id')
+                    ? data.draft_msg_id : State._followingDraftMsgId ?? streamingDiv?.dataset.msgId;
+                const draftMsg = State.messages.find(m => _sameMessageId(m.id, draftId));
                 const markerMsg = {
                     id: data.marker_id,
                     role: 'system',
                     content: markerContent,
-                    parent_id: draftMsg ? draftMsg.parent_id : null,
+                    parent_id: data.parent_id ?? (draftMsg ? draftMsg.parent_id : null),
                 };
                 // Re-parent the draft under the marker in local state so ordering is stable.
                 if (draftMsg) draftMsg.parent_id = data.marker_id;
@@ -1599,7 +1905,10 @@ function handleWSMessage(data) {
                 // exists and is attached, else just append to messages container.
                 const container = document.getElementById('messages');
                 const markerEl = createMessageElement(markerMsg);
-                if (streamingDiv && streamingDiv.parentNode === container) {
+                const anchorEl = draftMsg && container?.querySelector(`.message[data-msg-id="${draftMsg.id}"]`);
+                if (anchorEl) {
+                    container.insertBefore(markerEl, anchorEl);
+                } else if (draftMsg && streamingDiv && streamingDiv.parentNode === container) {
                     container.insertBefore(markerEl, streamingDiv);
                 } else if (container) {
                     container.appendChild(markerEl);
@@ -1970,7 +2279,7 @@ function handleWSMessage(data) {
                 tokEl.dataset.hasUsage = '1';  // stop timer from overwriting with chunk count
             }
             if (State._streamIsOurBranch && data.finish_reason === 'length') {
-                showToast('Response reached its generation ceiling; world changes were not committed.', 'warning');
+                showToast('Response reached its generation ceiling and may be incomplete. Increase the ceiling or turn Thinking off.', 'warning');
             }
             // If output tokens registered, work is happening — drop the
             // pre-first-token indicator even if no chunks/tools fired yet.
@@ -2049,7 +2358,7 @@ function handleWSMessage(data) {
             // Metadata-only notification. Refetch only when this page already
             // renders the changed message; never navigate to another branch.
             if ((State.messages || []).some(m => _sameMessageId(m.id, data.message_id))) {
-                loadMessages(State.currentConvId);
+                _refreshHeldMessage(data.message_id);
             }
             break;
 
@@ -2057,6 +2366,7 @@ function handleWSMessage(data) {
             resolvePermissionPrompt(data.request_id, data.allowed, data.feedback || '', data.decision_source);
             resolvePermissionNotification(data.request_id, data.allowed, data.feedback || '', data.decision_source);
             if (State.isStreaming) setBrowserTabState('looming');
+            syncBrowserTabState();
             break;
 
         case 'cc_debug_event':
@@ -2272,6 +2582,13 @@ function handleWSMessage(data) {
             }
             setBrowserTabState('done');
             refreshTree();
+            // This branch's leaf just moved: re-read the pre-send continuity
+            // notice for the next turn instead of leaving the previous one up.
+            if (typeof invalidateContinuityHint === 'function') invalidateContinuityHint();
+            if (typeof refreshContinuityHint === 'function' && State.currentConv) {
+                const continuityModel = document.getElementById('cc-model-inline');
+                void refreshContinuityHint(State.currentConv, continuityModel ? continuityModel.value : '');
+            }
             if (queuedAfterThisDraft) {
                 _clearTerminalStreamState({ clearParallel: allDone });
             } else {
@@ -2575,11 +2892,17 @@ function handleWSMessage(data) {
                 break;
             }
             if (State.isStreaming || (State.ws && State.ws._needsSync) || wasReconstructing) {
-                _recoverIdleMessages();
+                // A fresh HTTP launch sets _pendingLaunch before WS events arrive; an
+                // earlier request_snapshot (e.g. from switchToBranch) can return a stale
+                // generation_idle on the open socket and must only retire it once a
+                // terminal reply is actually persisted.
+                const requireTerminal = !!_pendingLaunch && !(State.ws && State.ws._needsSync);
+                _recoverIdleMessages({ requireTerminal });
             }
             if (State.ws) State.ws._needsSync = false;
             if (_browserTabState === 'looming' || _browserTabState === 'permission') {
                 setBrowserTabState('idle');
+                syncBrowserTabState();
             }
             break;
 
@@ -2590,6 +2913,7 @@ function handleWSMessage(data) {
 }
 
 function updateContextInfo(data) {
+    State._lastContextInfo = data;
     let banner = document.getElementById('compactify-banner');
     if (data.was_compactified) {
         if (!banner) {
@@ -2678,6 +3002,13 @@ function _snapshotShouldReplaceLiveStream(snap) {
  */
 function _reconstructFromSnapshot(snap) {
     _syncLiveDraftFromSnapshot(snap);
+    // A reload can render the persisted draft (empty OR already holding partial
+    // text/blocks) before its live snapshot arrives. That row and the stream
+    // are the same message, so retire every matching DOM row before rebuilding
+    // the streaming card — otherwise completion leaves a duplicate row.
+    if (snap.draft_msg_id != null) {
+        document.querySelectorAll(`.message[data-msg-id="${snap.draft_msg_id}"]`).forEach(el => el.remove());
+    }
     removeStreamingMessage();
     appendStreamingMessage(snap.cc_model, snap.model_attestation, snap.draft_msg_id);
     if (!streamingDiv) return;
@@ -2760,7 +3091,8 @@ function _reconstructFromSnapshot(snap) {
     // streaming div — but ONLY for the current conversation. Without this
     // filter, a page reload that replays every globally-pending perm inlines
     // prompts from other loom conversations into this branch's stream.
-    for (const n of _notifications) {
+    for (let _ni = _notifications.length - 1; _ni >= 0; _ni--) {
+        const n = _notifications[_ni];
         if (n.type !== 'permission' || n.resolved) continue;
         if (n.convId && !_sameConvId(n.convId, State.currentConvId)) continue;
         showPermissionPrompt({
@@ -2779,7 +3111,10 @@ function _reconstructFromSnapshot(snap) {
         });
     }
 
-    showGenStatus('Reconnected — streaming in progress', true);
+    const hasOutput = snap.time_to_first_token_ms != null || blocks.length > 0 || !!snap.full_text;
+    if (hasOutput) _removeStreamWaiting();
+    showGenStatus(!hasOutput && snap.status_text
+        ? snap.status_text : 'Reconnected — streaming in progress', true);
     scrollToBottom();
     console.log('[WS] Reconstructed streaming UI from snapshot:', blocks.length, 'blocks,', (snap.full_text || '').length, 'chars');
 }
@@ -2833,6 +3168,32 @@ function _integrateSentMessageDuringLiveStart(message) {
             createMessageElement(message),
             streamingDiv,
         );
+    }
+    return true;
+}
+
+function _integrateSentMessageWithLandedReply(message) {
+    if (!message || message.id == null) return false;
+    const childIndex = (State.messages || []).findIndex(existing =>
+        _sameMessageId(existing.parent_id, message.id)
+    );
+    if (childIndex < 0) return false;
+    const child = State.messages[childIndex];
+    const existingIndex = State.messages.findIndex(existing =>
+        _sameMessageId(existing.id, message.id)
+    );
+    if (existingIndex >= 0) {
+        Object.assign(State.messages[existingIndex], message);
+    } else {
+        State.messages.splice(childIndex, 0, message);
+    }
+    const container = document.getElementById('messages');
+    if (container && !container.querySelector(`.message[data-msg-id="${message.id}"]`)) {
+        const childEl = container.querySelector(`.message[data-msg-id="${child.id}"]`);
+        container.querySelector('.empty-loom-hint')?.remove();
+        if (childEl?.parentNode === container) {
+            container.insertBefore(createMessageElement(message), childEl);
+        }
     }
     return true;
 }
@@ -2933,6 +3294,7 @@ async function sendMessage() {
     const queueAtStart = _queuedGeneration;
     let sendCursor = sendCursorAtStart;
     let isNewRootThread = isNewConversationThread(sendConvId);
+    let composerCleared = false;
     _sendInFlight = true;
     _submittedSendOwner = sendOwner;
     try {
@@ -3060,6 +3422,17 @@ async function sendMessage() {
             fingerprint: sendFingerprint,
             msgData: { ...msgData },
         };
+        // Commit the composer clear to this submission before awaiting the
+        // server. A slow POST must not leave the sent text in the box; text
+        // typed after this point is preserved, and the catch restores it if
+        // the send fails.
+        if (input.value === originalInputValue) {
+            input.value = '';
+            composerCleared = true;
+            if (sendComposerKey) sessionStorage.removeItem(sendComposerKey);
+            saveComposerDraft(sendConvId, sendCursorAtStart);
+            autoResizeTextarea();
+        }
         const msg = await API.post(`/api/conversations/${sendConvId}/messages`, msgData);
         _pendingSendRequest = null;
         const firstRunId = msg.generation_ids?.length ? `gen:${msg.generation_ids[0]}` : null;
@@ -3087,14 +3460,9 @@ async function sendMessage() {
         // the old conversation's message into the new viewport.
         if (!_sendOwnerIsCurrent(sendOwner)) return;
 
-        // Preserve any text typed while the network request was in flight.
-        if (input.value === originalInputValue) {
-            input.value = '';
-            if (sendComposerKey) sessionStorage.removeItem(sendComposerKey);
-            saveComposerDraft(sendConvId, State.loomCursor);
-        } else {
-            saveComposerDraft(sendConvId, State.loomCursor);
-        }
+        // The composer was cleared when the request was dispatched. Persist
+        // whatever is there now (empty, or text typed while it was in flight).
+        saveComposerDraft(sendConvId, State.loomCursor);
         autoResizeTextarea();
         clearPendingImages();
         clearPendingReply();
@@ -3103,6 +3471,10 @@ async function sendMessage() {
             // Reconcile canonical order without inventing a second loading
             // phase. Do not navigate a tab that moved to another thread while
             // its POST was outstanding.
+            if (!isFromTree && State.currentView === 'chat'
+                && State.loomCursor?.thread_id === msg.loom_thread_id) {
+                _integrateSentMessageWithLandedReply(msg);
+            }
             if (State._cursorSyncPromise) await State._cursorSyncPromise;
             if (_sendOwnerIsCurrent(sendOwner)
                 && State.loomCursor?.thread_id === msg.loom_thread_id) {
@@ -3114,7 +3486,7 @@ async function sendMessage() {
                     State._skipLoadOnChat = true;
                     switchView('chat');
                 } else {
-                    await loadMessages(sendConvId);
+                    await loadMessages(sendConvId, { preserveView: true });
                 }
             }
             return;
@@ -3206,6 +3578,12 @@ async function sendMessage() {
         // retry under this idempotency key. Network/transport failures retain
         // the exact request because the server may already have committed it.
         if (err?.status) _pendingSendRequest = null;
+        if (composerCleared && _sendOwnerIsCurrent(sendOwner) && !input.value
+            && originalInputValue) {
+            input.value = originalInputValue;
+            autoResizeTextarea();
+            saveComposerDraft(sendConvId, sendCursorAtStart);
+        }
         showToast(err.detail || err.message || 'Failed to send message', 'error');
     } finally {
         _sendInFlight = false;
@@ -3321,7 +3699,7 @@ async function editQueuedMessage(msg) {
         const current = _currentQueueMessage(msg);
         const newContent = document.createElement('div');
         newContent.className = 'message-content';
-        newContent.innerHTML = formatContent(current.content);
+        newContent.innerHTML = formatContent(current.content, { allowHtml: current.role !== 'user' });
         textarea.replaceWith(newContent);
         btnRow.remove();
         _syncQueuedMessagePresentation(msgEl, current);
@@ -3386,9 +3764,9 @@ async function regenerateMessage(msgId) {
 
 // ── Cancel Generation ──
 
-function _stopGeneration(disposition) {
-    if (!State.ws || State.ws.readyState !== WebSocket.OPEN) {
-        showToast('Reconnecting before this turn can be stopped', 'error');
+function _stopGeneration(disposition, ev = null) {
+    if (ev?.type === 'click' && (Date.now() - (window._lastPermissionUiDismissAt || 0)) < 500) {
+        ev.preventDefault?.();
         return;
     }
     const action = disposition === 'interrupt' ? 'interrupt' : 'cancel';
@@ -3401,10 +3779,19 @@ function _stopGeneration(disposition) {
         showToast('This turn is no longer active', 'error');
         return;
     }
+    const socketOpen = State.ws && State.ws.readyState === WebSocket.OPEN;
+    if (!socketOpen && State.ws?._authExpired) {
+        showToast('Sign in again before this turn can be stopped', 'error');
+        return;
+    }
     showGenStatus(action === 'interrupt' ? 'Interrupting turn…' : 'Cancelling turn…');
     document.querySelectorAll('.cancel-draft-btn, .interrupt-draft-btn').forEach(button => {
         button.disabled = true;
     });
+    if (!socketOpen) {
+        _stopGenerationOverHttp(msg);
+        return;
+    }
     State.ws.send(JSON.stringify(msg));
     // If not actively streaming (e.g. viewing a draft), reload after a short
     // delay to pick up the server-side cleanup (draft deletion)
@@ -3413,12 +3800,43 @@ function _stopGeneration(disposition) {
     }
 }
 
+// Mobile sockets drop while the provider keeps running. The server accepts the
+// same exact-run selector over HTTP; a run that already ended answers
+// not_active, so a retry can never reach a newer turn.
+async function _stopGenerationOverHttp(msg) {
+    const convId = State.currentConvId;
+    const enableStopButtons = () => document.querySelectorAll('.cancel-draft-btn, .interrupt-draft-btn')
+        .forEach(button => { button.disabled = false; });
+    try {
+        const result = await API.post(`/api/conversations/${convId}/stop`, msg);
+        if (!_sameConvId(State.currentConvId, convId)) return;
+        if (result.status === 'stopping') {
+            showGenStatus('Stop sent. Waiting for the provider to exit…');
+        }
+        // The terminal event went to sockets that may not exist; settle from
+        // saved state exactly like any other disconnected completion.
+        await _recoverDisconnectedMessages(new AbortController().signal);
+        // Nothing was stopped (already ended, or a different run now owns the
+        // page): never leave a dead control behind a still-visible turn.
+        if (result.status === 'not_active' && State.isStreaming) enableStopButtons();
+    } catch (error) {
+        if (error?.status === 401) {
+            _markSocketAuthExpired(State.ws);
+            return;
+        }
+        enableStopButtons();
+        showToast('Stop could not be delivered. Try again when the connection returns.', 'error');
+    }
+}
+
 function cancelGeneration() {
-    _stopGeneration('cancel');
+    const ev = arguments[0] || (typeof window !== 'undefined' ? window.event : null);
+    _stopGeneration('cancel', ev);
 }
 
 function interruptGeneration() {
-    _stopGeneration('interrupt');
+    const ev = arguments[0] || (typeof window !== 'undefined' ? window.event : null);
+    _stopGeneration('interrupt', ev);
 }
 
 // ── Notification bell and parallel-branch activity: see /static/chat/notifications.js ──
@@ -3428,8 +3846,12 @@ function interruptGeneration() {
 const VIRTUAL_SCROLL = {
     initialCount: 15,   // messages to render initially (from the end)
     batchSize: 10,      // messages to load per scroll-up
+    reloadTail: 25,     // newest messages fetched on open, reload and reconnect
+    pageSize: 40,       // older messages fetched per server page
+    prefetchRows: 20,   // fetch the next page once this few held rows remain unrendered
     renderedStart: 0,   // index into State.messages of the first rendered msg
     observer: null,     // IntersectionObserver for the sentinel
+    isFetchingOlder: false,  // a server page of older history is in flight
 };
 
 // An inline edit is user-owned transient state. Background queue/stream
@@ -3489,6 +3911,7 @@ function renderMessages() {
             '<p>No messages on this branch.</p>' +
             '<p>Type a message below to start a new thread.</p>' +
             '</div>';
+        window.renderSubagentAttentionBar?.();
         return;
     }
 
@@ -3499,18 +3922,18 @@ function renderMessages() {
     VIRTUAL_SCROLL.renderedStart = startIdx;
 
     // Add sentinel at top if there are older messages to load
-    if (startIdx > 0) {
+    if (startIdx > 0 || State.branchHasOlder) {
         const sentinel = document.createElement('div');
         sentinel.id = 'scroll-sentinel';
         sentinel.className = 'scroll-sentinel';
-        sentinel.textContent = `↑ ${startIdx} older messages`;
+        sentinel.textContent = startIdx > 0 ? `↑ ${startIdx} older messages` : '↑ older messages';
         container.appendChild(sentinel);
 
         // Set up IntersectionObserver to load more on scroll
         const scrollParent = document.getElementById('messages-container');
         VIRTUAL_SCROLL.observer = new IntersectionObserver((entries) => {
             if (entries[0].isIntersecting && !VIRTUAL_SCROLL.isLoadingOlder) {
-                loadOlderMessages(renderMsgs, container, scrollParent);
+                loadOlderMessages(State.messages, container, scrollParent);
             }
         }, { root: scrollParent, threshold: 0.1 });
         VIRTUAL_SCROLL.observer.observe(sentinel);
@@ -3582,11 +4005,61 @@ function renderMessages() {
     if (lastMsg && !State.isStreaming) {
         showChildBranchHint(lastMsg.id, container);
     }
+    window.renderSubagentAttentionBar?.();
+}
+
+async function fetchOlderBranchPage(container, scrollParent) {
+    // Page in the history just before the oldest held message. The page is
+    // prepended to State.messages without touching the DOM: rendered rows
+    // keep their place and only the unrendered count above them grows.
+    if (VIRTUAL_SCROLL.isFetchingOlder || !State.branchHasOlder || !State.currentConvId) return;
+    const oldest = State.messages[0];
+    if (!oldest) return;
+    const convId = State.currentConvId;
+    const branchSeq = State._branchSwitchSeq || 0;
+    const loadSeq = _conversationLoadRequestSeq;
+    VIRTUAL_SCROLL.isFetchingOlder = true;
+    try {
+        // The oldest held message is both the path's leaf and the cursor.
+        const payload = await API.get(`/api/conversations/${convId}/branch/${oldest.id}`
+            + `?tail=${VIRTUAL_SCROLL.pageSize}&before=${oldest.id}&meta=1`);
+        // A reload may have replaced the list (and its objects) meanwhile; the
+        // page still fits as long as the same message is oldest.
+        if (loadSeq === _conversationLoadRequestSeq
+            && branchSeq === (State._branchSwitchSeq || 0)
+            && _sameConvId(State.currentConvId, convId)
+            && _sameMessageId(State.messages[0]?.id, oldest.id)) {
+            const held = new Set(State.messages.map(message => String(message.id)));
+            const older = (payload.messages || []).filter(message => !held.has(String(message.id)));
+            State.messages.unshift(...older);
+            VIRTUAL_SCROLL.renderedStart += older.length;
+            State.branchHasOlder = !!payload.truncated && older.length > 0;
+        }
+    } catch (err) {
+        console.error('Failed to load older messages from the server', err);
+    } finally {
+        VIRTUAL_SCROLL.isFetchingOlder = false;
+    }
+    if (!_sameConvId(State.currentConvId, convId)) return;
+    const sentinel = document.getElementById('scroll-sentinel');
+    if (sentinel) {
+        sentinel.textContent = VIRTUAL_SCROLL.renderedStart > 0
+            ? `↑ ${VIRTUAL_SCROLL.renderedStart} older messages` : '↑ older messages';
+    }
+    // The reader reached the top while the page was in flight.
+    if (VIRTUAL_SCROLL.renderedStart > 0 && sentinel && container.contains(sentinel)
+        && sentinel.getBoundingClientRect().bottom >= scrollParent.getBoundingClientRect().top) {
+        loadOlderMessages(State.messages, container, scrollParent);
+    }
 }
 
 function loadOlderMessages(renderMsgs, container, scrollParent) {
     const currentStart = VIRTUAL_SCROLL.renderedStart;
-    if (currentStart <= 0 || VIRTUAL_SCROLL.isLoadingOlder) return;
+    if (VIRTUAL_SCROLL.isLoadingOlder) return;
+    if (currentStart <= 0) {
+        if (State.branchHasOlder) fetchOlderBranchPage(container, scrollParent);
+        return;
+    }
     VIRTUAL_SCROLL.isLoadingOlder = true;
 
     try {
@@ -3612,8 +4085,15 @@ function loadOlderMessages(renderMsgs, container, scrollParent) {
 
         VIRTUAL_SCROLL.renderedStart = newStart;
 
-        // Update sentinel text or remove if no more messages
-        if (newStart <= 0) {
+        // Fetch the next server page before the held rows run out, so
+        // scrolling rarely waits. Removing the sentinel while older history
+        // exists is what once made scrolling stop dead at the window edge.
+        if (newStart <= VIRTUAL_SCROLL.prefetchRows && State.branchHasOlder) {
+            fetchOlderBranchPage(container, scrollParent);
+        }
+        if (newStart <= 0 && State.branchHasOlder) {
+            if (sentinel) sentinel.textContent = '↑ loading older messages';
+        } else if (newStart <= 0) {
             if (sentinel) sentinel.remove();
             if (VIRTUAL_SCROLL.observer) {
                 VIRTUAL_SCROLL.observer.disconnect();
@@ -3628,7 +4108,9 @@ function loadOlderMessages(renderMsgs, container, scrollParent) {
         // is back where it was. Double rAF covers fonts/images that resize
         // between layout and paint.
         const restoreAnchor = () => {
-            if (anchorEl && anchorTopBefore != null) {
+            // A reload can detach the anchor before this frame; a stale
+            // bounding rect against a disconnected node would scroll wildly.
+            if (anchorEl?.isConnected && anchorTopBefore != null) {
                 const anchorTopAfter = anchorEl.getBoundingClientRect().top;
                 const shift = anchorTopAfter - anchorTopBefore;
                 if (shift) {
@@ -3985,6 +4467,8 @@ function _triggerParallelGenerate(count, parentId, route = {}) {
 function _recoverForegroundConnection() {
     if (document.hidden || !State.currentConvId || State.currentView === 'home') return;
     const socket = State.ws;
+    // Expiry requires a sign-in reload; foreground events must retain that state.
+    if (socket?._authExpired) return;
     if (socket?.readyState === WebSocket.CONNECTING) return;
     if (!socket || socket.readyState !== WebSocket.OPEN
         || Date.now() - (socket._lastActivity || 0) > 15000) {
@@ -4059,7 +4543,7 @@ function _agentKindForModel(model, conv) {
 
 function _assistantRoleLabelForModel(model, conv, attestation = null) {
     if ((conv?.mode || '').toLowerCase() === 'weave') return getCharacterName();
-    const att = _parseModelAttestation(attestation);
+    const att = _parseModelAttestation(attestation, model);
     const attestedModel = att?.requested_model || att?.effective_model || att?.launch_model;
     const route = EXOModelRegistry.resolve(attestedModel || model);
     const harness = String(att?.harness || '').toLowerCase();
@@ -4075,7 +4559,7 @@ function _assistantRoleLabelForModel(model, conv, attestation = null) {
     // Claude Code also hosts these routes; keep their per-turn route label.
     const agentKind = harnessKind === 'claude' && ['umans', 'openrouter', 'local'].includes(route.mode)
         ? route.mode
-        : harnessKind || route.mode || _agentKindForModel(attestedModel || model, conv);
+        : harnessKind || route.mode || (att ? '' : _agentKindForModel(attestedModel || model, conv));
     if (agentKind === 'gemini') return 'Gemini';
     if (agentKind === 'codex') return 'Codex';
     if (agentKind === 'goose') return 'Goose';
@@ -4085,7 +4569,7 @@ function _assistantRoleLabelForModel(model, conv, attestation = null) {
     if (agentKind === 'hermes') return 'Hermes';
     if (agentKind === 'dream') return 'Dream Space';
     if (agentKind === 'claude') return 'Claude';
-    return getCharacterName();
+    return att ? 'Assistant' : getCharacterName();
 }
 
 function createMessageElement(msg, cost, elapsed) {
@@ -4111,7 +4595,12 @@ function createMessageElement(msg, cost, elapsed) {
     div.className = `message ${msg.role}${isErrorMsg ? ' message-error' : ''}${isDraft ? ' message-generating' : ''}${isDescribeMsg ? ' message-describing' : ''}`;
     div.dataset.msgId = msg.id;
 
-    const msgModel = (msg.cc_model_used || State.currentConv?.cc_model || '').toLowerCase();
+    // Persisted replies belong to their submitted route, regardless of the
+    // model currently selected for the next turn. Missing evidence stays unknown.
+    const msgModel = msg.cc_model_used || '';
+    const msgAttestation = _parseModelAttestation(
+        msg.model_attestation || {status: 'unverified'}, msgModel, msg.cc_session_mode)
+        || _parseModelAttestation({status: 'unverified'}, msgModel, msg.cc_session_mode);
     const agentKind = _agentKindForModel(msgModel, State.currentConv);
     const isClaudeMode = agentKind === 'claude';
     const isLocalMode = agentKind === 'local';
@@ -4119,20 +4608,16 @@ function createMessageElement(msg, cost, elapsed) {
     const isCliAgentMode = ['claude', 'gemini', 'codex', 'goose', 'local', 'hermes', 'umans', 'openrouter'].includes(agentKind);
     const roleLabel = msg.role === 'system' ? 'System'
         : msg.role === 'user' ? 'You'
-        : _assistantRoleLabelForModel(msgModel, State.currentConv, msg.model_attestation);
+        : _assistantRoleLabelForModel(msgModel, State.currentConv, msgAttestation);
     // Local model tag to show alongside the Braid/Hermes label
-    const _lmName = State.currentConv && State.currentConv.local_model;
-    let activeModelName = _lmName || State.loadedModel || '';
-    if (_lmName && State.loadedModel && _modelsMatch(_lmName, State.loadedModel)) {
-        activeModelName = State.loadedModel;
-    }
+    const activeModelName = msgAttestation?.effective_model || msgAttestation?.launch_model || msgModel;
     const localModelTag = (isLocalMode || isHermesMode)
         ? (activeModelName
-            ? `<span class="local-model-tag">(${escapeHtml(activeModelName)})</span>`
+            ? `<span class="local-model-tag">(${escapeHtml(_modelAttestationDisplayName(activeModelName))})</span>`
             : `<span class="local-model-tag">(${isHermesMode ? 'Hermes' : 'local model'})</span>`)
         : '';
     const modelAttestationTag = msg.role === 'assistant'
-        ? _renderModelAttestation(msg.model_attestation)
+        ? _renderModelAttestation(msgAttestation, msgModel)
         : '';
     const branchLabelFull = State.branchNames?.[msg.id] || '';
     // Middle-truncate long branch labels so they don't push action buttons off
@@ -4191,12 +4676,15 @@ function createMessageElement(msg, cost, elapsed) {
         if (msg.parent_id) {
             div.dataset.parentMsgId = msg.parent_id;
         }
-    } else if (msg.role === 'system' && typeof msg.content === 'string' && msg.content.trimStart().startsWith('[CC context compactified')) {
+    } else if (msg.role === 'system' && typeof msg.content === 'string'
+               && (msg.content.trimStart().startsWith('[CC context compactified')
+                    || msg.content.trimStart().startsWith('[context compacted')
+                    || msg.content.trimStart().startsWith('[Context compactified'))) {
         contentHtml = renderCompactMarker(msg.content, msg.id);
     } else if (blocks && blocks.length > 0) {
         contentHtml = renderContentBlocks(blocks);
     } else {
-        contentHtml = formatContent(msg.content);
+        contentHtml = formatContent(msg.content, { allowHtml: msg.role !== 'user' });
     }
 
     // Provider failures can retain tool/think blocks but put their terminal
@@ -4317,9 +4805,7 @@ function createMessageElement(msg, cost, elapsed) {
     // Click-to-preview for detected project images
     div.querySelectorAll('.detected-images .generated-image').forEach(img => {
         img.addEventListener('click', () => {
-            const body = document.getElementById('preview-modal-body');
-            body.innerHTML = '<img src="' + img.src + '" style="max-width:100%;max-height:80vh;">';
-            document.getElementById('modal-preview').classList.remove('hidden');
+            openImagePreviewModal(img.src, img.alt || 'Preview');
         });
     });
 
@@ -4439,7 +4925,7 @@ async function switchToBranch(leafId, scrollToMsgId, options = {}) {
     const inputAtStart = composerInput ? composerInput.value : '';
     saveComposerDraft();
     try {
-        if (typeof showLoading === 'function') showLoading();
+        if (typeof showLoading === 'function') showLoading('Switching branch...');
         // Ordinary navigation follows the clicked branch to its newest leaf.
         // Exact navigation is used by tree Run so its generation parent cannot
         // drift to a newer descendant created by another agent.
@@ -4470,7 +4956,9 @@ async function switchToBranch(leafId, scrollToMsgId, options = {}) {
         // Explicit branch navigation supersedes an inline edit. Background
         // message reconciliation never reaches this path and remains deferred.
         _releaseInlineEditRenderGuard();
+        // Navigation fetches the whole branch so it can scroll to any row.
         State.messages = branch;
+        State.branchHasOlder = false;
         if (typeof _clearExplicitCCModel === 'function') _clearExplicitCCModel();
         State.treeData = treeData;
         markBranchActivitySeen(State.currentConvId, branch.map(message => message.id));
@@ -4666,6 +5154,20 @@ function localFileRef(href) {
     return { path: h, line };
 }
 
+// Every harness reports a compaction with the same line. Markers written
+// before that was true still carry a label such as "(goose)" or the older
+// "[CC context compactified" wording, so both are normalised here: the reader
+// sees one shape whether the boundary came from Claude, Codex, Goose or a
+// local model.
+function normalizeCompactHeader(header) {
+    return String(header || '')
+        .trim()
+        .replace(/^\[CC context compactified/, '[context compacted')
+        .replace(/^\[Context compactified[^\]]*\]/, '[context compacted]')
+        .replace(/^(\[context compacted)\s*\([^)]*\)/, '$1')
+        .replace(/\s+—\s*\]/, ']');
+}
+
 function renderCompactMarker(content, msgId) {
     // Marker body looks like:
     //   [CC context compactified (handoff → <target>) — N tokens before]
@@ -4675,7 +5177,8 @@ function renderCompactMarker(content, msgId) {
     // collapsed block.
     const text = (content || '').trim();
     const firstNl = text.indexOf('\n');
-    const header = firstNl === -1 ? text : text.slice(0, firstNl);
+    const rawHeader = firstNl === -1 ? text : text.slice(0, firstNl);
+    const header = normalizeCompactHeader(rawHeader);
     let summary = '';
     const marker = text.indexOf('Previously:');
     if (marker !== -1) {
@@ -4684,30 +5187,58 @@ function renderCompactMarker(content, msgId) {
         const rest = text.slice(firstNl + 1).replace(/^[-\s]+/, '').trim();
         if (rest) summary = rest;
     }
-    const summaryHtml = summary ? formatContent(summary) : '<em class="compact-summary-pending">Summary pending…</em>';
+    // Only harnesses that hand over a "Previously" summary (Claude Code)
+    // keep the collapsible block; the harness-invariant marker is a single
+    // header line so a boundary reads the same everywhere.
+    const expectsSummary = Boolean(summary) || rawHeader.startsWith('[CC context compactified');
+    const previouslyHtml = expectsSummary
+        ? '<div class="compact-marker-previously">' +
+              '<button class="compact-marker-toggle" onclick="this.parentElement.classList.toggle(\'expanded\')">' +
+                  '<span class="compact-marker-arrow">▸</span> Previously' +
+              '</button>' +
+              '<div class="compact-marker-summary">' +
+                  (summary ? formatContent(summary) : '<em class="compact-summary-pending">Summary pending…</em>') +
+              '</div>' +
+          '</div>'
+        : '';
     return (
         '<div class="compact-marker" data-msg-id="' + msgId + '">' +
             '<div class="compact-marker-header">' +
                 '<span class="compact-marker-text">' + escapeHtml(header) + '</span>' +
             '</div>' +
-            '<div class="compact-marker-previously">' +
-                '<button class="compact-marker-toggle" onclick="this.parentElement.classList.toggle(\'expanded\')">' +
-                    '<span class="compact-marker-arrow">▸</span> Previously' +
-                '</button>' +
-                '<div class="compact-marker-summary">' + summaryHtml + '</div>' +
-            '</div>' +
+            previouslyHtml +
         '</div>'
     );
 }
 
-/** Format elapsed seconds: <60s shows seconds, >=60s shows MM:SS, >=3600s shows HH:MM:SS */
+/** Format elapsed seconds: <60s shows seconds, >=60s shows MM:SS, >=3600s shows HH:MM:SS, >=86400s shows Dd HH:MM:SS */
 function _formatElapsed(seconds) {
-    if (seconds < 60) return seconds + 's';
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = seconds % 60;
-    if (h > 0) return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
-    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+    const total = Math.max(0, Math.floor(seconds));
+    if (total < 60) return total + 's';
+    const d = Math.floor(total / 86400);
+    const h = Math.floor((total % 86400) / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const hh = String(h).padStart(2, '0');
+    const mm = String(m).padStart(2, '0');
+    const ss = String(s).padStart(2, '0');
+    if (d > 0) return d + 'd ' + hh + ':' + mm + ':' + ss;
+    if (h > 0) return hh + ':' + mm + ':' + ss;
+    return mm + ':' + ss;
+}
+
+/** Format live streamer timer: <1h shows M:SS, >=1h shows H:MM:SS, >=1d shows Dd HH:MM:SS */
+function _formatLiveTimer(seconds) {
+    const total = Math.max(0, Math.floor(seconds));
+    const d = Math.floor(total / 86400);
+    const h = Math.floor((total % 86400) / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const mm = String(m).padStart(2, '0');
+    const ss = String(s).padStart(2, '0');
+    if (d > 0) return d + 'd ' + String(h).padStart(2, '0') + ':' + mm + ':' + ss;
+    if (h > 0) return h + ':' + mm + ':' + ss;
+    return m + ':' + ss;
 }
 
 function _formatMessageTimestamp(msg) {
@@ -4851,7 +5382,7 @@ function _startGenTimer() {
         if (!streamingDiv || !_streamStartTime) return;
         const secs = Math.max(0, Math.floor((Date.now() - _streamStartTime) / 1000));
         const timerEl = streamingDiv.querySelector('.gen-timer');
-        if (timerEl) timerEl.textContent = Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
+        if (timerEl) timerEl.textContent = _formatLiveTimer(secs);
         const tokEl = streamingDiv.querySelector('.gen-token-info');
         if (tokEl && _streamTokenCount > 0 && !tokEl.dataset.hasUsage) {
             tokEl.textContent = '↓' + _fmtTok(_streamTokenCount) + ' · ';
@@ -4892,7 +5423,7 @@ function appendStreamingMessage(
     const label = _assistantRoleLabelForModel(modelForLabel, State.currentConv, modelAttestation);
     const initialHarness = isWeave ? 'Weave' : label;
     let initialAttestation = modelAttestation
-        ? _parseModelAttestation(modelAttestation)
+        ? _parseModelAttestation(modelAttestation, modelForLabel)
         : (modelForLabel ? {
             status: 'requested',
             harness: initialHarness,
@@ -5026,6 +5557,7 @@ async function refreshTree() {
 // ── Permission prompts and plan/question cards: see /static/chat/permissions.js ──
 
 // ── Canvas panel, slug pill, postMessage bridge and code preview: see /static/chat/canvas.js ──
+// ── Tree View branch map and inspector beside the transcript: see /static/chat/branch-map.js ──
 
 // ── Event Delegation for Tool Blocks + Thinking + Code Actions ──
 const _fileCopyFeedbackTimers = new WeakMap();
@@ -5051,6 +5583,14 @@ async function copyFileReference(fileRef) {
     }
 }
 document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+        const previewModal = document.getElementById('modal-preview');
+        if (previewModal && !previewModal.classList.contains('hidden')) {
+            event.preventDefault();
+            closePreviewModal();
+            return;
+        }
+    }
     const fileRef = event.target.closest('.file-ref[data-file-path]');
     if (fileRef && (event.key === 'Enter' || event.key === ' ')) {
         event.preventDefault();
@@ -5098,8 +5638,7 @@ document.addEventListener('click', (e) => {
     }
     // Close preview modal
     if (e.target.closest('[data-close-modal-preview]')) {
-        document.getElementById('modal-preview').classList.add('hidden');
-        document.getElementById('preview-modal-body').innerHTML = '';
+        closePreviewModal();
         return;
     }
     // Click delegation for .artifact-link

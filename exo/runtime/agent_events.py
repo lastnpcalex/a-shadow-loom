@@ -17,12 +17,18 @@ DELTA_KINDS = frozenset({
     "text_delta", "stream_chunk", "thinking_delta", "thinking_chunk",
     "tool_input_delta", "tool_input_chunk",
 })
+# Informational kinds carry no acknowledged transition, so they may be coalesced:
+# identical payloads collapse, and a changing one is kept at most once per
+# interval unless the session or model identity changes. Persisting each one
+# separately turned provider heartbeats into tens of thousands of commits.
+INFORMATIONAL_KINDS = frozenset({"session_info"})
 
 
 class ChildEventWriter:
     interval = 0.05
     max_events = 64
     max_bytes = 64 * 1024
+    informational_interval = 1.0
 
     def __init__(self, run, sink=None, batch_sink=None):
         self.run = run
@@ -33,17 +39,36 @@ class ChildEventWriter:
         self._timer = None
         self._flush_task = None
         self._failure = None
+        self._informational = {}
 
-    async def emit(self, kind, payload=None, *, run_state=None):
+    async def emit(self, kind, payload=None, *, run_state=None, require_not_cancelled: bool = False):
         if self._failure:
             raise self._failure
         # Freeze the payload: adapters may reuse their mutable event objects.
         serialized = json.dumps(payload or {}, ensure_ascii=False)
         event = {"event_kind": kind, "payload": json.loads(serialized),
                  "event_id": str(uuid.uuid4()), "created_at": time.time()}
-        if kind not in DELTA_KINDS or run_state:
+        if kind in INFORMATIONAL_KINDS and not run_state:
+            # Identity fields tell a real change from a heartbeat.
+            identity = json.dumps({k: (payload or {}).get(k) for k in ("session_id", "model")},
+                                  sort_keys=True) if isinstance(payload, dict) else ""
+            now = time.time()
+            previous = self._informational.get(kind)
+            if previous:
+                previous_identity, previous_at, previous_payload = previous
+                unchanged_identity = identity == previous_identity
+                if unchanged_identity and (previous_payload == serialized
+                                           or now - previous_at < self.informational_interval):
+                    return event  # coalesced; nothing persisted or delivered
+            self._informational[kind] = (identity, now, serialized)
+        if (kind not in DELTA_KINDS and kind not in INFORMATIONAL_KINDS) or run_state:
             await self.flush()
-            stored = await db.append_agent_events(self.run["run_id"], [event], run_state=run_state)
+            stored = await db.append_agent_events(
+                self.run["run_id"], [event], run_state=run_state,
+                require_not_cancelled=require_not_cancelled,
+            )
+            if not stored:
+                return None
             await self._deliver(stored)
             return stored[0]
         self.pending.append(event)

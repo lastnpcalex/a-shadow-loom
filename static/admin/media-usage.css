@@ -1,0 +1,14 @@
+#media-usage-monitor[hidden] { display: none; }
+.media-usage-periods { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.media-usage-periods .media-usage-period, .media-usage-content .media-usage-key-cap { overflow: visible; }
+.media-usage-period h3, .media-usage-spend { font-size: 12px; }
+.media-usage-spend { font-weight: 600; font-variant-numeric: tabular-nums; }
+.media-usage-content .media-usage-key-cap { margin-top: 8px; }
+.media-usage-key-cap small:first-child { margin-top: 0; }
+.media-usage-content .media-usage-budget { opacity: 1; }
+.media-usage-key-cap:has(> small:only-child) { padding-block: 8px; }
+#media-usage-monitor.stale .media-usage-content { opacity: .65; }
+#media-usage-monitor [role="status"]:empty { display: none; }
+@media (max-width: 650px) {
+    .media-usage-periods { grid-template-columns: minmax(0, 1fr); }
+}

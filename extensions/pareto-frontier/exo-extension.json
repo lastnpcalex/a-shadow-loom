@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "id": "exo.pareto-frontier",
+  "name": "Pareto Frontier & Router Explorer",
+  "version": "1.0.0",
+  "description": "Bundled example service: Lean 4 verified cost-vs-capability frontier analyzer, Upper Convex Hull explorer, and Artificial Analysis benchmark ranking for Loom's model pickers.",
+  "kind": "service",
+  "workspace_root": ".",
+  "cwd": ".",
+  "start": {
+    "command": [
+      "{python}",
+      "extension_server.py",
+      "--host",
+      "0.0.0.0",
+      "--port",
+      "8775"
+    ],
+    "ports": [8775]
+  },
+  "dashboard": {
+    "url": "http://127.0.0.1:8775/",
+    "label": "Open Pareto Explorer"
+  },
+  "health": {
+    "url": "http://127.0.0.1:8775/health"
+  },
+  "update": {
+    "command": [
+      "{python}",
+      "extension_server.py",
+      "--sync-once"
+    ]
+  }
+}

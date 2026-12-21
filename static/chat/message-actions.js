@@ -197,7 +197,7 @@ function editMessage(msgId) {
     btnRow.querySelector('.edit-cancel').addEventListener('click', () => {
         const newContent = document.createElement('div');
         newContent.className = 'message-content';
-        newContent.innerHTML = formatContent(msg.content);
+        newContent.innerHTML = formatContent(msg.content, { allowHtml: msg.role !== 'user' });
         textarea.replaceWith(newContent);
         filePreview.remove();
         describeRow.remove();
@@ -284,7 +284,7 @@ function copyMessage(msgId) {
 // appears; clicking it pins the excerpt above the input, and the next send
 // carries it as a quoted block. Mode-agnostic by design: the excerpt rides
 // inside the message text itself, so every backend (Loom, Braid, Hermes,
-// Weave, NROL-AO) sees it without attachment plumbing.
+// Weave, operator extensions) sees it without attachment plumbing.
 
 let _replyFloatBtn = null;
 

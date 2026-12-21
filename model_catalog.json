@@ -112,6 +112,10 @@
         "label": "Codex (GPT-6.1-Sol)"
       },
       {
+        "value": "codex-gpt-6.1-terra",
+        "label": "Codex (GPT-6.1-Terra)"
+      },
+      {
         "value": "codex-gpt-6-astra",
         "label": "Codex (GPT-6-Astra)"
       },
@@ -134,59 +138,67 @@
     ],
     "gemini": [
       {
-        "value": "Gemini 3.8 Flash (High)",
-        "label": "Gemini 3.8 Flash (High)"
+        "value": "gemini:gemini-4-hydrogen-medium",
+        "label": "Gemini 4 Hydrogen (Medium)"
       },
       {
-        "value": "Gemini 3.8 Flash (Medium)",
-        "label": "Gemini 3.8 Flash (Medium)"
+        "value": "gemini:gemini-4-hydrogen-high",
+        "label": "Gemini 4 Hydrogen (High)"
       },
       {
-        "value": "Gemini 3.8 Flash (Low)",
-        "label": "Gemini 3.8 Flash (Low)"
+        "value": "gemini:gemini-4-hydrogen-xhigh",
+        "label": "Gemini 4 Hydrogen (XHigh)"
       },
       {
-        "value": "Gemini 3.7 Flash (High)",
-        "label": "Gemini 3.7 Flash (High)"
+        "value": "gemini:gemini-4-hydrogen-low",
+        "label": "Gemini 4 Hydrogen (Low)"
       },
       {
-        "value": "Gemini 3.7 Flash (Medium)",
-        "label": "Gemini 3.7 Flash (Medium)"
+        "value": "gemini:gemini-4-neon-medium",
+        "label": "Gemini 4 Neon (Medium)"
       },
       {
-        "value": "Gemini 3.7 Flash (Low)",
-        "label": "Gemini 3.7 Flash (Low)"
+        "value": "gemini:gemini-4-neon-high",
+        "label": "Gemini 4 Neon (High)"
       },
       {
-        "value": "Gemini 3.6 Flash (High)",
-        "label": "Gemini 3.6 Flash (High)"
+        "value": "gemini:gemini-4-neon-xhigh",
+        "label": "Gemini 4 Neon (XHigh)"
       },
       {
-        "value": "Gemini 3.6 Flash (Medium)",
-        "label": "Gemini 3.6 Flash (Medium)"
+        "value": "gemini:gemini-4-argon-medium",
+        "label": "Gemini 4 Argon (Medium)"
       },
       {
-        "value": "Gemini 3.6 Flash (Low)",
-        "label": "Gemini 3.6 Flash (Low)"
+        "value": "gemini:gemini-4-argon-high",
+        "label": "Gemini 4 Argon (High)"
       },
       {
-        "value": "Gemini 3.1 Pro (High)",
-        "label": "Gemini 3.1 Pro (High)"
+        "value": "gemini:claude-sonnet-5-5-low",
+        "label": "Claude Sonnet 5.5 (Low)"
       },
       {
-        "value": "Gemini 3.1 Pro (Low)",
-        "label": "Gemini 3.1 Pro (Low)"
+        "value": "gemini:claude-sonnet-5-5-medium",
+        "label": "Claude Sonnet 5.5 (Medium)"
       },
       {
-        "value": "Claude Sonnet 4.6 (Thinking)",
-        "label": "Claude Sonnet 4.6 (Thinking)"
+        "value": "gemini:claude-sonnet-5-5-high",
+        "label": "Claude Sonnet 5.5 (High)"
       },
       {
-        "value": "Claude Opus 4.6 (Thinking)",
-        "label": "Claude Opus 4.6 (Thinking)"
+        "value": "gemini:claude-opus-5-5-low",
+        "label": "Claude Opus 5.5 (Low)"
       },
       {
-        "value": "GPT-OSS 120B (Medium)",
+        "value": "gemini:claude-opus-5-5-medium",
+        "label": "Claude Opus 5.5 (Medium)"
+      },
+      {
+        "value": "gemini:claude-opus-5-5-high",
+        "label": "Claude Opus 5.5 (High)"
+      },
+      {
+        "value": "gemini:gpt-oss-120b-medium",
         "label": "GPT-OSS 120B (Medium)"
       }
     ],

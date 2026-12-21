@@ -18,6 +18,7 @@ async def test_quota_banner_groups_pools_and_branch_list_meets_footer(activity_b
     await page.set_viewport_size({'width': 1600, 'height': 1000})
     await open_conversation(page, conv, assistant)
     await page.evaluate('loadProviderUsage(true)')
+    await page.locator('#btn-usage').click()
     banner = page.locator('#provider-usage-warning')
     await expect(banner).to_contain_text('Google models: 85% used')
     await expect(banner).to_contain_text('Non-Google models: 91% used')
@@ -28,12 +29,18 @@ async def test_quota_banner_groups_pools_and_branch_list_meets_footer(activity_b
     geometry = await page.evaluate('''() => {
         const list = document.getElementById('workspace-left-scroll').getBoundingClientRect();
         const panel = document.getElementById('workspace-left').getBoundingClientRect();
-        const footer = document.getElementById('chat-workspace-toolbar').getBoundingClientRect();
-        return {list: list.bottom, panel: panel.bottom, footer: footer.top};
+        const toolbar = document.getElementById('chat-workspace-toolbar').getBoundingClientRect();
+        return {
+            listBottom: list.bottom,
+            panelBottom: panel.bottom,
+            panelTop: panel.top,
+            toolbarBottom: toolbar.bottom,
+            viewportHeight: window.innerHeight,
+        };
     }''')
-    assert abs(geometry['panel'] - geometry['list']) <= 1.5
-    assert abs(geometry['panel'] - geometry['footer']) <= 1.5
-    await page.locator('#btn-usage').click()
+    assert abs(geometry['panelBottom'] - geometry['listBottom']) <= 1.5
+    assert abs(geometry['panelTop'] - geometry['toolbarBottom']) <= 1.5
+    assert abs(geometry['panelBottom'] - geometry['viewportHeight']) <= 1.5
     await expect(page.locator('#provider-usage-cards')).to_contain_text('Gemini Flash')
     await expect(page.locator('#provider-usage-cards')).to_contain_text('Claude Opus')
     await expect(page.locator('#provider-usage-cards .quota-provider')).to_have_count(2)

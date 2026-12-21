@@ -10,6 +10,42 @@ from exo.core import database as db
 import server
 from exo.runtime.agent_supervisor import AgentSupervisor, AgentTeardownError
 from exo.runtime.event_router import SubscriptionRouter
+from exo.runtime import agent_access
+
+
+@pytest.mark.parametrize("private", [False, True])
+async def test_child_reader_inventory_is_retained_under_existing_disclosure_rules(tmp_path, monkeypatch, private):
+    conv = await db.create_conversation("Child reader report", mode="codex", project_dir=str(tmp_path))
+    report = {"type": "tool_capabilities", "status": "advertised",
+              "source": "codex_mcpServerStatus_list", "execution_verified": False,
+              "advertised_tools": {"loom-workspace": ["read_text_file"]}}
+
+    async def launch(*args, **kwargs):
+        assert "Read-only access permits structured file reads" in args[0]
+        assert "read_text_file" in args[0]
+        assert "offset_chars" in args[0]
+        async def stream():
+            yield report
+            yield {"type": "result", "is_error": False, "terminal_confirmed": True, "result_text": "done"}
+        return SimpleNamespace(pid=None, returncode=0), stream()
+
+    monkeypatch.setattr(server.codex_client, "run_codex", launch)
+    monkeypatch.setattr(server.claude_client, "run_claude", launch)
+    run = await db.create_agent_run(
+        "reader-report", conv["id"], "bounded fixture", project_dir=str(tmp_path),
+        requested_harness="local" if private else "codex", requested_model="fixture" if private else "codex-gpt-6.1-sol",
+        access={"read": ["input.txt"], "write": [], "sensitive": private})
+    supervisor = AgentSupervisor(launcher=server._launch_agent_run)
+    await supervisor._run_one(run)
+    saved = await db.get_agent_run(run["run_id"])
+    assert saved["status"] == "completed"
+    assert saved["result"]["tool_capabilities"] == report
+    projection = agent_access.public_run(saved)
+    if private:
+        assert projection["result"] is None
+        assert "advertised_tools" not in str(projection)
+    else:
+        assert projection["result"]["tool_capabilities"]["execution_verified"] is False
 
 
 @pytest.mark.parametrize("events,expected", [

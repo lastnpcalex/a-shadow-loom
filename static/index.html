@@ -9,28 +9,49 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;600;700&family=Space+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css">
-    <link rel="stylesheet" href="/static/style.css?v=147">
-    <link rel="stylesheet" href="/static/admin/provider-usage.css?v=2">
-    <link rel="stylesheet" href="/static/settings.css?v=1">
-    <link rel="stylesheet" href="/static/chat-workspace.css?v=25">
-    <link rel="stylesheet" href="/static/appearance.css?v=22">
-    <link rel="stylesheet" href="/static/studio-editor.css?v=5">
+    <link rel="preload" href="/static/img/blackhole-spinner-sheet.png" as="image">
+    <link rel="stylesheet" href="/static/style.css?v=179">
+    <link rel="stylesheet" href="/static/admin/provider-usage.css?v=7">
+    <link rel="stylesheet" href="/static/admin/media-usage.css?v=2">
+    <link rel="stylesheet" href="/static/settings.css?v=8">
+    <link rel="stylesheet" href="/static/chat-workspace.css?v=56">
+    <link rel="stylesheet" href="/static/appearance.css?v=43">
+    <link rel="stylesheet" href="/static/studio-editor.css?v=22">
     <script src="/static/braille-palette.js?v=1"></script>
-    <script src="/static/appearance.js?v=17"></script>
-    <script src="/static/studio-editor.js?v=7" defer></script>
+    <script src="/static/braille-loader.js?v=8"></script>
+    <script src="/static/studio-braille-bh.js?v=2"></script>
+    <script src="/static/appearance.js?v=45"></script>
+    <script src="/static/studio-editor.js?v=29" defer></script>
 </head>
 <body class="app-booting">
+    <!-- The loading splash is part of the page, so it paints before any script runs. app.js
+         takes it over (showLoading/hideLoading) and changes its message as each step loads. -->
+    <div id="loading-overlay">
+        <div class="loading-splash" role="status" aria-live="polite">
+            <canvas class="loading-blackhole" aria-hidden="true"></canvas>
+            <div class="loading-splash-text">Loading Loom...</div>
+        </div>
+    </div>
+    <script>
+        if (window.BrailleLoader) {
+            window._bootBrailleStop = window.BrailleLoader.attach(
+                document.querySelector('#loading-overlay .loading-blackhole'),
+                () => window.EXOAppearance?.snapshot?.() || {}
+            );
+        }
+    </script>
     <div id="blackhole-container"></div>
     <div id="studio-backdrop" aria-hidden="true"></div>
     <canvas id="studio-braille-canvas" aria-hidden="true"></canvas>
+    <canvas id="studio-braille-bh-canvas" aria-hidden="true"></canvas>
     <div id="studio-effects-overlay" aria-hidden="true"></div>
     <div id="app">
         <!-- Top bar (always visible) -->
         <header id="app-header">
             <div id="header-left">
-                <button id="btn-home" title="Open ExoHome">EX umbra Omnia</button>
+                <span id="btn-home">EX umbra Omnia</span>
                 <span id="brand-nav-separator" aria-hidden="true">/</span>
-                <button id="btn-folders" type="button" title="All conversation folders" aria-label="All conversation folders">◈</button>
+                <button id="btn-folders" type="button" title="Open ExoHome" aria-label="Open ExoHome">◈</button>
                 <span id="header-separator" class="hidden">/</span>
                 <span id="conv-title" class="hidden"></span>
                 <span id="breadcrumb-trail" class="hidden"></span>
@@ -74,6 +95,7 @@
                 <button id="btn-bookmarks-global" title="Bookmarks" class="hidden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9Z"/></svg></button>
                 <button id="btn-settings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="m9 3-.5 2-2 1-2-.5-2 3 1.5 1.5v3L3 14.5l2 3 2-.5 2 1 .5 2h4l.5-2 2-1 2 .5 2-3-1.5-1.5v-3L21 8.5l-2-3-2 .5-2-1-.5-2Z"/></svg></button>
             </div>
+            <button type="button" id="btn-header-toggle" aria-controls="app-header" aria-expanded="true" aria-label="Hide header" title="Hide header"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg></button>
         </header>
         <div hidden aria-hidden="true" id="legacy-branch-actions">
             <button id="btn-new-thread" type="button">New Branch</button>
@@ -141,14 +163,20 @@
                             </div>
                             <div class="search-space-layout">
                             <aside class="search-space-sidebar" aria-label="Search scope">
-                                <section class="search-space-branch-finder" aria-labelledby="search-space-branch-title">
-                                    <h4 id="search-space-branch-title">Find branch</h4>
-                                    <input id="search-space-branch-query" type="search" placeholder="Find branch…" aria-label="Find branch" maxlength="200" autocomplete="off">
-                                    <div id="search-space-branch-results" aria-live="polite"></div>
-                                </section>
                                 <details id="search-space-scope-settings" open>
                                     <summary>Search scope</summary>
-                                    <label class="search-space-select-all"><input id="search-space-select-all" type="checkbox" disabled> Select all</label>
+                                    <input id="search-space-workspace-filter" type="search" placeholder="Filter folders or titles…" aria-label="Filter workspaces" maxlength="200" autocomplete="off">
+                                    <div class="search-space-scope-toolbar">
+                                        <label class="search-space-select-all"><input id="search-space-select-all" type="checkbox" disabled> Select all</label>
+                                        <div class="search-space-bulk-policy">
+                                            <select id="search-space-bulk-policy" aria-label="Set policy for visible workspaces">
+                                                <option value="cloud">Cloud search</option>
+                                                <option value="sensitive">Sensitive · local only</option>
+                                                <option value="excluded">Excluded</option>
+                                            </select>
+                                            <button type="button" class="btn-small" id="btn-search-space-bulk-apply" disabled>Set visible</button>
+                                        </div>
+                                    </div>
                                     <div id="search-space-workspaces"></div>
                                 </details>
                             </aside>
@@ -233,27 +261,62 @@
 
         <!-- Backstage banner: sits outside both views so it shows in chat AND tree -->
         <div id="backstage-banner" class="hidden">
-            <span class="backstage-banner-icon">🎭</span>
+            <span class="backstage-banner-icon" aria-hidden="true"><svg class="ws-nav-icon" viewBox="0 0 16 16"><path d="M2.5 3.5c3.5 1.2 7.5 1.2 11 0v4.8c0 3.2-2.4 5.2-5.5 5.8-3.1-.6-5.5-2.6-5.5-5.8z"/><path d="M5.5 7h1.4M9.1 7h1.4M5.8 10.2c1.2.9 3.2.9 4.4 0"/></svg></span>
             <span class="backstage-banner-text">Backstage — editing state cards via agent</span>
             <button id="btn-backstage-return" title="Return to the main conversation">↩ Return</button>
         </div>
 
         <!-- View: Tree Canvas -->
         <div id="view-tree" class="view">
-            <div id="tree-toolbar">
-                <input type="text" id="tree-search-input" placeholder="Search..." autocomplete="off" spellcheck="false" class="hidden">
+            <div id="tree-toolbar" role="toolbar" aria-label="Full tree controls">
+                <button type="button" id="btn-tree-last-branch" class="tree-hud-pill" title="Return to chat">↩ Chat</button>
+                <button type="button" id="btn-tree-forest" class="tree-hud-pill" title="All conversation folders"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 13V9.5M2.5 9.5L5 4.2l2.5 5.3zM11 13V8.2M8.2 8.8L11 3l2.8 5.8zM2 13h12"/></svg>Forest</button>
+                <div class="tree-toolbar-divider" aria-hidden="true"></div>
+                <button type="button" id="tree-compact-toggle" class="tree-hud-pill active" aria-pressed="true" title="Collapse long linear runs into expandable pills">Compact</button>
+                <div id="tree-grain-wrap" class="tree-jump-wrap">
+                    <button type="button" id="tree-grain-toggle" class="tree-hud-pill" aria-expanded="false" aria-controls="tree-grain-menu" title="Branch coarse-graining level (Auto adapts to zoom)">Grain: Auto &#9662;</button>
+                    <div id="tree-grain-menu" class="tree-jump-menu tree-layout-menu hidden" role="menu">
+                        <button type="button" class="tree-jump-item" role="menuitemradio" data-tree-grain="auto"><span class="tree-jump-title"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2"/></svg> Auto (Semantic Zoom)</span><span class="tree-jump-sub">Zoom out for galaxy &amp; skeletons, zoom in for messages</span></button>
+                        <button type="button" class="tree-jump-item" role="menuitemradio" data-tree-grain="skeleton"><span class="tree-jump-title"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.5"/><circle cx="8" cy="8" r="1.5"/><circle cx="12.5" cy="4.5" r="1.5"/><circle cx="12.5" cy="11.5" r="1.5"/><path d="M5 8h1.5M9.3 7.2L11.2 5.4M9.3 8.8l1.9 1.8"/></svg> Coarse (Skeleton)</span><span class="tree-jump-sub">Only thread roots, major forks, pins &amp; tips</span></button>
+                        <button type="button" class="tree-jump-item" role="menuitemradio" data-tree-grain="compact"><span class="tree-jump-title"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="3" rx="1"/><rect x="2.5" y="10" width="11" height="3" rx="1"/><path d="M5 8h6"/></svg> Balanced (Compact)</span><span class="tree-jump-sub">Collapse linear chains &amp; distant side branches</span></button>
+                        <button type="button" class="tree-jump-item" role="menuitemradio" data-tree-grain="fine"><span class="tree-jump-title"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10"/></svg> Fine (All messages)</span><span class="tree-jump-sub">Every message in bloomed threads (viewport culled)</span></button>
+                    </div>
+                </div>
+                <div id="tree-layout-wrap" class="tree-jump-wrap">
+                    <button type="button" id="tree-layout-toggle" class="tree-hud-pill" aria-expanded="false" aria-controls="tree-layout-menu" title="Choose branch geometry">Orbital &#9662;</button>
+                    <div id="tree-layout-menu" class="tree-jump-menu tree-layout-menu hidden" role="menu">
+                        <button type="button" class="tree-jump-item" role="menuitemradio" data-tree-layout="radial"><span class="tree-jump-title"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2"/><path d="M8 6V2.5M8 13.5V10M6 8H2.5M13.5 8H10M9.4 6.6l2.3-2.3M4.3 11.7l2.3-2.3M6.6 6.6L4.3 4.3M11.7 11.7L9.4 9.4"/></svg> Orbital (Radial)</span><span class="tree-jump-sub">Semantic galaxy &amp; canopy radiating from tree root</span></button>
+                        <button type="button" class="tree-jump-item" role="menuitemradio" data-tree-layout="wrapped"><span class="tree-jump-title"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h9a2 2 0 0 1 0 4h-7a2 2 0 0 0 0 4h9"/></svg> Flow (Wrapped)</span><span class="tree-jump-sub">Folds long chains into readable rows</span></button>
+                        <button type="button" class="tree-jump-item" role="menuitemradio" data-tree-layout="horizontal"><span class="tree-jump-title"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8h11M9.5 4.5L13.5 8l-4 3.5"/></svg> Horizontal (&rarr;)</span><span class="tree-jump-sub">Classic left-to-right timeline</span></button>
+                        <button type="button" class="tree-jump-item" role="menuitemradio" data-tree-layout="vertical"><span class="tree-jump-title"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v11M4.5 9.5L8 13.5l3.5-4"/></svg> Vertical (&darr;)</span><span class="tree-jump-sub">Classic top-to-bottom cascade</span></button>
+                    </div>
+                </div>
+                <button type="button" id="tree-here-btn" class="tree-hud-pill" title="Fly to current chat branch">◎ Here</button>
+                <button type="button" id="tree-galaxy-btn" class="tree-hud-pill hidden" title="Zoom out to full workspace galaxy">✦ Galaxy</button>
+                <button type="button" id="tree-center-btn" class="tree-hud-pill" title="Fit visible canopy in view">⛶ Fit</button>
+                <div class="tree-zoom-group" role="group" aria-label="Zoom">
+                    <button type="button" id="tree-zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+                    <span id="tree-zoom-readout" title="Current zoom">100%</span>
+                    <button type="button" id="tree-zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+                </div>
+                <div id="tree-jump-wrap" class="tree-jump-wrap">
+                    <button type="button" id="tree-jump-btn" class="tree-hud-pill" aria-expanded="false" aria-controls="tree-jump-menu" title="Jump to pinned branch or thread">Pins &amp; Threads ▾</button>
+                    <div id="tree-jump-menu" class="tree-jump-menu hidden" role="menu"></div>
+                </div>
+                <button type="button" id="tree-minimap-toggle" class="tree-hud-pill active" aria-pressed="true" title="Toggle overview minimap">Map</button>
+                <button type="button" id="btn-state-panel-tree" class="tree-hud-pill hidden" title="State Cards">▣</button>
+                <div id="tree-search-separator" class="hidden"></div>
+                <input type="text" id="tree-search-input" placeholder="Search tree..." autocomplete="off" spellcheck="false" class="hidden">
                 <div id="tree-search-nav" class="hidden">
                     <span id="tree-search-count"></span>
-                    <button id="tree-search-prev" title="Previous match">&#9650;</button>
-                    <button id="tree-search-next" title="Next match">&#9660;</button>
+                    <button type="button" id="tree-search-prev" title="Previous match">&#9650;</button>
+                    <button type="button" id="tree-search-next" title="Next match">&#9660;</button>
                 </div>
-                <div id="tree-search-separator" class="hidden"></div>
-                <button id="tree-layout-toggle" title="Toggle layout">⇄</button>
-                <button id="tree-center-btn" title="Fit all nodes in view">⛶</button>
-                <button id="btn-canvas-focus" title="Focus on Canvas" class="hidden">⌖</button>
-                <button id="btn-state-panel-tree" title="State Cards" class="hidden">▣</button>
-                <button id="btn-tree-last-branch" title="Return to last branch">↩</button>
-                <button id="tree-search-btn" title="Search tree">&#8981;</button>
+                <button type="button" id="tree-search-btn" class="tree-hud-pill" title="Search tree" aria-label="Search tree">&#8981;</button>
+            </div>
+            <div id="tree-loading-pill" class="tree-loading-pill hidden" aria-live="polite">
+                <span class="tree-loading-spinner" aria-hidden="true"></span>
+                <span class="tree-loading-text">Drawing tree...</span>
             </div>
             <div id="tree-state-sidebar" class="hidden">
                 <div class="tree-state-header">
@@ -267,12 +330,16 @@
                 </div>
                 <div id="tree-state-cards-list"></div>
             </div>
-            <div id="canvas-fullview" class="hidden">
-                <iframe id="canvas-fullview-iframe" sandbox="allow-scripts allow-same-origin allow-modals allow-downloads"></iframe>
-            </div>
             <div id="tree-canvas">
+                <canvas id="tree-galaxy-canvas" aria-hidden="true"></canvas>
                 <div id="tree-nodes"></div>
+                <div id="tree-galaxy-tooltip" class="tree-galaxy-tooltip hidden" role="tooltip"></div>
+                <div id="tree-lod-badge" class="tree-lod-badge hidden" aria-live="polite"></div>
             </div>
+            <div id="tree-minimap" class="tree-minimap hidden" aria-label="Tree overview minimap">
+                <canvas id="tree-minimap-canvas"></canvas>
+            </div>
+            <aside id="tree-inspector" class="tree-inspector hidden" aria-label="Selected tree node" aria-live="polite"></aside>
         </div>
 
         <div id="view-search" class="view">
@@ -283,23 +350,46 @@
         <!-- View: Chat -->
         <div id="view-chat" class="view">
             <nav id="chat-workspace-toolbar" aria-label="Chat workspace">
-                <button type="button" id="workspace-toggle-left" aria-controls="workspace-left" aria-expanded="false">Branches</button>
-                <button type="button" id="workspace-projects" aria-controls="workspace-project-panel" aria-expanded="false">Trees</button>
-                <button type="button" id="workspace-library">Forest</button>
-                <button type="button" id="workspace-tree">Tree View</button>
+                <button type="button" id="workspace-toggle-left" aria-controls="workspace-left" aria-expanded="false"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5v6M4.5 9c0-2 2.5-2.5 5.5-2.8"/></svg>Branches</button>
+                <button type="button" id="workspace-projects" aria-controls="workspace-project-panel" aria-expanded="false"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="4.2" r="2.2"/><path d="M3.2 8.2c1.2 1.2 3 1.8 4.8 1.8s3.6-.6 4.8-1.8M8 6.4V14M8 10.2L4.6 13.4M8 10.2l3.4 3.2"/></svg>Trees</button>
+                <button type="button" id="workspace-library"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 13V9.5M2.5 9.5L5 4.2l2.5 5.3zM11 13V8.2M8.2 8.8L11 3l2.8 5.8zM2 13h12"/></svg>Forest</button>
+                <button type="button" id="workspace-tree" aria-controls="workspace-tree-pane" aria-expanded="false" title="Branch map of this tree beside the chat"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4" cy="3.5" r="1.4"/><circle cx="4" cy="12.5" r="1.4"/><circle cx="12" cy="8" r="1.4"/><path d="M4 5v6M5.2 4.3L10.8 7.3M5.2 11.7L10.8 8.7"/></svg>Tree View</button>
                 <button type="button" id="workspace-search" class="hidden">Search</button>
-                <button type="button" id="workspace-toggle-canvas" aria-controls="workspace-canvas-pane" aria-expanded="false">Canvas</button>
-                <button type="button" id="workspace-toggle-pins" aria-controls="workspace-message-pins" aria-expanded="false" title="Saved messages">Leaves</button>
-                <button type="button" id="workspace-toggle-right" aria-controls="workspace-right" aria-expanded="false">Workspace</button>
-                <button type="button" id="workspace-goals" class="hidden">Goals</button>
+                <div id="agent-manager-anchor" class="agent-manager-anchor">
+                    <span class="agent-dock-control">
+                        <button type="button" id="btn-agent-manager" class="agent-manager-toggle" title="Open Subagents workspace" aria-expanded="false" aria-controls="workspace-agents-pane">
+                            <svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="4.2" r="2.1"/><circle cx="3.6" cy="11.6" r="1.8"/><circle cx="12.4" cy="11.6" r="1.8"/><path d="M6.8 6L4.6 9.9M9.2 6l2.2 3.9M5.4 11.6h5.2"/></svg>
+                            <span>Agents</span>
+                            <span id="agent-dock-status"></span>
+                            <span id="agent-manager-badge-slot" class="agent-manager-badge-slot">
+                                <span id="agent-manager-count" class="agent-manager-count hidden" aria-label="Active subagents"></span>
+                            </span>
+                        </button>
+                        <button type="button" id="agent-dock-attention" class="hidden" aria-controls="workspace-agents-pane"></button>
+                    </span>
+                </div>
+                <button type="button" id="workspace-mycelial" aria-controls="workspace-mycelial-pane" aria-expanded="false" title="Mycelium Swarm network, overview, and board"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2c-1.1 0-1.9 1.3-1.9 3.1S6.9 8.4 8 8.4s1.9-1.3 1.9-3.1S9.1 2.2 8 2.2zM3.6 5.2c-.8.2-1.2 1.2-.9 2.3.3 1.1 1.1 1.9 1.8 1.7M12.4 5.2c.8.2 1.2 1.2.9 2.3-.3 1.1-1.1 1.9-1.8 1.7M8 8.4V14M4.5 9.2c.8 1.4 1.9 2.2 3.5 2.7M11.5 9.2c-.8 1.4-1.9 2.2-3.5 2.7M3.2 13.2c1.5-.4 3-.9 4.8-1.3M12.8 13.2c-1.5-.4-3-.9-4.8-1.3"/></svg>Mycelium<span id="workspace-mycelial-badge" class="mycelial-count-badge hidden"></span></button>
+                <button type="button" id="workspace-toggle-pins" aria-controls="workspace-message-pins" aria-expanded="false" title="Saved messages"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2l5.2 3v6L8 14l-5.2-3V5z"/><path d="M8 5.2v5.6M5.8 7.5L8 9.1l2.2-1.6"/></svg>Leaves</button>
+                <button type="button" id="workspace-toggle-right" aria-controls="workspace-right" aria-expanded="false"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 4.5a1.3 1.3 0 0 1 1.3-1.3h3l1.3 1.5h4.7a1.3 1.3 0 0 1 1.3 1.3v5.7a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z"/></svg>Workspace</button>
+                <button type="button" id="workspace-goals" class="hidden"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="2.2"/><path d="M8 2.5V4M8 12v1.5M2.5 8H4M12 8h1.5"/></svg>Goals</button>
             </nav>
             <div id="workspace-new-chat-settings" hidden>
+                <label for="workspace-new-harness">Harness</label><select id="workspace-new-harness" class="model-harness-select" aria-label="Harness"></select>
                 <label for="workspace-new-model">Model</label><select id="workspace-new-model"></select>
-                <label for="workspace-new-effort">Thinking</label><select id="workspace-new-effort"><option value="low">Low</option><option value="medium">Medium</option><option value="high" selected>High</option><option value="xhigh">Extra high</option></select>
+                <button type="button" id="workspace-new-1m" class="model-mod-pill hidden" aria-pressed="false" title="Toggle 1M context window">1M</button>
+                <button type="button" id="workspace-new-smart" class="model-mod-pill hidden" aria-pressed="false" title="Toggle Goose Smart / Subagents mode">Smart</button>
+                <label for="workspace-new-effort">Thinking</label><select id="workspace-new-effort"><option value="low">Low</option><option value="medium">Medium</option><option value="high" selected>High</option><option value="xhigh">Extra high</option><option value="max">Max</option></select>
                 <span>New chat · ExoHome</span>
             </div>
             <div id="chat-workspace-body">
             <aside id="workspace-left" aria-label="Current space branches" hidden>
+                <div class="workspace-pane-header" id="workspace-left-brand-bar">
+                    <div class="workspace-pane-header-title">
+                        <span class="workspace-brand-pill" id="workspace-left-pill"><img class="workspace-brand-icon" src="/static/exoloom/tree-root.svg" alt="" aria-hidden="true"><span id="workspace-left-pill-label">Branches</span></span>
+                        <h3 id="workspace-branch-heading">Branches</h3>
+                    </div>
+                    <button type="button" id="workspace-left-close" class="workspace-pane-close" title="Close sidebar" aria-label="Close sidebar">&times;</button>
+                </div>
                 <div class="workspace-actions" id="workspace-branch-tools"><button type="button" id="workspace-new-chat">New Branch</button><button type="button" id="workspace-pin-current">Pin Branch</button></div>
                 <input id="workspace-branch-filter" type="search" aria-label="Filter branches" placeholder="Find a branch">
                 <section id="workspace-project-panel" hidden>
@@ -307,7 +397,6 @@
                 <input id="workspace-conversation-filter" type="search" aria-label="Search trees" placeholder="Find a tree">
                 <div id="workspace-conversations"></div>
                 </section>
-                <h3 id="workspace-branch-heading">Branches</h3>
                 <div id="workspace-branches"></div>
             </aside>
             <div id="workspace-chat-column">
@@ -315,27 +404,165 @@
                 <div id="messages"></div>
             </div>
             </div>
-            <div id="workspace-canvas-resizer" role="separator" aria-label="Resize Canvas" aria-orientation="vertical" tabindex="0" hidden></div>
-            <aside id="workspace-canvas-pane" aria-label="Canvas working area" hidden>
-                <div class="workspace-actions"><strong>Canvas</strong><button type="button" id="workspace-canvas-pane-enable">Enable Canvas</button><button type="button" id="workspace-canvas-close">Close</button></div>
-                <iframe id="workspace-canvas-pane-iframe" title="Canvas working area" sandbox="allow-scripts allow-same-origin allow-modals allow-downloads" hidden></iframe>
+            <div id="workspace-agents-resizer" role="separator" aria-label="Resize Subagents" aria-orientation="vertical" tabindex="0" hidden></div>
+            <aside id="workspace-agents-pane" aria-label="Subagents workspace" hidden>
+                <section id="agent-manager-panel" class="agent-manager-panel hidden" aria-label="Subagent manager" aria-live="polite">
+                    <div class="workspace-pane-header agent-manager-header">
+                        <div class="workspace-pane-header-title">
+                            <span class="workspace-brand-pill"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="4.2" r="2.1"/><circle cx="3.6" cy="11.6" r="1.8"/><circle cx="12.4" cy="11.6" r="1.8"/><path d="M6.8 6L4.6 9.9M9.2 6l2.2 3.9M5.4 11.6h5.2"/></svg>Agents</span>
+                            <span id="agent-pane-summary" class="agent-pane-summary">Subagents</span>
+                        </div>
+                        <div class="agent-manager-header-actions">
+                            <button type="button" id="agent-open-mycelial" title="Open Mycelium Swarm network and board">Mycelium</button>
+                            <button type="button" id="agent-activity-refresh" title="Refresh subagents" aria-label="Refresh subagents">↻</button>
+                            <button type="button" id="agent-pane-expand" title="Expand or collapse Subagents pane" aria-label="Expand or collapse Subagents pane" aria-pressed="false">⇔</button>
+                            <button type="button" id="agent-manager-close" class="workspace-pane-close" title="Close subagents workspace" aria-label="Close subagents workspace">&times;</button>
+                        </div>
+                    </div>
+                    <div class="agent-workspace-controls">
+                        <input type="search" id="agent-search-input" placeholder="Search ID, task, model, status, sensitive…" aria-label="Search subagent runs" autocomplete="off" spellcheck="false">
+                        <div class="agent-filter-pills" role="tablist" aria-label="Filter subagents by status">
+                            <button type="button" class="agent-filter-pill active" role="tab" aria-selected="true" data-agent-filter="all">All</button>
+                            <button type="button" class="agent-filter-pill" role="tab" aria-selected="false" data-agent-filter="active">Active</button>
+                            <button type="button" class="agent-filter-pill" role="tab" aria-selected="false" data-agent-filter="attention">Attention</button>
+                            <button type="button" class="agent-filter-pill hidden" role="tab" aria-selected="false" data-agent-filter="airlock">Airlock</button>
+                            <button type="button" class="agent-filter-pill" role="tab" aria-selected="false" data-agent-filter="completed">Done</button>
+                            <button type="button" class="agent-filter-pill" role="tab" aria-selected="false" data-agent-filter="failed">Failed</button>
+                        </div>
+                        <div class="agent-airlock-bar">
+                            <span class="agent-airlock-label">Airlock</span>
+                            <div class="agent-airlock-modes" role="group" aria-label="Workspace airlock policy">
+                                <button type="button" class="agent-airlock-mode-btn active" data-airlock-mode="strict" aria-pressed="true" title="Every sensitive child handoff holds for human review">Strict</button>
+                                <button type="button" class="agent-airlock-mode-btn" data-airlock-mode="guarded" aria-pressed="false" title="Auto-release clean completed local handoffs; hold flagged/failed runs">Guarded</button>
+                                <button type="button" class="agent-airlock-mode-btn" data-airlock-mode="trusted_local" aria-pressed="false" title="Auto-release completed local handoffs directly without PII filtering (raw logs remain local)">Trusted local</button>
+                            </div>
+                            <button type="button" id="agent-airlock-blocklist-toggle" class="agent-airlock-blocklist-toggle" aria-expanded="false" aria-controls="agent-airlock-blocklist-panel">Blocklist</button>
+                        </div>
+                        <div id="agent-airlock-blocklist-panel" class="agent-airlock-blocklist-panel hidden">
+                            <textarea id="agent-airlock-blocklist-input" rows="2" placeholder="One sensitive term per line (names, IDs, domains)…"></textarea>
+                            <div class="agent-airlock-blocklist-actions">
+                                <span id="agent-airlock-blocklist-status" class="agent-airlock-blocklist-status" role="status"></span>
+                                <button type="button" id="agent-airlock-blocklist-save">Save blocklist</button>
+                            </div>
+                        </div>
+                    </div>
+                    <section id="agent-attention" class="agent-attention hidden" aria-label="Needs your decision">
+                        <div class="agent-attention-title"><strong>Needs you</strong></div>
+                        <div id="agent-attention-list" class="agent-attention-list"></div>
+                    </section>
+                    <section id="agent-airlock-queue" class="agent-airlock-queue hidden" aria-label="Private handoffs awaiting release"></section>
+                    <div id="agent-activity-list" class="agent-manager-list"></div>
+                </section>
+            </aside>
+            <aside id="workspace-mycelial-pane" aria-label="Mycelium Swarm coordination" hidden>
+                <div class="mycelial-header">
+                    <div class="mycelial-header-title">
+                        <span class="mycelial-brand-pill"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2c-1.1 0-1.9 1.3-1.9 3.1S6.9 8.4 8 8.4s1.9-1.3 1.9-3.1S9.1 2.2 8 2.2zM8 8.4V14M4.5 9.2c.8 1.4 1.9 2.2 3.5 2.7M11.5 9.2c-.8 1.4-1.9 2.2-3.5 2.7"/></svg>Mycelium</span>
+                        <span id="mycelial-swarm-title">Workspace Mycelium Network</span>
+                    </div>
+                    <div class="mycelial-header-actions">
+                        <button type="button" id="mycelial-edit-title" title="Rename swarm" aria-label="Rename swarm">✎</button>
+                        <button type="button" id="mycelial-new-swarm" title="Archive current and start a fresh swarm" aria-label="Start fresh swarm">+ New</button>
+                        <button type="button" id="mycelial-clear-swarm" title="Archive current swarm (keeps read-only history)" aria-label="Archive current swarm">Archive</button>
+                        <button type="button" id="mycelial-refresh" title="Refresh swarm state" aria-label="Refresh swarm state">↻</button>
+                        <button type="button" id="mycelial-expand" title="Expand or collapse Mycelium pane" aria-label="Expand or collapse Mycelium pane" aria-pressed="false">⇔</button>
+                        <button type="button" id="mycelial-close" title="Close Mycelium pane" aria-label="Close Mycelium pane">&times;</button>
+                    </div>
+                </div>
+                <div class="mycelial-subbar">
+                    <div class="mycelial-tabs" role="tablist" aria-label="Mycelium views">
+                        <button type="button" class="mycelial-tab-btn active" role="tab" aria-selected="true" aria-controls="mycelial-tab-body" data-tab="network">Network</button>
+                        <button type="button" class="mycelial-tab-btn" role="tab" aria-selected="false" aria-controls="mycelial-tab-body" data-tab="overview">Overview</button>
+                        <button type="button" class="mycelial-tab-btn" role="tab" aria-selected="false" aria-controls="mycelial-tab-body" data-tab="board">Board</button>
+                        <button type="button" class="mycelial-tab-btn" role="tab" aria-selected="false" aria-controls="mycelial-tab-body" data-tab="models">Models</button>
+                    </div>
+                    <div class="mycelial-meta-right">
+                        <span id="mycelial-swarm-status" class="mycelial-status-pill status-empty">empty</span>
+                        <span id="mycelial-roster-summary">No active swarm yet</span>
+                    </div>
+                </div>
+                <div id="mycelial-switcher-bar" class="mycelial-switcher-bar" hidden>
+                    <label class="mycelial-switcher-label" for="mycelial-swarm-select">Swarm</label>
+                    <select id="mycelial-swarm-select" aria-label="Select workspace swarm"></select>
+                    <div id="mycelial-archived-actions" class="mycelial-archived-actions" hidden>
+                        <span class="mycelial-archived-tag">Archived · Read-only</span>
+                        <button type="button" id="mycelial-reopen-swarm" title="Reopen this archived swarm">Reopen</button>
+                        <button type="button" id="mycelial-fork-swarm" title="Start a fresh swarm seeded from this swarm">Fork</button>
+                        <button type="button" id="mycelial-delete-swarm" class="btn-danger" title="Permanently delete this archived swarm">Delete</button>
+                        <button type="button" id="mycelial-back-active" hidden title="Return to active workspace swarm">Active</button>
+                    </div>
+                </div>
+                <div id="mycelial-tab-body" role="tabpanel"></div>
+            </aside>
+            <aside id="workspace-tree-pane" aria-label="Tree View branch map" hidden>
+                <div class="branch-map-header">
+                    <div class="branch-map-header-title">
+                        <span class="branch-map-brand-pill"><img class="branch-map-brand-icon" src="/static/exoloom/tree-root.svg" alt="" aria-hidden="true">Tree</span>
+                        <span id="branch-map-title">Branch map</span>
+                    </div>
+                    <div class="branch-map-header-actions">
+                        <button type="button" id="branch-map-refresh" title="Refresh branch map" aria-label="Refresh branch map">↻</button>
+                        <button type="button" id="branch-map-expand" title="Expand or collapse Tree View" aria-label="Expand or collapse Tree View" aria-pressed="false">⇔</button>
+                        <button type="button" id="branch-map-full" title="Open the whole tree canvas">Full tree</button>
+                        <button type="button" id="branch-map-close" title="Close Tree View" aria-label="Close Tree View">&times;</button>
+                    </div>
+                </div>
+                <div class="branch-map-subbar">
+                    <span id="branch-map-summary"></span>
+                    <button type="button" id="branch-map-return" hidden>Back to current branch</button>
+                </div>
+                <div id="branch-map-body"></div>
+                <div id="branch-map-inspector" aria-live="polite"></div>
             </aside>
             <aside id="workspace-right" aria-label="Workspace artifacts and activity" hidden>
-                <h3>Workspace</h3><p id="workspace-path"></p>
-                <div class="workspace-actions"><button type="button" id="workspace-artifacts-refresh">Refresh artifacts</button></div>
-                <p id="workspace-activity" role="status"></p>
-                <p id="workspace-usage" role="status"></p>
-                <h3>Artifacts</h3><div id="workspace-artifacts"></div>
-                <h3>Files</h3><div id="workspace-files"></div>
-                <details><summary>Git status and history</summary><button type="button" id="workspace-git-refresh">Refresh Git</button><pre id="workspace-git">Open to inspect this workspace.</pre></details>
-                <h3>Canvas</h3><button type="button" id="workspace-canvas-enable">Enable Canvas</button>
-                <iframe id="workspace-canvas-iframe" title="Workspace Canvas" sandbox="allow-scripts allow-same-origin allow-modals allow-downloads" hidden></iframe>
+                <div class="workspace-pane-header">
+                    <div class="workspace-pane-header-title">
+                        <span class="workspace-brand-pill"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 4.5a1.3 1.3 0 0 1 1.3-1.3h3l1.3 1.5h4.7a1.3 1.3 0 0 1 1.3 1.3v5.7a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z"/></svg>Workspace</span>
+                        <span id="workspace-right-title">Space</span>
+                    </div>
+                    <button type="button" id="workspace-right-close" class="workspace-pane-close" title="Close Workspace" aria-label="Close Workspace">&times;</button>
+                </div>
+                <div id="workspace-right-body">
+                    <section class="workspace-card-section">
+                        <p id="workspace-path"></p>
+                        <div class="workspace-actions"><button type="button" id="workspace-artifacts-refresh">Refresh artifacts</button></div>
+                        <p id="workspace-activity" role="status"></p>
+                        <p id="workspace-usage" role="status"></p>
+                    </section>
+                    <h3>Extensions</h3><div id="workspace-extensions"></div>
+                    <h3>Artifacts</h3><div id="workspace-artifacts"></div>
+                    <h3>Files</h3><div id="workspace-files"></div>
+                    <details class="workspace-disclosure"><summary>Git status and history</summary><button type="button" id="workspace-git-refresh">Refresh Git</button><pre id="workspace-git">Open to inspect this workspace.</pre></details>
+                    <h3>Canvas</h3>
+                    <div id="workspace-canvas-section" class="workspace-canvas-section">
+                        <div id="workspace-canvas-links" class="workspace-canvas-links hidden">
+                            <a id="workspace-canvas-link" class="workspace-ext-link" target="_blank" rel="noopener">Open Canvas ↗</a>
+                            <button type="button" id="workspace-canvas-copy" class="workspace-canvas-action hidden" title="Copy direct Canvas URL">Copy link</button>
+                        </div>
+                        <div id="workspace-canvas-disabled" class="workspace-canvas-disabled">
+                            <span class="workspace-empty-hint">Canvas is off for this conversation.</span>
+                            <button type="button" id="workspace-canvas-enable">Enable Canvas</button>
+                        </div>
+                    </div>
+                </div>
             </aside>
             </div>
         </div>
 
         <!-- Shared input area (visible on both chat and tree views) -->
         <div id="input-area" class="hidden">
+            <section id="subagent-attention-bar" class="subagent-attention-bar hidden" aria-label="Subagent permission requests" aria-live="polite">
+                <div class="subagent-attention-pill">
+                    <span class="subagent-attention-flag" aria-hidden="true">&#x2691;</span>
+                    <span id="subagent-attention-summary" class="subagent-attention-summary"></span>
+                    <div class="subagent-attention-actions">
+                        <button type="button" id="subagent-attention-review" aria-expanded="false" aria-controls="subagent-attention-drawer">Review</button>
+                        <button type="button" id="subagent-attention-dismiss" class="hidden" title="Hide private handoff alerts for now (manual release stays available in each agent card)">Dismiss</button>
+                        <button type="button" id="subagent-attention-open-agents" title="Open Subagents panel">Agents</button>
+                    </div>
+                </div>
+                <div id="subagent-attention-drawer" class="subagent-attention-drawer hidden"></div>
+            </section>
             <div id="codex-goal-row" class="hidden">
                 <div class="codex-goal-main" title="Current Codex goal">
                     <span class="codex-goal-label">Goal</span>
@@ -377,14 +604,17 @@
                     <span class="ooda-toggle-label">OODA</span>
                 </label>
                 <button id="btn-state-panel-chat" title="View and edit state cards for this branch — character moods, scene details, and lore tracked by the OODA harness" class="hidden branch-state-btn"><span class="delta-glow">δ</span> Branch State</button>
-                <button id="btn-backstage" title="Backstage — chat with an agent to edit state cards" class="backstage-btn">🎭</button>
+                <button id="btn-backstage" title="Backstage — chat with an agent to edit state cards" aria-label="Backstage — edit state cards" class="backstage-btn"><svg class="ws-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5c3.5 1.2 7.5 1.2 11 0v4.8c0 3.2-2.4 5.2-5.5 5.8-3.1-.6-5.5-2.6-5.5-5.8z"/><path d="M5.5 7h1.4M9.1 7h1.4M5.8 10.2c1.2.9 3.2.9 4.4 0"/></svg></button>
                 <div id="branch-count-control" class="branch-count-pill" title="Number of response branches to generate. Click to cycle.">
                     <span class="branch-count-icon">⑂</span>
                     <span class="branch-count-value" id="branch-count-value">1</span>
                 </div>
             </div>
             <div id="cc-inline-controls" class="hidden">
-                <select id="cc-model-inline" title="Model"></select>
+                <select id="cc-harness-inline" class="model-harness-select" title="Harness" aria-label="Harness"></select>
+                <select id="cc-model-inline" title="Model" aria-label="Model"></select>
+                <button type="button" id="cc-1m-inline" class="model-mod-pill hidden" aria-pressed="false" title="Toggle 1M context window">1M</button>
+                <button type="button" id="cc-smart-inline" class="model-mod-pill hidden" aria-pressed="false" title="Toggle Goose Smart / Subagents mode">Smart</button>
                 <select id="cc-effort-inline" title="Thinking effort">
                     <option value="low">Low</option>
                     <option value="medium">Medium</option>
@@ -394,27 +624,6 @@
                 </select>
                 <button id="btn-canvas-toggle" class="hidden" title="Toggle Canvas view">Canvas</button>
                 <span id="canvas-slug-pill" class="canvas-slug-pill hidden" title="Click to copy direct canvas URL"></span>
-                <div id="agent-manager-anchor" class="agent-manager-anchor hidden">
-                    <button type="button" id="btn-agent-manager" class="agent-manager-toggle" title="Manage Loom subagents" aria-expanded="false" aria-controls="agent-manager-panel">
-                        <span>Agents</span>
-                        <span id="agent-dock-status">No active tasks</span>
-                        <span id="agent-manager-count" class="agent-manager-count hidden" aria-label="Active subagents"></span>
-                    </button>
-                    <button type="button" id="agent-dock-attention" class="hidden" aria-controls="agent-manager-panel"></button>
-                    <section id="agent-manager-panel" class="agent-manager-panel hidden" aria-label="Subagent manager" aria-live="polite">
-                        <div class="agent-manager-header">
-                            <div>
-                                <strong>Subagents</strong>
-                                <span>Durable Loom-managed runs</span>
-                            </div>
-                            <div class="agent-manager-header-actions">
-                                <button type="button" id="agent-activity-refresh" title="Refresh subagents">↻</button>
-                                <button type="button" id="agent-manager-close" title="Close subagent manager">&times;</button>
-                            </div>
-                        </div>
-                        <div id="agent-activity-list" class="agent-manager-list"></div>
-                    </section>
-                </div>
             </div>
             <div id="input-row">
                 <label id="btn-attach" title="Attach file">
@@ -464,7 +673,12 @@
             </div>
             <div class="form-group hidden" id="cc-model-group">
                 <label for="cc-model">Model</label>
-                <select id="cc-model" class="form-select"></select>
+                <div class="model-cascade-row">
+                    <select id="cc-harness" class="form-select model-harness-select" aria-label="Harness"></select>
+                    <select id="cc-model" class="form-select"></select>
+                    <button type="button" id="cc-1m" class="model-mod-pill hidden" aria-pressed="false" title="Toggle 1M context window">1M</button>
+                    <button type="button" id="cc-smart" class="model-mod-pill hidden" aria-pressed="false" title="Toggle Goose Smart / Subagents mode">Smart</button>
+                </div>
             </div>
             <div class="form-group hidden" id="cc-effort-group">
                 <label for="cc-effort">Thinking Effort</label>
@@ -497,7 +711,7 @@
             </div>
             <div class="form-group hidden" id="weave-system-prompt-group">
                 <label for="weave-system-prompt">System message</label>
-                <textarea id="weave-system-prompt" rows="5" placeholder="Define the roleplay rules, style, viewpoint, boundaries, and continuity expectations..."></textarea>
+                <textarea id="weave-system-prompt" rows="5" placeholder="Define the assistant role, task, response format, style, and continuity expectations..."></textarea>
             </div>
             <div class="form-group">
                 <label>Your Persona <span class="label-hint">(optional — who are you in this RP?)</span></label>
@@ -558,18 +772,35 @@
                         <option value="strict">Strict — workspace reads; ask for edits and commands</option>
                         <option value="balanced">Balanced — workspace reads and edits; ask for commands</option>
                         <option value="trusted">Trusted — allow workspace reads, edits, and commands</option>
-                        <option value="trust_review">Full Trust</option>
+                        <option value="trust_review">Full Trust *</option>
                     </select>
-                    <span class="hint" id="cfg-permission-profile-hint">Applies to requests sent to Loom, not native auto-approved tools. Native safeguards and role restrictions still apply. Strict/Balanced/Trusted ask for outside-path, network, and unknown requests. Trust — destructive review only automatically allows those too; only recognized destructive operations ask, always one-time. Unrecognized destructive scripts can pass. Existing branch rules expire on revocation or server restart.</span>
+                    <span class="hint" id="cfg-permission-profile-hint">Applies to requests sent to Loom, not native auto-approved tools. Native safeguards and role restrictions still apply. Strict/Balanced/Trusted ask for outside-path, network, and unknown requests, plus plan mode and file preservation reviews. Full Trust * auto-allows bridged requests, plan mode, and Edit/Write operations while still saving pre-write recovery copies silently; only recognized destructive operations and unbacked deletions ask, always one-time. Unrecognized destructive scripts can pass. Existing branch rules expire on revocation or server restart.</span>
                     <div id="cfg-permission-rules" aria-live="polite"></div>
+                </div>
+                <div class="form-group" id="cfg-push-grants-group">
+                    <label for="cfg-push-grant-path">Persistent push destinations (this workspace) <span id="cfg-push-elevated-badge" class="push-elevated-badge hidden">Elevated maintenance workspace</span></label>
+                    <span class="hint" id="cfg-push-grants-hint">Saved folders allow agents in this workspace to push updated files (including subfolders and overwrites, with recovery copies kept) across restarts. Unapproved folders always prompt even under Full Trust *.</span>
+                    <div id="cfg-push-grants" aria-live="polite"></div>
+                    <div class="push-grant-add-row">
+                        <input type="text" id="cfg-push-grant-path" class="form-input" placeholder="Absolute destination folder (e.g. C:\Users\...\OneDrive\Course)" aria-label="Destination folder path">
+                        <input type="text" id="cfg-push-grant-label" class="form-input" maxlength="80" placeholder="Optional label" aria-label="Destination label">
+                        <button type="button" class="btn-mini" id="btn-add-push-grant">Add folder</button>
+                    </div>
                 </div>
                 <div class="settings-overrides" id="cfg-overrides-loom">
                     <div class="form-group">
                         <label for="cfg-cc-model">Model <span class="field-help" tabindex="0" aria-label="Loom Model help" data-tip="Per-conversation provider model for Loom agent spaces: Claude, Codex, Gemini, Goose, OpenRouter, and related entries. This does not change the model loaded in llama-server.">?</span></label>
                         <div class="label-with-action">
                             <button type="button" class="btn-mini" id="btn-refresh-cc-models" title="Refresh cloud & agent models (Claude, Antigravity, Codex)">↻ Refresh</button>
+                            <button type="button" class="btn-mini" id="btn-picker-order" aria-pressed="false" title="Your custom order from Customize… (click for Artificial Analysis order)">Order: custom</button>
+                            <button type="button" class="btn-mini" id="btn-customize-cc-models" title="Choose, hide, group and order models in every picker">Customize…</button>
                         </div>
-                        <select id="cfg-cc-model" class="form-select"></select>
+                        <div class="model-cascade-row">
+                            <select id="cfg-cc-harness" class="form-select model-harness-select" aria-label="Harness"></select>
+                            <select id="cfg-cc-model" class="form-select"></select>
+                            <button type="button" id="cfg-cc-1m" class="model-mod-pill hidden" aria-pressed="false" title="Toggle 1M context window">1M</button>
+                            <button type="button" id="cfg-cc-smart" class="model-mod-pill hidden" aria-pressed="false" title="Toggle Goose Smart / Subagents mode">Smart</button>
+                        </div>
                     </div>
                     <div class="form-group" id="cfg-cc-effort-group">
                         <label for="cfg-cc-effort">Reasoning effort <span class="field-help" tabindex="0" aria-label="Thinking Effort help" data-tip="Provider-side reasoning budget where supported. Higher can help hard coding or planning tasks but takes longer and can cost more tokens. Local llama selectors do not use this knob.">?</span></label>
@@ -636,6 +867,11 @@
                     <p id="settings-openrouter-status" class="hint" role="status">Usage has not been loaded.</p>
                     <p id="settings-openrouter-account" class="hint"></p>
                 </section>
+                <section id="media-usage-monitor" aria-labelledby="media-usage-title" data-hide-unconfigured hidden>
+                    <div class="settings-divider"><span id="media-usage-title">Media usage</span></div>
+                    <div class="media-usage-content"></div>
+                    <p class="hint" role="status"></p>
+                </section>
             </div>
 
             <!-- Display -->
@@ -652,9 +888,9 @@
                         <label>Style<select id="appearance-theme"><option value="legacy">Legacy Loom</option><option value="exoloom">Exoloom</option><option value="studio">Studio (Custom / Work)</option></select></label>
                         <label>Text font<select id="appearance-font"><option value="readable">Space Grotesk · readable</option><option value="orbitron">Orbitron · portal lettering</option><option value="mono">Monospace</option></select></label>
                         <label id="wrap-appearance-scene">Exoloom background<select id="appearance-scene"><option value="reference">Supplied artwork (exact)</option><option value="animated">Live portal renderer</option><option value="video">Video loop (30 fps)</option></select></label>
-                        <label id="wrap-appearance-color">Accent palette<select id="appearance-color"><option value="slate">Tactical Slate (Work)</option><option value="sage">Stealth Sage (Work)</option><option value="amber">Warm Amber (Work)</option><option value="navy">Midnight Navy (Work)</option><option value="crimson">Crimson (Work)</option><option value="custom">Custom Hex / School Color...</option><option value="cyan">Neon cyan</option><option value="violet">Violet</option><option value="ember">Ember</option><option value="mint">Mint</option><option value="reference">Portal preset (unaltered)</option><option value="original">Original spectrum</option></select></label>
+                        <label id="wrap-appearance-color">Accent palette<select id="appearance-color"><option value="slate">Tactical Slate (Work)</option><option value="sage">Stealth Sage (Work)</option><option value="amber">Warm Amber (Work)</option><option value="navy">Midnight Navy (Work)</option><option value="crimson">Crimson (Work)</option><option value="custom">Custom color...</option><option value="cyan">Neon cyan</option><option value="violet">Violet</option><option value="ember">Ember</option><option value="mint">Mint</option><option value="reference">Portal preset (unaltered)</option><option value="original">Original spectrum</option></select></label>
                         <div id="wrap-appearance-custom-color" class="appearance-color-picker-wrap" style="display: none;">
-                            <label>Custom / school color
+                            <label>Custom color
                                 <div class="color-picker-row">
                                     <input type="color" id="appearance-customColor" value="#94a3b8">
                                     <input type="text" id="appearance-customColorText" placeholder="#00274c" maxlength="7" spellcheck="false">
@@ -707,7 +943,7 @@
                                 <label>Middle<input type="color" id="appearance-brailleColor2" value="#c084fc"></label>
                                 <label>End<input type="color" id="appearance-brailleColor3" value="#fb7185"></label>
                             </div>
-                            <p class="hint" id="braille-blackhole-status" role="status">Black hole: non-rotating spacetime, sampled into eight-dot cells. Colors are artistic; small details are lost.</p>
+                            <p class="hint" id="braille-blackhole-status" role="status">Orbit Schwarzschild ray tracing → Braille dots + lensed isolines (WebGL2, with 2D fallback).</p>
                         </div>
                         <label id="wrap-appearance-fps">Animation frame limit<select id="appearance-fps"><option value="20">20 fps · battery saver</option><option value="30">30 fps</option><option value="60">60 fps</option></select></label>
                     </div>
@@ -721,7 +957,7 @@
                         <label><input type="checkbox" id="appearance-stationary">Pause camera orbit</label>
                     </div>
                     <button type="button" class="btn-secondary" id="appearance-reset">Reset appearance</button>
-                    <p class="hint">Exoloom is the signature default; Studio defaults to locked-in work mode with custom school colors, wallpapers, glass translucencies, and vintage/sci-fi effects; Legacy Loom restores the original black-and-neon look.</p>
+                    <p class="hint">Exoloom is the signature default; Studio defaults to locked-in work mode with custom colors, wallpapers, glass translucencies, and vintage/sci-fi effects; Legacy Loom restores the original black-and-neon look.</p>
                 </fieldset>
                 <div class="form-group toggle-row">
                     <label for="cfg-blackhole">
@@ -892,11 +1128,11 @@ assistant: *Another example response*"></textarea>
     </div>
 
     <!-- Artifact Preview Modal -->
-    <div id="modal-preview" class="modal hidden">
+    <div id="modal-preview" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-preview-title">
         <div class="modal-backdrop" data-close-modal-preview></div>
-        <div class="modal-content" style="max-width:85vw;width:85vw;max-height:90vh;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-                <h2 style="margin-bottom:0;">Preview</h2>
+        <div class="modal-content preview-modal-content">
+            <div class="preview-modal-header">
+                <h2 id="modal-preview-title">Preview</h2>
                 <button class="btn-secondary" data-close-modal-preview>Close</button>
             </div>
             <div id="preview-modal-body"></div>
@@ -908,46 +1144,56 @@ assistant: *Another example response*"></textarea>
     <script src="https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
     <script src="/static/acidburn-galaxy.js?v=12"></script>
-    <script src="/static/exoloom/background.js?v=4"></script>
+    <script src="/static/exoloom/background.js?v=9"></script>
     <script src="/static/exoloom/lettering.js?v=1"></script>
-    <script src="/static/exoloom/branding.js?v=5"></script>
-    <script src="/static/blackhole.js?v=18"></script>
+    <script src="/static/exoloom/branding.js?v=7"></script>
+    <script src="/static/blackhole.js?v=23"></script>
     <script src="/static/model-registry.js?v=1"></script>
     <script src="/api/model-registry.js"></script>
-    <script src="/static/app.js?v=145"></script>
-    <script src="/static/ui/conversation-cursors.js?v=1"></script>
+    <script src="/static/app.js?v=179"></script>
+    <script src="/static/ui/conversation-cursors.js?v=2"></script>
     <script src="/static/ui/attachments.js?v=1"></script>
-    <script src="/static/ui/branch-navigation.js?v=1"></script>
+    <script src="/static/ui/branch-navigation.js?v=5"></script>
     <script src="/static/ui/conversation-list.js?v=1"></script>
-    <script src="/static/ui/new-conversation.js?v=1"></script>
-    <script src="/static/ui/model-controls.js?v=1"></script>
+    <script src="/static/ui/new-conversation.js?v=2"></script>
+    <script src="/static/ui/model-controls.js?v=12"></script>
+    <script src="/static/ui/model-cascade.js?v=2"></script>
+    <script src="/static/ui/model-picker-editor.js?v=5"></script>
     <script src="/static/ui/state-cards.js?v=1"></script>
     <script src="/static/ui/character-library.js?v=1"></script>
     <script src="/static/ui/home-search.js?v=1"></script>
     <script src="/static/weave-settings.js?v=1"></script>
     <script src="/static/coordination.js?v=2"></script>
-    <script src="/static/chat.js?v=210"></script>
+    <script src="/static/chat.js?v=239"></script>
     <script src="/static/chat/live-draft.js?v=1"></script>
-    <script src="/static/chat/agents.js?v=1"></script>
-    <script src="/static/chat/markdown.js?v=1"></script>
-    <script src="/static/chat/tool-render.js?v=1"></script>
-    <script src="/static/chat/attestation.js?v=1"></script>
-    <script src="/static/chat/stream-render.js?v=1"></script>
-    <script src="/static/chat/message-actions.js?v=1"></script>
-    <script src="/static/chat/permissions.js?v=1"></script>
+    <script src="/static/chat/agents.js?v=14"></script>
+    <script src="/static/chat/markdown.js?v=2"></script>
+    <script src="/static/chat/tool-render.js?v=3"></script>
+    <script src="/static/chat/attestation.js?v=3"></script>
+    <script src="/static/chat/stream-render.js?v=9"></script>
+    <script src="/static/chat/message-actions.js?v=2"></script>
+    <script src="/static/chat/permissions.js?v=2"></script>
     <script src="/static/chat/slash-goal.js?v=1"></script>
-    <script src="/static/chat/notifications.js?v=1"></script>
-    <script src="/static/chat/canvas.js?v=1"></script>
+    <script src="/static/chat/notifications.js?v=4"></script>
+    <script src="/static/chat/canvas.js?v=3"></script>
+    <script src="/static/chat/mycelial.js?v=4"></script>
+    <script src="/static/chat/branch-map.js?v=6"></script>
     <script src="/static/workspace-favicon.js?v=1"></script>
-    <script src="/static/tree.js?v=42"></script>
-    <script src="/static/chat-workspace.js?v=19"></script>
-    <script src="/static/admin/provider-usage.js?v=5"></script>
-    <script src="/static/settings-usage.js?v=2"></script>
-    <link rel="stylesheet" href="/static/message-pins.css?v=4">
-    <link rel="stylesheet" href="/static/header-icons.css?v=1">
-    <link rel="stylesheet" href="/static/workspace-navigation.css?v=6">
-    <script src="/static/message-pins.js?v=4"></script>
-    <link rel="stylesheet" href="/static/usage-panel.css?v=2">
-    <script src="/static/usage-panel.js?v=1"></script>
+    <script src="/static/tree.js?v=55"></script>
+    <script src="/static/chat-workspace.js?v=36"></script>
+    <script src="/static/admin/provider-usage.js?v=9"></script>
+    <script src="/static/admin/media-usage.js?v=3"></script>
+    <script src="/static/settings-usage.js?v=6"></script>
+    <link rel="stylesheet" href="/static/message-pins.css?v=8">
+    <link rel="stylesheet" href="/static/header-icons.css?v=18">
+    <link rel="stylesheet" href="/static/workspace-navigation.css?v=7">
+    <link rel="stylesheet" href="/static/mycelial.css?v=3">
+    <link rel="stylesheet" href="/static/branch-map.css?v=4">
+    <script src="/static/message-pins.js?v=8"></script>
+    <link rel="stylesheet" href="/static/usage-panel.css?v=3">
+    <script src="/static/usage-panel.js?v=2"></script>
+    <script src="/static/studio-picker.js?v=4" defer></script>
+    <script src="/static/studio-spinners.js?v=2" defer></script>
+    <script src="/static/header-collapse.js?v=2" defer></script>
 </body>
 </html>

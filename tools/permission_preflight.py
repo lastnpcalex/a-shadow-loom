@@ -119,7 +119,8 @@ def source_identity():
     for name in sorted(files):
         digest.update(name.encode())
         digest.update((ROOT / name).read_bytes())
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True, timeout=5)
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True,
+                          timeout=5, creationflags=0x08000000 if sys.platform == "win32" else 0)
     commit = head.stdout.strip()
     return {"commit": commit if re.fullmatch(r"[0-9a-f]{40,64}", commit) else None,
             "tested_source_sha256": digest.hexdigest()}
@@ -134,11 +135,11 @@ def test_environment(native, trust_agy):
             "LOOM_CLIENT_INSTANCE_ID", "LOOM_PERMISSION_SCOPE", "LOOM_CONV_ID", "LOOM_NROL_OPERATOR",
             "LOOM_BACKSTAGE_PARENT_ID", "PYTEST_ADDOPTS",
             "LOOM_OPERATOR_MODE", "LOOM_INSTANCE_ID", "LOOM_DATA_ROOT",
-            "LOOM_WORKSPACE_ROOT", "LOOM_INSTANCE_REGISTRY", "LOOM_MACHINE_RELAY_KEY",
-            "LOOM_HISTORY_TOKEN",
+            "LOOM_WORKSPACE_ROOT", "LOOM_INSTANCE_REGISTRY", "LOOM_EXTENSIONS_DIR", "LOOM_MACHINE_RELAY_KEY",
+            "LOOM_HISTORY_TOKEN", "LOOM_AGY_ACP", "LOOM_PREPARATION",
         }:
             env.pop(name, None)
-    env.update( LOOM_USE_LLAMA="0")
+    env.update(NROL_AO_AUTO_MCP="0", LOOM_USE_LLAMA="0")
     if native:
         env.update(LOOM_RUN_LIVE_GOOSE_PERMISSION_TEST="1", LOOM_RUN_LIVE_CODEX_PERMISSION_TEST="1",
                    LOOM_RUN_NATIVE_HARNESS_PERMISSIONS="1")
@@ -154,7 +155,8 @@ def run_stage(name, selectors, artifacts, *, native=False, trust_agy=False):
                f"--basetemp={artifacts / (name + '-tmp')}"]
     print(f"Running {name} acceptance...", flush=True)
     with (artifacts / f"{name}.log").open("x", encoding="utf-8") as log:
-        result = subprocess.run(command, cwd=ROOT, env=test_environment(native, trust_agy), stdout=log, stderr=log)
+        result = subprocess.run(command, cwd=ROOT, env=test_environment(native, trust_agy), stdout=log, stderr=log,
+                                creationflags=0x08000000 if sys.platform == "win32" else 0)
     summary = read_stage(xml, result.returncode, native=native)
     print(f"{name}: {summary['tests']}; accepted={summary['passed']}", flush=True)
     return summary

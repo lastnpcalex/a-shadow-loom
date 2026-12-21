@@ -17,7 +17,7 @@ import time
 import uuid
 
 from exo.core import database as db
-from exo.runtime import agent_access
+from exo.runtime import agent_access, airlock_scanner
 import psutil
 from exo.runtime.agent_events import ChildEventWriter
 
@@ -114,16 +114,54 @@ def _scope_contains(parent: dict, child: dict) -> bool:
     ) for child_path in child_paths)
 
 
+# Admission ceiling for independent leaf jobs. Each leaf is a provider CLI
+# process tree (plus MCP servers), so the cap bounds machine load and
+# provider anti-abuse exposure; it is not a measured quality optimum.
+DEFAULT_MAX_CONCURRENT = 8
+MAX_CONCURRENT_CEILING = 32
+
+
+def _bounded_int(raw, default: int, low: int, high: int) -> int:
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(value, high))
+
+
+def resolve_concurrency_limits() -> dict[str, int]:
+    """Env var wins, then config.json `agent_max_concurrent`, then the default."""
+    env = os.getenv("LOOM_AGENT_MAX_CONCURRENT")
+    if env is not None and env.strip():
+        max_c = _bounded_int(env, DEFAULT_MAX_CONCURRENT, 1, MAX_CONCURRENT_CEILING)
+    else:
+        try:
+            from exo.core.config import config as _config
+            configured = int(getattr(_config, "agent_max_concurrent", 0) or 0)
+        except Exception:
+            configured = 0
+        max_c = (_bounded_int(configured, DEFAULT_MAX_CONCURRENT, 1, MAX_CONCURRENT_CEILING)
+                 if configured > 0 else DEFAULT_MAX_CONCURRENT)
+    return {
+        "max_concurrent": max_c,
+        "max_local_concurrent": max(1, int(os.getenv("LOOM_AGENT_MAX_LOCAL_CONCURRENT", "1"))),
+    }
+
+
 class AgentSupervisor:
     """Queue and run child agents without tying them to a parent turn."""
 
-    def __init__(self, launcher: Launcher | None = None, event_sink: EventSink | None = None, batch_sink=None, target_resolver=None):
+    def __init__(self, launcher: Launcher | None = None, event_sink: EventSink | None = None, batch_sink=None, target_resolver=None, maintenance=None, run_preparer=None):
+        self.maintenance = maintenance
         self.launcher = launcher
         self.event_sink = event_sink
         self.batch_sink = batch_sink
         self.target_resolver = target_resolver
-        self.max_concurrent = max(1, int(os.getenv("LOOM_AGENT_MAX_CONCURRENT", "4")))
-        self.max_local_concurrent = max(1, int(os.getenv("LOOM_AGENT_MAX_LOCAL_CONCURRENT", "1")))
+        self.run_preparer = run_preparer
+        limits = resolve_concurrency_limits()
+        self.max_concurrent = limits["max_concurrent"]
+        self.max_local_concurrent = limits["max_local_concurrent"]
+        self._resolved_concurrency_limits = dict(limits)
         # Coordinating ancestors remain alive while children execute. Bound
         # nesting as well as independent leaves to bound total process count.
         self.max_depth = max(0, int(os.getenv("LOOM_AGENT_MAX_DEPTH", "4")))
@@ -131,6 +169,15 @@ class AgentSupervisor:
         self._wake = asyncio.Event()
         self._runs: dict[str, asyncio.Task] = {}
         self._stopping = False
+
+    def _refresh_concurrency_limits(self) -> None:
+        """Apply changed config/env limits without overwriting runtime overrides."""
+        limits = resolve_concurrency_limits()
+        if limits == self._resolved_concurrency_limits:
+            return
+        self._resolved_concurrency_limits = dict(limits)
+        self.max_concurrent = limits["max_concurrent"]
+        self.max_local_concurrent = limits["max_local_concurrent"]
 
     async def _ancestors(self, run: dict, rows: dict | None = None) -> list[dict]:
         rows = rows if rows is not None else {}
@@ -347,6 +394,11 @@ class AgentSupervisor:
     async def _dispatch_loop(self) -> None:
         while True:
             try:
+                # Admin/config changes apply without restarting Main. Existing
+                # runs keep their slots; changed limits govern new admissions.
+                self._refresh_concurrency_limits()
+                if self.maintenance is not None and not self._stopping:
+                    await self.maintenance()
                 queued = await db.list_agent_runs(statuses=["queued"])
                 active_rows = await db.list_agent_runs(
                     statuses=["launching", "running", "cancel_requested"]
@@ -474,6 +526,17 @@ class AgentSupervisor:
                     run_state={"status": "cancelled", "completed_at": time.time()},
                 )
                 return
+            if self.run_preparer:
+                await self.run_preparer(run)
+                if run.get("project_dir") != (latest or {}).get("project_dir"):
+                    await db.update_agent_run(run_id, project_dir=run.get("project_dir"))
+                latest = await db.get_agent_run(run_id)
+                if latest and latest.get("cancel_requested"):
+                    await emit(
+                        "agent_cancelled", {"status": "cancelled"},
+                        run_state={"status": "cancelled", "completed_at": time.time()},
+                    )
+                    return
             await emit("agent_started", {"task": run["task"], "started_at": started})
             if not self.launcher:
                 raise RuntimeError("No agent launcher is configured")
@@ -496,15 +559,86 @@ class AgentSupervisor:
                 status = "failed"
             else:
                 status = "completed"
-            await emit(
+            run_state = {
+                "status": status,
+                "result": result or {},
+                "error": (result or {}).get("error"),
+                "completed_at": time.time(),
+                "failure_kind": (result or {}).get("failure_kind"),
+            }
+            event_payload = {
+                "status": status,
+                "result": result or {},
+                "error": (result or {}).get("error"),
+                "failure_kind": (result or {}).get("failure_kind"),
+                "pid": (latest or {}).get("pid"),
+            }
+            if (agent_access.sensitive(run) and status in {"completed", "failed", "paused"}
+                    and (latest or {}).get("pid") is None):
+                policy = await db.get_workspace_airlock_policy(run.get("project_dir") or ".")
+                raw_val = (result or {}).get("text")
+                raw_text = raw_val.strip() if isinstance(raw_val, str) else ""
+                text_valid = isinstance(raw_val, str) and bool(raw_text) and len(raw_text) <= airlock_scanner.MAX_HANDOFF_CHARS
+                if len(raw_text) > airlock_scanner.MAX_HANDOFF_CHARS:
+                    scan = {
+                        "clean": False,
+                        "finding_count": 1,
+                        "categories": ["oversized"],
+                        "findings": [],
+                        "truncated": False,
+                        "oversized": True,
+                        "scanned_at": time.time(),
+                        "policy_mode": policy["mode"],
+                    }
+                else:
+                    scan = await asyncio.to_thread(
+                        airlock_scanner.scan_handoff,
+                        raw_text,
+                        workspace_root=run.get("project_dir"),
+                        blocklist=policy["blocklist"],
+                    )
+                    scan["policy_mode"] = policy["mode"]
+                run_state["airlock_scan"] = scan
+                local_verified = agent_access.local_identity_verified(latest or run)
+                should_auto = agent_access.auto_release_allowed(
+                    policy["mode"],
+                    True,
+                    local_verified,
+                    status == "completed",
+                    not bool((latest or {}).get("cancel_requested")),
+                    text_valid,
+                    bool(scan["clean"]),
+                )
+                if should_auto:
+                    release_source = "auto_guarded" if policy["mode"] == "guarded" else "auto_trusted"
+                    run_state["released_result"] = raw_text
+                    run_state["release_source"] = release_source
+                    event_payload["disclosure_state"] = "released"
+                    event_payload["release_source"] = release_source
+                else:
+                    event_payload["disclosure_state"] = "awaiting_human_release"
+                    event_payload["release_source"] = None
+            emitted = await emit(
                 f"agent_{status}",
-                {"status": status, "result": result or {}, "error": (result or {}).get("error"),
-                 "failure_kind": (result or {}).get("failure_kind"),
-                 "pid": (latest or {}).get("pid")},
-                run_state={"status": status, "result": result or {},
-                           "error": (result or {}).get("error"), "completed_at": time.time(),
-                           "failure_kind": (result or {}).get("failure_kind")},
+                event_payload,
+                run_state=run_state,
+                require_not_cancelled=(status == "completed"),
             )
+            if emitted is None and status == "completed":
+                cancel_state = {
+                    "status": "cancelled",
+                    "result": result or {},
+                    "error": None,
+                    "cancel_requested": 1,
+                    "completed_at": time.time(),
+                    "failure_kind": None,
+                }
+                await emit(
+                    "agent_cancelled",
+                    {"status": "cancelled", "pid": (latest or {}).get("pid"),
+                     "cancel_requested": 1, "failure_kind": None},
+                    run_state=cancel_state,
+                )
         except AgentTeardownError as exc:
             # Do not emit a terminal event or unblock overlapping children.
             await emit(

@@ -19,6 +19,12 @@
     // never start an animation loop — so disabling actually frees the GPU/CPU
     // instead of just hiding the canvas.
     var _enabled = (function () {
+        try {
+            // The per-Loom appearance record is authoritative once it exists.
+            var saved = window.EXOAppearance && window.EXOAppearance.snapshot
+                ? window.EXOAppearance.snapshot() : null;
+            if (saved && typeof saved.blackhole === 'boolean') return saved.blackhole;
+        } catch {}
         try { return localStorage.getItem('loom-blackhole-disabled') !== '1'; }
         catch { return true; }
     })();
@@ -26,6 +32,7 @@
     var _started = false;
     var _appearance = window.EXOAppearance?.settings() || {color: 'original', grid: false, stationary: false, fps: 30};
     var _visualUniforms = null;
+    var _paused = false;
 
     function _useExoloom() {
         const legacy = container.querySelector(':scope > canvas');
@@ -140,6 +147,18 @@
             window.AcidburnGalaxy?.stop();
             window.EXOScene?.apply(_appearance, false);
             container.style.display = 'none';
+        },
+        pause: function () {
+            _paused = true;
+            if (_rafId !== null) { cancelAnimationFrame(_rafId); _rafId = null; }
+        },
+        resume: function () {
+            if (!_paused) return;
+            _paused = false;
+            if (_enabled && renderer && _rafId === null) {
+                lastTimestamp = performance.now();
+                animate();
+            }
         },
     };
 
@@ -638,7 +657,7 @@ void main() {
 
     var _lastPaint = 0;
     function animate(timestamp) {
-        if (!_enabled) { _rafId = null; return; }
+        if (!_enabled || _paused) { _rafId = null; return; }
         _rafId = requestAnimationFrame(animate);
         if (timestamp && timestamp - _lastPaint < 1000 / (_appearance.fps || 30)) return;
         _lastPaint = timestamp || 0;

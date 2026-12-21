@@ -26,7 +26,7 @@
             output.textContent = s.configured ?
                 'Admin requires its own password and Authy. Remembered browsers last up to ' + s.session_days +
                 ' days, with a ' + s.idle_days + '-day inactivity limit. Connect directly through Tailscale; the public portal cannot reach Admin.' :
-                'Admin login is not configured. Remote access is blocked. Set up a password and Authy here on the host before traveling.';
+                'Admin login is not configured. Remote access is blocked. Set up a password and Authy locally on this host before traveling.';
             if (!s.authenticated) return;
             const j = await request('sessions');
             sessions.replaceChildren();

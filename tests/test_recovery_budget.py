@@ -27,6 +27,21 @@ def failed_message(**updates):
     return message
 
 
+@pytest.mark.parametrize("error", [
+    "Prompt is too long: request is 1047501 tokens (limit 1000000)",
+    "Prompt is too long — this conversation is a single exchange and cannot be compacted",
+    "prompt too long: 21000 tokens > 20000 maximum",
+])
+def test_historical_first_exchange_overflow_enters_bounded_recovery(error):
+    from exo.context import turn_recovery
+    assert contract.context_exhausted(error)
+    assert turn_recovery.decide(error, []).allowed
+    assert not turn_recovery.decide(error, [], attempts=1).allowed
+    assert not turn_recovery.decide(error, [
+        {"type": "tool_use", "tool_id": "unconfirmed-write", "outcome_recorded": False}
+    ]).allowed
+
+
 @pytest.mark.parametrize("mutation", [
     {"cc_session_id": "different"}, {"cc_session_mode": "goose"},
     {"cc_model_used": "model-b"}, {"model_attestation": None},
@@ -224,6 +239,7 @@ async def test_local_config_fallback_uses_exact_model_case_insensitively(monkeyp
     assert source == "configured llama model context (runtime unavailable)"
 
 
+@pytest.mark.usefixtures("shipped_model_registry")
 async def test_metadata_budget_and_runtime_override():
     capacity, source = await budgets.context_capacity("goose:auto:openrouter:z-ai/glm-5.3-flash", "goose")
     assert capacity == 1_310_720 and source == "OpenRouter model metadata"

@@ -8,11 +8,13 @@ import httpx
 import pytest
 
 import admin_server as admin
+from exo.web import admin_usage
+from tests.test_usage_activity_integration import admin_client
 
 
 async def test_admin_identity_never_probes_instances(monkeypatch):
     probe = AsyncMock(side_effect=AssertionError('Identity must not probe Main'))
-    monkeypatch.setattr(admin, 'check_instance', probe)
+    monkeypatch.setattr(admin._process_service, 'check_instance', probe)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=admin.app),
                                 base_url='http://admin.fixture') as client:
         response = await client.get('/api/admin-status')
@@ -44,13 +46,14 @@ async def test_slow_gpu_sample_leaves_event_loop_responsive(monkeypatch, endpoin
     original_client = httpx.AsyncClient
     monkeypatch.setattr(admin.httpx, 'AsyncClient', lambda **kwargs: original_client(
         transport=httpx.MockTransport(lambda request: httpx.Response(503)), **kwargs))
-    monkeypatch.setattr(admin, '_dream_probe', AsyncMock(return_value=None))
-    monkeypatch.setattr(admin, '_dream_resolve_pid', lambda: None)
-    monkeypatch.setattr(admin, '_dream_proc_mem', lambda pid: (0, 0))
-    monkeypatch.setattr(admin, '_pids_by_signature', lambda *args: [])
+    owner = admin._dream_service
+    monkeypatch.setattr(owner, '_dream_probe', AsyncMock(return_value=None))
+    monkeypatch.setattr(owner, '_dream_resolve_pid', lambda: None)
+    monkeypatch.setattr(owner, '_dream_proc_mem', lambda pid: (0, 0))
+    monkeypatch.setattr(owner, '_pids_by_signature', lambda *args: [])
     monkeypatch.setattr(admin, '_get_llama_port', lambda: 61111)
-    monkeypatch.setattr(admin, '_dream_port', lambda: 61112)
-    monkeypatch.setattr(admin, '_gpu_total_vram_used_mb', sample)
+    monkeypatch.setattr(owner, '_dream_port', lambda: 61112)
+    monkeypatch.setattr(owner, '_gpu_total_vram_used_mb', sample)
     monkeypatch.setattr(admin, '_child_procs', {})
     route = admin.api_memory_services if endpoint == 'memory' else admin.api_dream_models
     task = asyncio.create_task(route())
@@ -70,14 +73,14 @@ async def test_slow_gpu_sample_leaves_event_loop_responsive(monkeypatch, endpoin
         await task
 
 
-async def test_quota_proxy_bounds_entire_upstream_attempt(monkeypatch):
+async def test_quota_proxy_bounds_entire_upstream_attempt(monkeypatch, admin_client):
     async def stalled(*args, **kwargs):
         await asyncio.Event().wait()
 
     monkeypatch.setattr(admin, 'INSTANCES', {'main': {'port': 61111}})
     monkeypatch.setattr(admin, '_get_instance', stalled)
-    monkeypatch.setattr(admin, '_PROVIDER_USAGE_PROXY_TIMEOUT', .02)
+    monkeypatch.setattr(admin_usage, '_PROVIDER_USAGE_PROXY_TIMEOUT', .02)
     async with asyncio.timeout(.5):
-        response = await admin.api_provider_usage()
+        response = await admin_client.get('/api/provider-usage')
     assert response.status_code == 503
     assert response.headers['cache-control'] == 'no-store'

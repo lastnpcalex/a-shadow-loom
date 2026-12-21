@@ -89,6 +89,23 @@ function _rememberExplicitCCModel(convId, model) {
 
 function _clearExplicitCCModel() {
     _explicitCCModel = null;
+    if (typeof _inlineCCSelectionRevision === 'number') _inlineCCSelectionRevision += 1;
+    if (typeof _ccDropdownPopulateSeq === 'number') _ccDropdownPopulateSeq += 1;
+    if (typeof document === 'undefined') return;
+    const inlineSel = document.getElementById('cc-model-inline');
+    if (inlineSel) {
+        inlineSel.dataset.activeHarness = '';
+        delete inlineSel.dataset.userHarness;
+        delete inlineSel.dataset.userPicked;
+        delete inlineSel.dataset.activeHarnessConvId;
+    }
+    const effortSel = document.getElementById('cc-effort-inline');
+    if (effortSel) {
+        for (const option of effortSel.options) {
+            option.hidden = false;
+            option.disabled = false;
+        }
+    }
 }
 
 const NEW_THREAD_CURSOR = '__new_thread__';

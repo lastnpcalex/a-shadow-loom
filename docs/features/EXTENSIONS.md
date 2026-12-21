@@ -154,10 +154,11 @@ legacy request key remain compatible; the UI and new API name are `operator_mode
 
 ### Migrating the former built-in integrations
 
-Domain-specific MCP engines, instructions, scan helpers and fixtures belong in
-their own workspaces. Register an extension manifest there. Existing operator
-conversations retain their identity and require an approved extension profile
-before their next launch.
+Optional standalone operator packages keep their own MCP,
+engine adapter, instructions, tests, and synthetic fixtures outside core. Copy it
+to its owning workspace and register its manifest there. Existing engine and
+activity paths stay unchanged. Old operator conversations retain their identity
+and require an approved extension profile before their next launch.
 
 For ComfyUI, copy [the service template](../../extensions/comfyui/exo-extension.template.json)
 into the ComfyUI workspace and register that manifest. Core no longer owns its
@@ -165,6 +166,17 @@ start/stop, dependency repair, status, or dashboard routes. Registry Stop acts
 only on verified processes it launched; it does not adopt or sweep a ComfyUI
 process started by the former controller. Stop an old process through its owner
 before starting the registered service. GPU sharing remains an operator decision.
+
+### Bundled example extensions
+
+Reference extensions shipped under `extensions/*/exo-extension.json` (such as
+[Pareto Frontier & Router Explorer](../../extensions/pareto-frontier/README.md),
+`exo.pareto-frontier`) appear automatically in Admin's **Bundled example extensions**
+card. Toggling an example **On** registers its manifest and starts its service;
+toggling it **Off** stops any running processes and records the extension id in the
+registry's `disabled` list so integrations (such as `★ Pareto` and
+`/api/model-benchmarks`) deactivate cleanly without erasing user registrations or
+manifest configuration.
 
 ## Port verification
 

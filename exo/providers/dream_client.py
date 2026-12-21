@@ -1,6 +1,6 @@
-"""Async HTTP client for the Dream Hermes sidecar (nuspy DiffusionGemma OpenAI adapter).
+"""Async HTTP client for the Dream sidecar (DiffusionGemma OpenAI adapter).
 
-Talks to the nuspy server's OpenAI-compatible endpoint (/v1/chat/completions,
+Talks to the sidecar server's OpenAI-compatible endpoint (/v1/chat/completions,
 /v1/models, /health). The sidecar JIT-loads the NVFP4 DiffusionGemma GGUF into
 VRAM on first request and reports per-message tok/s telemetry in usage.timings.
 
@@ -11,7 +11,7 @@ sets DREAM_HOST=http://host.docker.internal:8787.
 
 The diffusion model generates text in 256-token "canvas" blocks via iterative
 denoising, NOT token-by-token. Streaming semantics therefore differ from a
-standard autoregressive LLM: the nuspy adapter emits canvas-commit deltas
+standard autoregressive LLM: the sidecar adapter emits canvas-commit deltas
 (reasoning_content + content) rather than per-token deltas. dream_chat() yields
 strings in either case; callers that want the structured timings should use
 dream_chat_sync() which returns the full usage dict.
@@ -37,7 +37,7 @@ import httpx
 
 # Default host = the sidecar on localhost. Override via DREAM_HOST env or per-call.
 DEFAULT_HOST = "http://127.0.0.1:8787"
-# The nuspy adapter uses 256-token canvases; default to 8 blocks (~2048 tokens)
+# The sidecar adapter uses 256-token canvases; default to 8 blocks (~2048 tokens)
 # when the caller doesn't specify max_tokens, matching the adapter's own default.
 DEFAULT_MAX_TOKENS = 2048
 CANVAS = 256
@@ -127,7 +127,7 @@ def _build_messages(messages: list[dict]) -> list[dict]:
 
 def _blocks_for(max_tokens: Optional[int]) -> int:
     """Map max_tokens to diffusion canvas blocks (256 tokens each), mirroring the
-    nuspy adapter's _blocks_for. None/<=0 -> 8 blocks (~2048 tokens)."""
+    sidecar adapter's _blocks_for. None/<=0 -> 8 blocks (~2048 tokens)."""
     if not max_tokens or max_tokens <= 0:
         return 8
     return max(1, min(64, -(-max_tokens // CANVAS)))  # ceil division, capped at 64
@@ -193,7 +193,7 @@ async def health(host: Optional[str] = None, timeout: float = 3.0) -> Optional[d
 async def list_models(host: Optional[str] = None, timeout: float = 5.0) -> list[dict]:
     """GET /v1/models — returns the list of available GGUF model ids with context_length.
 
-    The nuspy adapter lists every .gguf in models/ (loaded or not), so this works
+    The sidecar adapter lists every .gguf in models/ (loaded or not), so this works
     even before any model is JIT-loaded into VRAM.
     """
     h = _resolve_host(host)
@@ -322,7 +322,7 @@ async def dream_chat_sync(
         d = r.json()
     choice = (d.get("choices") or [{}])[0]
     msg = choice.get("message") or {}
-    # The nuspy adapter may split reasoning into reasoning_content, or leak it
+    # The sidecar adapter may split reasoning into reasoning_content, or leak it
     # as <|channel>thought...<channel|> inside content. Normalize both shapes.
     extracted_reasoning, content = _split_channel_scaffold(msg.get("content") or "")
     reasoning = msg.get("reasoning_content") or ""

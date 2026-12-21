@@ -1,6 +1,6 @@
 """Real Chromium failure handoff and headerless-browser negative controls."""
 import json
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import pytest
 
@@ -29,7 +29,7 @@ async def test_stopped_failure_handoff_with_no_result(activity_browser, monkeypa
     await db.update_agent_run(row["run_id"], status="running", pid=123456789)
     requests = []
     page.on("request", lambda request: requests.append(request)
-            if request.url.endswith(f'/api/conversations/{conv["id"]}/agent-runs') else None)
+            if urlparse(request.url).path.endswith(f'/api/conversations/{conv["id"]}/agent-runs') else None)
     if no_referrer:
         await page.evaluate("""() => {
             const meta = document.createElement('meta'); meta.name = 'referrer';

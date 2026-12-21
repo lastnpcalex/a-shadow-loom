@@ -7,11 +7,15 @@ native = false
 files = [
   "tests/test_acceptance_status.py",
   "tests/test_branding.py",
+  "tests/test_background_process_windows.py",
   "tests/test_coordination.py",
   "tests/test_loom_agent_prompt.py",
   "tests/test_nested_agent_contract.py",
+  "tests/test_pqc_lint.py",
   "tests/test_repository_checks.py",
   "tests/test_retired_harnesses.py",
+  "tests/test_secret_vault.py",
+  "tests/test_secrets_broker.py",
 ]
 
 [suite.permissions]
@@ -20,6 +24,7 @@ native = false
 files = [
   "tests/test_codex_mcp_approval.py",
   "tests/test_codex_permissions.py",
+  "tests/test_file_push.py",
   "tests/test_notification_permissions.py",
   "tests/test_permission_enforcement.py",
   "tests/test_permission_friction_audit.py",
@@ -34,6 +39,12 @@ files = [
   "tests/test_permission_workflows.py",
   "tests/test_workspace_integrity.py",
   "tests/test_workspace_safety.py",
+  "tests/test_recovery_retention.py",
+  "tests/test_predelete_capture.py",
+  "tests/test_destructive_targets.py",
+  "tests/test_backrest.py",
+  "tests/test_admin_backups.py",
+  "tests/test_backup_folders.py",
 ]
 
 [suite.lifecycle]
@@ -41,16 +52,20 @@ description = "Run ownership, queueing, children, recovery, cancellation, and te
 native = false
 files = [
   "tests/test_activity_recovery_scope.py",
+  "tests/test_application_services.py",
   "tests/test_admin_child_controls.py",
   "tests/test_admin_child_controls_browser.py",
   "tests/test_admin_instance_lifecycle.py",
   "tests/test_admin_recovery_controls.py",
   "tests/test_agent_access.py",
+  "tests/test_airlock_scanner.py",
   "tests/test_agent_activity_browser.py",
+  "tests/test_agents_workspace_browser.py",
   "tests/test_agent_event_batching.py",
   "tests/test_agent_goals_layout.py",
   "tests/test_agent_run_transitions.py",
   "tests/test_agent_supervisor.py",
+  "tests/test_branch_window.py",
   "tests/test_child_effort.py",
   "tests/test_child_failed_recovery.py",
   "tests/test_child_run_contract.py",
@@ -58,9 +73,11 @@ files = [
   "tests/test_event_router.py",
   "tests/test_failure_text.py",
   "tests/test_fullstack_queue_isolation.py",
+  "tests/test_state_owners.py",
   "tests/test_lifecycle_handoff_browser.py",
   "tests/test_harness_stop_browser.py",
   "tests/test_lifecycle_preflight.py",
+  "tests/test_long_thread_window_browser.py",
   "tests/test_parallel_agents.py",
   "tests/test_queue_durable_topology.py",
   "tests/test_queue_presentation_browser.py",
@@ -69,9 +86,17 @@ files = [
   "tests/test_sensitive_subagent_repair.py",
   "tests/test_sensitive_subagent_repair_browser.py",
   "tests/test_server_shutdown_lifecycle.py",
+  "tests/test_subagent_order.py",
+  "tests/test_subagent_usage.py",
+  "tests/test_subagent_model_validation.py",
   "tests/test_turn_recovery_browser.py",
+  "tests/test_turn_start_timing.py",
   "tests/test_turn_telemetry_recovery.py",
+  "tests/test_turn_workspace_preparation.py",
+  "tests/test_workspace_preparation_lease.py",
   "tests/test_usage_activity.py",
+  "tests/test_usage_fleet.py",
+  "tests/test_usage_compute.py",
   "tests/test_usage_activity_attribution.py",
   "tests/test_usage_activity_chart.py",
   "tests/test_usage_activity_children.py",
@@ -83,6 +108,7 @@ description = "Bounded context, checkpoints, preparation, handoff, and replay"
 native = false
 files = [
   "tests/test_child_context.py",
+  "tests/test_compaction_markers.py",
   "tests/test_context_checkpoints.py",
   "tests/test_context_generation.py",
   "tests/test_context_manual.py",
@@ -112,6 +138,8 @@ files = [
 description = "Harness adapters, model registry, attestation, quota, and routing"
 native = false
 files = [
+  "tests/test_codex_workspace_reader.py",
+  "tests/test_codex_tool_capabilities.py",
   "tests/test_claude_native_quota.py",
   "tests/test_admin_openrouter.py",
   "tests/test_agy_config_lock.py",
@@ -128,9 +156,16 @@ files = [
   "tests/test_dream_claude_routing.py",
   "tests/test_effort_preferences_browser.py",
   "tests/test_goose_acp.py",
+  "tests/test_goose_context_limit.py",
   "tests/test_gemini_lifecycle.py",
   "tests/test_image_generation.py",
   "tests/test_model_attestation.py",
+  "tests/test_model_cascade_browser.py",
+  "tests/test_model_discovery.py",
+  "tests/test_model_benchmarks.py",
+  "tests/test_model_picker.py",
+  "tests/test_model_picker_browser.py",
+  "tests/test_model_usage_browser.py",
   "tests/test_model_registry.py",
   "tests/test_model_registry_browser.py",
   "tests/test_model_role_label_browser.py",
@@ -153,7 +188,11 @@ files = [
   "tests/test_database.py",
   "tests/test_database_concurrency.py",
   "tests/test_loom_auth.py",
+  "tests/test_loom_tls.py",
   "tests/test_project_file_route.py",
+  "tests/test_workspace_routes.py",
+  "tests/test_public_https.py",
+  "tests/test_admin_status_routes.py",
 ]
 
 [suite.extensions]
@@ -162,10 +201,13 @@ native = false
 files = [
   "tests/admin_extensions.test.cjs",
   "tests/test_admin_extensions.py",
+  "tests/test_bundled_example_extensions.py",
   "tests/test_extension_mcp.py",
   "tests/test_managed_extensions.py",
   "tests/test_operator_parity.py",
   "tests/test_service_extension_boundary.py",
+  "tests/test_workspace_extensions.py",
+  "tests/workspace_extensions.test.cjs",
 ]
 
 [suite.search]
@@ -194,21 +236,29 @@ files = [
 description = "UI state, layout, rendering, notifications, and browser interaction"
 native = false
 files = [
+  "tests/test_compaction_browser.py",
+  "tests/test_continuity_hint_browser.py",
+  "tests/branch_map_model.test.cjs",
   "tests/browser_transport_report.test.cjs",
   "tests/focus_handshake.test.cjs",
   "tests/frontend_modules.test.cjs",
   "tests/reconnect_resources.test.cjs",
+  "tests/test_admin_assets.py",
   "tests/test_admin_landed.py",
   "tests/test_admin_landed_browser.py",
   "tests/test_admin_layout_browser.py",
   "tests/test_admin_named_instances.py",
   "tests/test_admin_responsiveness.py",
+  "tests/test_admin_service_routes.py",
+  "tests/test_admin_llama_service.py",
+  "tests/test_admin_claude_auth_tools.py",
   "tests/test_admin_restart_browser.py",
   "tests/test_admin_supervision.py",
   "tests/test_admin_supervision_http.py",
   "tests/test_adversarial_review.py",
   "tests/test_braille_rendering.py",
   "tests/test_branch_hover_geometry.py",
+  "tests/test_branch_map_browser.py",
   "tests/test_branch_sidebar_routes.py",
   "tests/test_browser_resource_baseline.py",
   "tests/test_canvas_browser.py",
@@ -221,6 +271,8 @@ files = [
   "tests/test_chat_presentations_browser.py",
   "tests/test_chat_startup_canvas_browser.py",
   "tests/test_chat_surfaces_folders_browser.py",
+  "tests/test_bounded_card_stream_browser.py",
+  "tests/test_composer_refinements_browser.py",
   "tests/test_chat_workspace_browser.py",
   "tests/test_exoloom_lettering_browser.py",
   "tests/test_exoloom_mobile_browser.py",
@@ -229,13 +281,20 @@ files = [
   "tests/test_frontend_modules.py",
   "tests/test_generation_timer_browser.py",
   "tests/test_latest_exohome_browser.py",
+  "tests/test_markdown_angle_tags_browser.py",
   "tests/test_message_pins_notifications.py",
   "tests/test_mobile_controls_review.py",
   "tests/test_mobile_header_spacing.py",
   "tests/test_mobile_landing_browser.py",
+  "tests/test_mobile_auth_expiry_browser.py",
+  "tests/test_mobile_stop_browser.py",
+  "tests/test_mobile_turn_recovery_browser.py",
   "tests/test_mobile_reconnect_load_browser.py",
+  "tests/test_mycelial_swarm.py",
+  "tests/test_swarm_land.py",
   "tests/test_named_looms_browser.py",
   "tests/test_native_flourishes.py",
+  "tests/test_new_conversation_errors_static.py",
   "tests/test_notification_clear_tabs.py",
   "tests/test_notification_navigation_browser.py",
   "tests/test_plan_approval_hook.py",
@@ -246,10 +305,18 @@ files = [
   "tests/test_settings_refactor.py",
   "tests/test_stream_presentation_order.py",
   "tests/test_studio_editor.py",
+  "tests/test_studio_picker.py",
+  "tests/test_studio_spinners.py",
+  "tests/test_ui_polish_verification.py",
+  "tests/test_appearance_settings.py",
+  "tests/test_appearance_defaults_match.py",
+  "tests/test_exoloom_default_browser.py",
+  "tests/test_boot_order_browser.py",
   "tests/test_studio_surfaces.py",
   "tests/test_studio_workspace_surfaces.py",
   "tests/test_terminal_navigation_browser.py",
   "tests/test_thread_topology.py",
+  "tests/test_tree_and_sidebar_redesign_browser.py",
   "tests/test_tree_send_static.py",
   "tests/test_visual_settings.py",
   "tests/test_visual_studio_browser.py",
@@ -267,6 +334,8 @@ files = [
 description = "Explicit opt-in tests using real provider sessions or model services"
 native = true
 files = [
+  "tests/test_codex_workspace_reader_native.py",
+  "tests/test_claude_loopback_handoff.py",
   "tests/test_child_context_native.py",
   "tests/test_child_crash_native.py",
   "tests/test_context_retrieval_native.py",
@@ -281,3 +350,8 @@ files = [
   "tests/test_native_harness_permissions.py",
   "tests/test_turn_context_recovery_native.py",
 ]
+
+[suite.media]
+description = "Durable media jobs, pins, endpoint contracts and recovery"
+native = false
+files = ["tests/test_media_contract.py", "tests/test_media_service.py"]

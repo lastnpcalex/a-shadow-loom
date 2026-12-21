@@ -465,9 +465,12 @@ async def test_codex_thread_idle_does_not_abort_an_active_tool_turn(
                         "modelContextWindow": 100000,
                     },
                 }})
-            for method in ("item/started", "item/completed"):
+            for method, thread in [("item/started", "thread-idle"),
+                                   ("item/completed", "other-thread"),
+                                   ("item/completed", "thread-idle"),
+                                   ("item/completed", "thread-idle")]:
                 self.feed({"method": method, "params": {
-                    "threadId": "thread-idle", "turnId": "turn-idle",
+                    "threadId": thread, "turnId": "turn-idle",
                     "item": {"id": "compact-1", "type": "contextCompaction"},
                 }})
             self.feed({"method": "item/completed", "params": {"item": {
@@ -553,7 +556,11 @@ async def test_codex_thread_idle_does_not_abort_an_active_tool_turn(
     assert [event["input_tokens"] for event in usage] == [80000, 4000, 0]
     assert [event["output_tokens"] for event in usage] == [10, 5, 0]
     assert all(event["context_window"] == 100000 for event in usage)
-    assert any(event.get("text") == "Codex native context compactified." for event in events)
+    boundaries = [event for event in events if event["type"] == "compact_boundary"]
+    assert len(boundaries) == 1
+    assert boundaries[0]["harness"] == "codex"
+    assert boundaries[0]["item_id"] == "compact-1"
+    assert "pre_tokens" not in boundaries[0]
     tool_results = {e["tool_id"]: e for e in events if e["type"] == "tool_result"}
     assert tool_results["command-ok"]["content"] == "FIXTURE_TOOL_OK"
     assert not tool_results["command-ok"]["is_error"]
@@ -817,7 +824,7 @@ def test_permission_command_guard_blocks_nested_goose_cmd_delete():
         "toolCall": {
             "title": "shell",
             "arguments": {
-                "command": 'cmd /c rmdir /s /q "C:\\Users\\USERNAME\\OneDrive\\Documents\\Design-Language"',
+                "command": 'cmd /c rmdir /s /q "C:\\Users\\USER\\OneDrive\\Documents\\Example-Project"',
             },
         },
         "params": {
@@ -838,7 +845,7 @@ def test_permission_command_guard_allows_non_destructive_windows_probe():
 
     reason = server._unsafe_shell_command_reason(
         "Bash",
-        {"command": 'cd "C:/Users/USERNAME/OneDrive/Documents/Design-Language" && git status --short'},
+        {"command": 'cd "C:/Users/USER/OneDrive/Documents/Example-Project" && git status --short'},
     )
 
     assert reason == ""
@@ -938,22 +945,22 @@ def test_permission_command_guard_allows_native_goose_tree_tool():
     import server
 
     reason = server._unsafe_shell_command_reason(
-        "tree · C:/Users/USERNAME/OneDrive/Documents/Design-Language",
+        "tree · C:/Users/USER/OneDrive/Documents/Example-Project",
         {
             "toolCall": {
                 "title": "tree",
-                "arguments": {"path": "C:/Users/USERNAME/OneDrive/Documents/Design-Language"},
+                "arguments": {"path": "C:/Users/USER/OneDrive/Documents/Example-Project"},
             }
         },
     )
 
     assert reason == ""
     assert server._goose_auto_allow_reason(
-        "tree · C:/Users/USERNAME/OneDrive/Documents/Design-Language",
+        "tree · C:/Users/USER/OneDrive/Documents/Example-Project",
         {
             "toolCall": {
                 "title": "tree",
-                "arguments": {"path": "C:/Users/USERNAME/OneDrive/Documents/Design-Language"},
+                "arguments": {"path": "C:/Users/USER/OneDrive/Documents/Example-Project"},
             }
         },
     ) == "Goose native tree tool"
@@ -964,11 +971,11 @@ def test_permission_command_guard_blocks_unbounded_shell_scans():
 
     assert "tree scan" in server._unsafe_shell_command_reason(
         "shell",
-        {"command": "cmd /c tree C:\\Users\\USERNAME\\OneDrive\\Documents\\Design-Language /f"},
+        {"command": "cmd /c tree C:\\Users\\USER\\OneDrive\\Documents\\Example-Project /f"},
     )
     assert "recursive directory scan" in server._unsafe_shell_command_reason(
         "shell",
-        {"command": 'powershell -NoProfile -Command "Get-ChildItem -Recurse C:\\Users\\USERNAME"'},
+        {"command": 'powershell -NoProfile -Command "Get-ChildItem -Recurse C:\\Users\\USER"'},
     )
 
 
@@ -1206,9 +1213,14 @@ async def test_pending_permission_replays_to_exact_draft_after_origin_reload(
         server._event_router.unregister(unrelated)
 
 
-async def test_loom_permission_endpoint_warns_instead_of_auto_denial(tmp_database):
+async def test_loom_permission_endpoint_warns_instead_of_auto_denial(tmp_database, monkeypatch):
     from exo.core import database as db
+    from exo.workspace import predelete_capture
     import server
+
+    # Pin the pre-delete budget so this destructive request always takes the NOT BACKED UP
+    # review path; otherwise a small workspace is captured first, which can outlast the wait below.
+    monkeypatch.setattr(predelete_capture, "PREDELETE_MAX_FILES", 1)
 
     server._pending_hook_permissions.clear()
     server._auto_approve_permissions.clear()

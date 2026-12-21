@@ -132,6 +132,9 @@ async def test_legacy_send_ack_launches_on_original_conversation_socket(lifecycl
     await page.evaluate("window.sendTask = sendMessage(); void 0")
     try:
         await asyncio.wait_for(ready.wait(), 10)
+        # A delayed POST response must not leave the accepted text in the
+        # composer while the request is still outstanding.
+        assert await page.locator("#user-input").input_value() == ""
         other = await db.create_conversation("Destination", mode="codex", project_dir=str(workspace))
         await page.evaluate("id => loadConversation(id, {newThread: true})", other["id"])
         await page.locator("#user-input").fill("Destination draft")
@@ -151,6 +154,22 @@ async def test_legacy_send_ack_launches_on_original_conversation_socket(lifecycl
     await asyncio.wait_for(controller.runs[0].exited.wait(), 10)
     await page.wait_for_function("id => _notifications.some(n => n.id === id && n.branchActivity)", arg=controller.runs[0].draft_id)
     assert await page.evaluate("State.currentConvId") == other["id"]
+
+
+async def test_failed_send_restores_the_composer_text(lifecycle_browser):
+    page, conv, *_ = lifecycle_browser
+
+    async def refuse(route):
+        await route.fulfill(status=500, content_type="application/json",
+                            body=json.dumps({"detail": "Fixture refused the send"}))
+
+    await page.route(f"**/api/conversations/{conv['id']}/messages", refuse)
+    await page.locator("#user-input").fill("Keep this failed send")
+    await page.locator("#btn-send").click()
+    await page.wait_for_function(
+        "document.querySelector('#user-input').value === 'Keep this failed send'")
+    assert not await page.evaluate(
+        "State.messages.some(m => m.role === 'user' && m.content === 'Keep this failed send')")
 
 
 async def test_stale_manual_launch_keeps_packet_when_view_socket_is_replaced(lifecycle_browser, monkeypatch):

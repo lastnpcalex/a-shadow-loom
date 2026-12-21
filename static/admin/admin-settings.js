@@ -18,7 +18,7 @@
             const input = document.createElement(field.type === 'profile' ? 'select' : 'input');
             if (field.type === 'profile') {
                 input.className = 'select';
-                for (const [value, text] of [['strict', 'Strict'], ['balanced', 'Balanced'], ['trusted', 'Trusted'], ['trust_review', 'Full Trust']]) {
+                for (const [value, text] of [['strict', 'Strict'], ['balanced', 'Balanced'], ['trusted', 'Trusted'], ['trust_review', 'Full Trust *']]) {
                     const option = document.createElement('option'); option.value = value; option.textContent = text; input.appendChild(option);
                 }
             }
@@ -31,7 +31,7 @@
             else input.value = values[field.key] ?? '';
             const help = document.createElement('small'); help.textContent = field.description;
             if (field.type === 'profile') {
-                const updateHelp = () => { help.textContent = field.description + (input.value === 'trust_review' ? ' Full Trust allows bridged requests automatically and reviews recognized destructive operations. Unrecognized destructive scripts can pass; native safeguards and role restrictions still apply.' : ''); };
+                const updateHelp = () => { help.textContent = field.description + (input.value === 'trust_review' ? ' Full Trust * allows bridged requests, plan mode, and Edit/Write operations automatically while saving pre-write recovery copies silently, and reviews recognized destructive operations and unbacked deletes. Unrecognized destructive scripts can pass; native safeguards and role restrictions still apply.' : ''); };
                 input.addEventListener('change', updateHelp); updateHelp();
             }
             label.append(name, input, help); root.appendChild(label);
@@ -66,7 +66,7 @@
                 const option = document.createElement('option'); option.value = model; option.textContent = model; modelSelect.appendChild(option);
             }
             if (data.disk_models.includes(data.settings.llama_model)) modelSelect.value = data.settings.llama_model;
-            status.textContent = 'Settings loaded from Main. Local server changes take effect on its next launch.';
+            status.textContent = 'Settings loaded from Main. Concurrency and the land gate apply live; local server changes take effect on its next launch.';
         } catch (error) { status.textContent = error.message; }
         finally {
             setBusy(false);
@@ -95,7 +95,7 @@
             }
             if (tuning) snapshot.models[modelSelect.value] = {...snapshot.models[modelSelect.value], ...payload.tuning};
             else Object.assign(snapshot.settings, payload.settings);
-            status.textContent = 'Saved. No server was restarted.';
+            status.textContent = 'Saved. Concurrency and the land gate apply live; no server was restarted.';
         } catch (error) { status.textContent = error.message; }
         finally { setBusy(false); tuningForm.querySelector('button').disabled = !modelSelect.value; }
     }

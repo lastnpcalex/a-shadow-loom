@@ -8,10 +8,12 @@ Preserve their dates/status; use maintained guides and Git history to establish 
 
 | Document | Subject |
 | --- | --- |
+| [ACCEPTANCE_2026-09-05.md](<ACCEPTANCE_2026-09-05.md>) | EXO acceptance check — 2026-09-05 |
 | [Bug List for the Loom.md](<Bug List for the Loom.md>) | Bug List for the Loom |
 | [BUG_REPORT_cancel_generation.md](<BUG_REPORT_cancel_generation.md>) | Bug: Orphaned "Generating..." message after cancelling generation |
 | [BUG_REPORT_tree_navigation_during_stream.md](<BUG_REPORT_tree_navigation_during_stream.md>) | Bug: Stream attaches to viewed branch, then drifts to generating branch during navigation |
 | [findings-weave-ooda-map.md](<findings-weave-ooda-map.md>) | Weave Mode + OODA Harness — Implementation Map |
+| [HANDOFF.md](<HANDOFF.md>) | LOOM Handoff — Bug Hunt Context for the Next LLM |
 | [HERMES_PROMETHEUS_DESIGN.md](<HERMES_PROMETHEUS_DESIGN.md>) | Prometheus + Attendant Hermes design |
 | [implementation_plan.md](<implementation_plan.md>) | Implementation Plan: Fix Goose Local Truncation, Disappearing Turns, and Model Discovery |
 | [PROVIDER_PARITY_BUG_REPORT.md](<PROVIDER_PARITY_BUG_REPORT.md>) | Goose / Antigravity Provider Contract Bug Report |

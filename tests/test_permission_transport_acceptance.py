@@ -87,7 +87,7 @@ async def test_real_permission_transport_reload_and_child_scope(tmp_path, monkey
             env = {**os.environ, 'LOOM_CONV_ID': str(conv['id']), 'LOOM_PORT': str(port),
                 'LOOM_PERMISSION_SCOPE': f'agent:{child}' if child else 'gen:9903',
                 'LOOM_AGENT_RUN_ID': child or '', 'LOOM_CLIENT_INSTANCE_ID': '',
-                'LOOM_BACKSTAGE_PARENT_ID': '',  'LOOM_USE_LLAMA': '0'}
+                'LOOM_BACKSTAGE_PARENT_ID': '', 'LOOM_NROL_OPERATOR': '', 'LOOM_USE_LLAMA': '0'}
             command = [sys.executable, str(Path('cc_permission_hook.py').resolve()), '--event', event]
             if harness == 'antigravity_cmd':
                 if sys.platform != 'win32':

@@ -28,14 +28,14 @@ def stream_event(delta=None, finish=None, usage=None):
     return "data: " + json.dumps(value) + "\n\n"
 
 
-def transport(completion, calls):
+def transport(completion, calls, *, thinking=True):
     async def handle(request):
         payload = json.loads(request.content) if request.content else {}
         path = request.url.path
         calls.append((path, payload))
         if path == "/props":
             return httpx.Response(200, json={"default_generation_settings": {"n_ctx": 16000},
-                "chat_template": "tools enable_thinking reasoning_effort",
+                "chat_template": "tools enable_thinking reasoning_effort" if thinking else "tools",
                 "chat_template_caps": {"supports_tool_calls": True}})
         if path == "/apply-template":
             return httpx.Response(200, json={"prompt": json.dumps(payload["messages"])})
@@ -122,6 +122,8 @@ async def test_truncation_discards_staged_changes(monkeypatch):
         output = [p async for p in run.events()]
     assert run.pending == []
     assert run.metadata["finish_reason"] == "length"
+    assert any(isinstance(p, dict) and p.get("type") == "status" and "may be incomplete" in p.get("text", "")
+               for p in output)
 
 
 async def test_stale_prefix_and_memory_correction_reject_commit():
@@ -162,8 +164,12 @@ async def test_forks_pins_and_edits_invalidate_source_memory():
     assert not (await weave_store.state(BranchSnapshot.from_messages(await db.get_branch_to_root(root["id"]))))["entities"]
 
 
-async def test_compaction_same_model_cache_and_failure_preserves_history(monkeypatch):
+@pytest.mark.parametrize("minimal", [False, True])
+async def test_compaction_same_model_cache_and_failure_preserves_history(monkeypatch, minimal):
     conv, root = await story({"context_tokens": 6000, "max_tokens": 512})
+    if minimal:
+        await db.update_conversation_fields(conv["id"], system_only=1)
+        conv = await db.get_conversation(conv["id"])
     current = root
     for i in range(10):
         current = await db.add_message(conv["id"], "assistant" if i % 2 == 0 else "user",
@@ -181,12 +187,83 @@ async def test_compaction_same_model_cache_and_failure_preserves_history(monkeyp
         run = await run_for(conv, current)
         result = [p async for p in run.events()]
         assert run.metadata["compactions"] == 1
+        assert [p for p in result if isinstance(p, dict) and p.get("type") == "compact_boundary"] == [
+            {"type": "compact_boundary", "harness": "weave"}]
         assert summaries and all(p["model"] == run.model for p in summaries)
+        summary_prompt = summaries[0]["messages"][0]["content"]
+        assert ("fiction record" in summary_prompt) is not minimal
+        if minimal:
+            assert "decisions" in summary_prompt and "tool outcomes" in summary_prompt
         before = len(summaries)
         again = await run_for(conv, current)
         _ = [p async for p in again.events()]
         assert len(summaries) == before
+        # A different summary policy must never reuse the previous mode's checkpoint.
+        await db.update_conversation_fields(conv["id"], system_only=int(not minimal))
+        switched = await run_for(await db.get_conversation(conv["id"]), current)
+        _ = [p async for p in switched.events()]
+        assert len(summaries) > before
     assert len(await db.get_branch_to_root(current["id"])) == 11
+
+
+@pytest.mark.parametrize("saved,override,supported,expected", [
+    ({}, None, True, False), ({}, None, False, None),
+    ({"thinking": "on"}, None, True, True),
+    ({"thinking": "auto"}, None, True, None),
+    ({"thinking": "off"}, {"thinking": "on"}, True, True),
+    ({"reasoning_effort": "low"}, None, True, None),
+])
+async def test_minimal_thinking_default_respects_capabilities_and_explicit_choices(
+    monkeypatch, saved, override, supported, expected,
+):
+    conv, root = await story(saved)
+    await db.update_conversation_fields(conv["id"], system_only=1)
+    conv = await db.get_conversation(conv["id"])
+    requests = []
+    async with httpx.AsyncClient(transport=transport(
+        lambda p: stream_event({"content": "Answer."}, "stop"), requests, thinking=supported,
+    )) as client:
+        monkeypatch.setattr(llama_client, "_client", lambda: client)
+        run = await run_for(conv, root, override)
+        _ = [part async for part in run.events()]
+    payload = next(p for path, p in requests if path.endswith("completions"))
+    if expected is None:
+        assert "chat_template_kwargs" not in payload
+    else:
+        assert payload["chat_template_kwargs"]["enable_thinking"] is expected
+    if expected is False:
+        assert run.settings["thinking"] == "off"
+        assert run.settings["top_p"] == .8
+
+
+async def test_thinking_exhaustion_explains_recovery_without_retry(monkeypatch):
+    conv, root = await story({"thinking": "on", "max_tokens": 64})
+    requests = []
+    async with httpx.AsyncClient(transport=transport(
+        lambda p: stream_event({"reasoning_content": "Still considering"}, "length"), requests,
+    )) as client:
+        monkeypatch.setattr(llama_client, "_client", lambda: client)
+        run = await run_for(conv, root)
+        with pytest.raises(ValueError, match="generation ceiling.*Thinking.*off"):
+            _ = [part async for part in run.events()]
+    assert len([p for path, p in requests if path.endswith("completions")]) == 1
+
+
+@pytest.mark.parametrize("field,value", [("system_only", 1), ("minimal_ooda_enabled", 0)])
+async def test_minimal_mode_changes_invalidate_an_inflight_response(field, value):
+    conv, root = await story()
+    run = await run_for(conv, root)
+    await db.update_conversation_fields(conv["id"], **{field: value})
+    with pytest.raises(ValueError, match="settings changed"):
+        await run.assert_current()
+
+
+def test_minimal_writing_preferences_are_explicit_and_do_not_impose_roleplay():
+    settings = weave_settings.resolve({})
+    assert weave_settings.writing_contract(settings, minimal=True, explicit=set()) == ""
+    contract = weave_settings.writing_contract(settings, minimal=True, explicit={"response_length"})
+    assert "100-180" in contract and "human-controlled" not in contract
+    assert "system message" in contract
 
 
 def test_ownership_private_knowledge_and_invalid_settings():

@@ -31,6 +31,44 @@ async def recorded_child(tmp_path, harness="codex", model=None):
     return conv, run
 
 
+@pytest.mark.parametrize("reason", ["workspace_conflict", "inference_capacity", "worker_capacity"])
+@pytest.mark.parametrize("harness", ["codex", "local"])
+async def test_fresh_child_queue_wait_is_not_recovery(tmp_database, tmp_path, monkeypatch, reason, harness):
+    conv = await db.create_conversation("Synthetic fresh child", project_dir=str(tmp_path))
+    await db.add_message(conv["id"], "user", "UNRELATED_PARENT_TASK")
+    run = await db.create_agent_run("fresh-child", conv["id"], "Only report QUEUED_CANARY",
+                                    requested_harness=harness, project_dir=str(tmp_path))
+    await db.append_agent_event(run["run_id"], "agent_queued", {"status": "queued"})
+    calls = []
+
+    async def launch(prompt, *args, **kwargs):
+        calls.append((prompt, kwargs))
+        async def events():
+            yield {"type": "session_info", "session_id": "fresh-native"}
+            yield {"type": "result", "result_text": "QUEUED_CANARY"}
+        return SimpleNamespace(pid=None, returncode=0), events()
+
+    monkeypatch.setattr(server.codex_client, "run_codex", launch)
+    monkeypatch.setattr(server.claude_client, "run_claude", launch)
+    prepare = AsyncMock(side_effect=AssertionError("A queue wait is not retained provider evidence"))
+    monkeypatch.setattr(context_runtime, "prepare_snapshot", prepare)
+    supervisor = AgentSupervisor(server._launch_agent_run)
+    await supervisor._queue_wait(run, reason)
+    await supervisor._run_one(run)
+    saved = await db.get_agent_run(run["run_id"])
+    assert saved["status"] == "completed", saved["error"]
+    assert len(calls) == 1
+    prompt, kwargs = calls[0]
+    assert "Only report QUEUED_CANARY" in prompt
+    assert "UNRELATED_PARENT_TASK" not in prompt
+    assert "Explicitly resumed" not in prompt and "context_scope:" not in prompt
+    assert not kwargs.get("context_replay_history")
+    prepare.assert_not_awaited()
+    info = next(e["payload"] for e in await db.list_agent_events(run["run_id"])
+                if e["event_kind"] == "agent_launch_info")
+    assert info["context_plan"] is None
+
+
 @pytest.mark.parametrize("harness,model", [
     *((h, None) for h in ["codex", "gemini", "goose", "claude", "local", "openrouter", "umans", "dream-claude"]),
     ("goose", "goose:llama:synthetic-model"),
@@ -74,6 +112,9 @@ async def test_child_recovery_all_launch_lanes_keep_owned_evidence(tmp_database,
     resumed = await db.request_agent_resume(run["run_id"])
     assert resumed["provider_session_id"] is None  # unconfirmed interrupted state is not native-resume evidence
     supervisor = AgentSupervisor(server._launch_agent_run)
+    # Capacity waits on a new attempt must not hide the prior terminal attempt
+    # or its unresolved publish call.
+    await supervisor._queue_wait(resumed, "inference_capacity")
     await supervisor._run_one(resumed)
     saved = await db.get_agent_run(run["run_id"])
     assert saved["status"] == "completed", saved["error"]

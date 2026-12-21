@@ -5,6 +5,10 @@ at 80% and 90% consumed. These are informational warnings: they do not block
 generation, switch providers, or infer that a provider will accept a request.
 OpenRouter spend remains in its existing budget monitor.
 
+In Main’s Usage panel and Admin’s Quotas tab, each 5-hour bar has five hourly
+segments (20% each). Each weekly bar has seven daily segments (about 14.3%
+each). The fill shows total usage so far, including partial segments.
+
 OpenRouter's EXO weekly/monthly budgets are admission checks: direct API
 requests and Claude Code/Goose launches (including children, resumes, and
 preparation) fetch fresh key usage before proceeding. Missing required counters
@@ -12,6 +16,16 @@ fail closed. A key's reported spending cap is also checked. These checks do not
 reserve spend across concurrent requests or stop a running CLI's later tool
 cycles. Use an OpenRouter-managed key limit for a provider-enforced ceiling;
 changing EXO budget settings does not modify the key's separate limit.
+
+The budgets are machine-wide, because one API key and one account-wide spend
+counter serve every Loom here. Admin writes them to Main and to every other
+registered Loom: a running instance through its own config API, a stopped one
+into its config file, which it reads at start. Each admission check also re-reads
+a config.json that changed since the last load, so a Loom that received the value
+only on disk enforces it without a restart. A newly created Loom starts from
+Main's saved values, and starting a stopped Loom copies them again. Admin's
+OpenRouter tab lists each Loom's saved values, so an instance that somehow still
+enforces an older guardrail is reported as drift instead of failing silently.
 
 Codex is queried through `initialize` / `initialized` /
 `account/rateLimits/read`, using the host's installed CLI and existing login.
@@ -98,7 +112,7 @@ To configure this exporter in an interactive Claude Code session's
 {
   "statusLine": {
     "type": "command",
-    "command": "C:/Python314/python.exe C:/Users/USERNAME/OneDrive/Documents/Loom2/a-shadow-loom/tools/claude_usage_statusline.py"
+    "command": "python <path-to-checkout>/tools/claude_usage_statusline.py"
   }
 }
 ```

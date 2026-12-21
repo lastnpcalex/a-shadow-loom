@@ -8,8 +8,33 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 import httpx
-
 from exo.core import database as db
+
+
+@pytest.fixture
+def isolated_request_sources(monkeypatch, tmp_path):
+    """Synthetic tally, Goose ledger and instance list; never operator usage."""
+    import sqlite3
+    from exo.metrics import provider_tally, usage_fleet
+    from exo.providers import goose_client
+    monkeypatch.setattr(provider_tally, 'db_path', lambda: tmp_path / 'provider-tally.db')
+    monkeypatch.setattr(usage_fleet, 'provider_logs', lambda start, end: provider_tally.totals(start, end))
+    monkeypatch.setattr(usage_fleet, 'instance_sources', lambda current_db=None:
+        [{'label': 'Fixture', 'db_path': current_db or db.DB_PATH, 'port': None}])
+    goose_path = tmp_path / 'goose-usage.db'
+    with sqlite3.connect(goose_path) as conn:
+        conn.execute('CREATE TABLE usage_ledger (created_timestamp REAL, input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER)')
+    monkeypatch.setattr(goose_client, '_find_goose_sessions_db', lambda: goose_path)
+    points = {}
+    def request(harness, tin, tout, at):
+        if harness == 'goose':
+            with sqlite3.connect(goose_path) as conn:
+                conn.execute('INSERT INTO usage_ledger VALUES (?, ?, ?, 0)', (at, tin, tout))
+        else:
+            points.setdefault(harness, []).append((at, tin, 0, tout))
+            provider_tally.sync([(harness, harness + '-fixture', len(points[harness]), len(points[harness]),
+                                   lambda path: points[harness])])
+    return request
 
 # The loopback/Tailscale gate and paired-browser requirement are exercised by
 # tests/test_loom_auth.py; everywhere else test clients act as the paired user.
@@ -27,6 +52,17 @@ _LIVE_HOST_PORTS = {3000, 3002, int(os.environ.get('LOOM_PORT') or 3000),
 _GUARD_DB_DIR = Path(tempfile.gettempdir()) / "loom-pytest-guard"
 _GUARD_DB_DIR.mkdir(parents=True, exist_ok=True)
 db.DB_PATH = str(_GUARD_DB_DIR / f"outside-fixture-{os.getpid()}.db")
+# Admin's backup scheduler reads machine-level Backrest state at import and
+# startup. Never let a test see (or start) the owner's real Backrest.
+os.environ["LOOM_BACKREST_DIR"] = str(_GUARD_DB_DIR / f"backrest-{os.getpid()}")
+# Appearance and background records live under EXO_STATE_DIR. Without this guard a
+# browser test that applies a look rewrites the owner's real %LOCALAPPDATA% state.
+os.environ["EXO_STATE_DIR"] = str(_GUARD_DB_DIR / f"state-{os.getpid()}")
+
+
+@pytest.fixture(autouse=True)
+def isolated_state_dir(monkeypatch, tmp_path):
+    monkeypatch.setenv("EXO_STATE_DIR", str(tmp_path / "exo-state"))
 
 
 @pytest.fixture(autouse=True)
@@ -95,16 +131,62 @@ def pytest_configure(config):
 
 
 @pytest.fixture(autouse=True)
+def quiet_headless_browsers(monkeypatch):
+    """Headless pages default to reduced motion.
+
+    The default ExoLoom scene is an animated WebGL canvas. Headless Chromium
+    software-renders it at full speed, so every open test page pins a CPU core
+    and a few concurrent browsers starve the live Loom. Reduced motion serves
+    the static scene instead. A test that needs motion passes
+    ``reduced_motion='no-preference'`` explicitly.
+    """
+    try:
+        from playwright import async_api, sync_api
+    except ImportError:
+        return
+
+    def default_quiet(original):
+        def wrapper(self, *args, **kwargs):
+            kwargs.setdefault('reduced_motion', 'reduce')
+            return original(self, *args, **kwargs)
+        return wrapper
+
+    for api in (async_api, sync_api):
+        for owner, name in ((api.Browser, 'new_context'), (api.Browser, 'new_page'),
+                            (api.BrowserType, 'launch_persistent_context')):
+            monkeypatch.setattr(owner, name, default_quiet(getattr(owner, name)))
+
+
+@pytest.fixture(autouse=True)
 async def tmp_database(tmp_path):
     """Override DB_PATH to a temp file for every test, run migrations, clean up after."""
+    import server
     db_file = str(tmp_path / "test_loom.db")
     original = db.DB_PATH
     assert Path(original).resolve() != Path(_LIVE_DB_PATH).resolve(), "tests must never use the live DB"
+    close_db = db.close_db
+    owner = server._application_tasks
+    previous_stopping = owner.stopping
+    await close_db()
     db.DB_PATH = db_file
     await db.init_db()
-    yield db_file
-    await db.close_db()
-    db.DB_PATH = original
+    try:
+        yield db_file
+    finally:
+        # A completed request can still have queued DB/cursor callbacks. They
+        # must not reopen the old DB between close and the next fixture's init.
+        # Use the real captured close boundary even when a test mocks it.
+        current = server._application_tasks
+        current_stopping = current.stopping
+        try:
+            for tasks in {owner, current}:
+                tasks.stopping = True
+                await tasks.drain()
+            await close_db()
+        finally:
+            db.DB_PATH = original
+            current.stopping = current_stopping
+            owner.stopping = previous_stopping
 
 
 @pytest.fixture(autouse=True)
@@ -201,3 +283,31 @@ def mock_llama():
     with patch("server.health_check", new_callable=AsyncMock, return_value=health_result) as mock_hc, \
          patch("server.stream_chat", side_effect=fake_stream) as mock_sc:
         yield {"health_check": mock_hc, "stream_chat": mock_sc}
+
+
+@pytest.fixture
+def shipped_model_registry(monkeypatch):
+    """Use shipped catalog data, independent of the operator's hidden models."""
+    from copy import deepcopy
+    import json
+    import server
+    from exo.core import model_registry, model_context
+    from exo.runtime.model_discovery import ModelCatalog
+
+    catalog = json.loads(model_registry._catalog_path().read_text(encoding='utf-8'))
+    registry = model_registry.ModelRegistry(catalog)
+    monkeypatch.setattr(model_registry, 'REGISTRY', registry)
+    # These legacy exports were frozen at import, when personal hidden-model
+    # overrides could still make them fall back to another model's threshold.
+    for name, model in [
+        ('GLM_53_FLASH', 'z-ai/glm-5.3-flash'), ('GLM_52', 'z-ai/glm-5.2'),
+        ('KIMI_K27_CODE', 'moonshotai/kimi-k2.7-code'),
+        ('GPT_56_LUNA', 'openai/gpt-5.6-luna'),
+        ('DEEPSEEK_V4_FLASH', 'deepseek/deepseek-v4-flash-0731'),
+    ]:
+        monkeypatch.setattr(model_context, 'THRESHOLD_OPENROUTER_' + name,
+                            model_context._catalog_threshold(model))
+    discovery = ModelCatalog(deepcopy(server._model_catalog.groups))
+    discovery.refresh_registry_groups()
+    monkeypatch.setattr(server, '_model_catalog', discovery)
+    return registry

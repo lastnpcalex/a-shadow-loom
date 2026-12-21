@@ -4,14 +4,17 @@ from exo.paths import ROOT
 
 
 import asyncio
+import base64
 import json
 import logging
+import mimetypes
 import os
 import sys
 from pathlib import Path
 
 from exo.workspace.loom_agent_prompt import load_loom_agent_prompt, merge_system_prompts
 from exo.providers import openrouter_client
+from exo.runtime.generation_timing import mark_current
 
 
 _CMDLINE_BUDGET = 24_000          # headroom under Windows' 32,767-char limit
@@ -27,6 +30,40 @@ def _command_line_length(args: list[str]) -> int:
 def _system_prompt_dir() -> Path:
     import tempfile
     return Path(tempfile.gettempdir()) / "loom-cc-system-prompts"
+
+
+# Anthropic image content blocks accept these formats; other attachments
+# stay file paths. Keep this aligned with Claude Code stream-json input.
+NATIVE_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
+
+
+def _stream_json_user_message(prompt: str, image_paths: list[str] | None = None) -> str:
+    """Build one NDJSON user message for `claude --input-format stream-json`.
+
+    The text block carries the admitted prompt; each readable image is
+    embedded as base64 so the model sees pixels rather than a filename.
+    """
+    content: list[dict] = [{"type": "text", "text": prompt}]
+    for raw_path in image_paths or []:
+        path = Path(raw_path)
+        if path.suffix.lower() not in NATIVE_IMAGE_EXTS:
+            continue
+        mime = mimetypes.guess_type(path.name)[0] or ""
+        if not mime.startswith("image/"):
+            continue
+        try:
+            encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+        except OSError as exc:
+            print(f"[CC] Could not read attached image {path.name}: {exc}")
+            continue
+        content.append({
+            "type": "image",
+            "source": {"type": "base64", "media_type": mime, "data": encoded},
+        })
+    return json.dumps(
+        {"type": "user", "message": {"role": "user", "content": content}},
+        ensure_ascii=False,
+    ) + "\n"
 
 
 def _spill_long_system_prompts(cc_args: list[str]) -> bool:
@@ -232,6 +269,11 @@ def _build_continue_cmd(orig_cmd: list, session_id: str, continue_prompt: str) -
     - drop --fork-session (we extend the same session, not branch from it)
     """
     new = list(orig_cmd)
+    # Native-image launches add `--input-format stream-json`. Auto-continue
+    # is text-only and writes its prompt through argv, so drop that pair.
+    if "--input-format" in new:
+        pos = new.index("--input-format")
+        del new[pos:pos + 2]
     try:
         i = new.index("-p")
         if i + 1 < len(new) and not new[i + 1].startswith("--"):
@@ -411,6 +453,13 @@ def _process_event(raw: dict, state: dict | None = None) -> list[dict]:
     events = []
     etype = raw.get("type", "")
 
+    # A resumed CLI may finish queued background notifications before handling
+    # the submitted user turn. Their results are not terminal evidence for that
+    # turn, even when they contain text or report an error.
+    origin = raw.get("origin")
+    if etype == "result" and isinstance(origin, dict) and origin.get("kind") == "task-notification":
+        return []
+
     # Track the latest session_id from any event that carries one. CC mints a
     # new session_id at compact_boundary, so capturing only from the initial
     # `system` init event would leave the auto-continue loop --resume'ing the
@@ -421,6 +470,11 @@ def _process_event(raw: dict, state: dict | None = None) -> list[dict]:
 
     if etype == "system":
         subtype = raw.get("subtype", "")
+        if subtype == "init" and not state.get("init_timed"):
+            # The CLI reports init after its MCP servers start. Relaunches
+            # in the same turn re-init; only the first is turn-start latency.
+            state["init_timed"] = True
+            mark_current("native_initialized")
         if subtype == "compact_boundary":
             # CC compactified its context window.
             # The detailed summary is baked into CC's next assistant response,
@@ -441,23 +495,31 @@ def _process_event(raw: dict, state: dict | None = None) -> list[dict]:
                 "error": raw.get("error", ""),
             })
         else:
+            # Unknown system subtypes (tool_progress and other heartbeats) repeat
+            # the identity already reported by init. Emitting session_info for
+            # each one turned provider heartbeats into one database commit each.
             session_id = raw.get("session_id", "") or state.get("session_id", "")
             reported_model = raw.get("model", "")
-            events.append({
-                "type": "session_info",
-                "session_id": session_id,
-                "model": reported_model,
-                "model_confirmed": bool(reported_model),
-                "model_attestation": _claude_model_attestation(
-                    state.get("requested_model", ""),
-                    state.get("launch_model", ""),
-                    reported_model,
-                    source="claude_code_system_init",
-                    session_id=session_id,
-                    model_provider=state.get("model_provider", "anthropic"),
-                    verification_level="harness",
-                ),
-            })
+            identity = (session_id, reported_model)
+            if identity == state.get("reported_system_identity"):
+                log.debug("Ignoring informational CC system subtype %r", subtype)
+            else:
+                state["reported_system_identity"] = identity
+                events.append({
+                    "type": "session_info",
+                    "session_id": session_id,
+                    "model": reported_model,
+                    "model_confirmed": bool(reported_model),
+                    "model_attestation": _claude_model_attestation(
+                        state.get("requested_model", ""),
+                        state.get("launch_model", ""),
+                        reported_model,
+                        source="claude_code_system_init",
+                        session_id=session_id,
+                        model_provider=state.get("model_provider", "anthropic"),
+                        verification_level="harness",
+                    ),
+                })
 
     elif etype == "stream_event":
         # Anthropic SSE-style partial-message events. Map deltas to our
@@ -832,7 +894,11 @@ def _loom_append_system_prompt(
             "llama-server they are KV-reused but not reported as cached. Either way, "
             "prefer scoped reads over re-dumping whole files into context."
         )
+    local_vision = False
     if use_llama:
+        from exo.providers.llama_client import model_supports_vision
+        local_vision = bool(cc_model and model_supports_vision(cc_model))
+    if use_llama and not local_vision:
         image_warning = (
             "\n\nNever use file-reading tools (like `Read`, `view_file`, or `read_text_file`) on binary image formats (e.g., `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.bmp`, `.ico`). "
             "Reading binary files directly as text wastes context and produces useless output. "
@@ -867,7 +933,8 @@ async def run_claude(prompt: str, cwd: str, conv_id: int = 0, server_port: int =
                      requested_model: str | None = None,
                      permission_scope: str = "",
                      context_replay_history: str = "",
-                     preparation: bool = False):
+                     preparation: bool = False,
+                     image_paths: list[str] | None = None):
     """Run Claude Code CLI and yield parsed events as an async generator.
 
     Returns (process, generator) so the caller can cancel via process.terminate().
@@ -884,7 +951,10 @@ async def run_claude(prompt: str, cwd: str, conv_id: int = 0, server_port: int =
     When use_dream is True, routes through Loom's local Anthropic-to-Dream shim,
     which forwards to the DiffusionGemma OpenAI sidecar.
     Permission hooks route tool approvals through Loom's HTTP API.
+    Image paths are sent as native Anthropic image blocks through
+    stream-json stdin; preparation launches ignore them.
     """
+    native_images = bool(image_paths) and not preparation
     if nrol_operator and (use_dream or sum(bool(route) for route in
                                          (use_llama, use_umans, use_dream, use_openrouter)) > 1):
         raise ValueError("Operator mode requires one supported provider route")
@@ -935,6 +1005,8 @@ async def run_claude(prompt: str, cwd: str, conv_id: int = 0, server_port: int =
                "--include-partial-messages",
                "--verbose",
                "--disallowedTools", ",".join(disallowed_list)]
+    if native_images:
+        cc_args.extend(["--input-format", "stream-json"])
 
     # Detect protocol (HTTPS if certs exist). Resolve relative to this script
     # — the server's cwd may differ from the project root (e.g. worktree),
@@ -1089,12 +1161,15 @@ async def run_claude(prompt: str, cwd: str, conv_id: int = 0, server_port: int =
         cc_args.extend(["--append-system-prompt", append_system_prompt])
 
     if not preparation and not nrol_operator and not backstage_parent_id and not use_llama:
-        from exo.context.replay_budget import check_fresh_payload
-        await check_fresh_payload(
+        from exo.context.context_runtime import admit_rendered
+        prompt = await admit_rendered(
             prompt, model=model, harness="claude", resume_session_id=resume_session_id,
             instructions=append_system_prompt or "",
             backend=("llama" if use_llama else "dream" if use_dream else "openrouter" if use_openrouter else None),
         )
+        # Admission can replace the replay with a bounded retrieval plan. Both
+        # argv and stdin must carry that admitted prompt, never the original.
+        cc_args[cc_args.index("-p") + 1] = prompt
 
     # Always launch plain claude — use_llama overrides via env vars below.
     cc_args.extend(["--model", model, "--effort", effort])
@@ -1239,7 +1314,11 @@ async def run_claude(prompt: str, cwd: str, conv_id: int = 0, server_port: int =
     # large; checking the prompt alone let child launches fail with WinError 206.
     if _spill_long_system_prompts(cc_args):
         cmd = ["claude"] + cc_args
-    use_stdin = len(prompt) > 20000 or _command_line_length(cmd) > _CMDLINE_BUDGET
+    # Native images must travel through stream-json stdin; a long text
+    # prompt already does the same thing. Either way the positional prompt
+    # is removed so the entire input comes from the pipe.
+    use_stdin = native_images or len(prompt) > 20000 or _command_line_length(cmd) > _CMDLINE_BUDGET
+    spawn_input = _stream_json_user_message(prompt, image_paths) if native_images else prompt
     if use_stdin:
         # '-' is a literal positional prompt, not a stdin sentinel in Claude
         # Code. Leave -p in place and remove only the prompt argument so the
@@ -1248,7 +1327,7 @@ async def run_claude(prompt: str, cwd: str, conv_id: int = 0, server_port: int =
         # Rebuild cmd with updated cc_args
         cmd = ["claude"] + cc_args
 
-    async def _spawn_cc(spawn_cmd: list, spawn_prompt: str | None, spawn_use_stdin: bool):
+    async def _spawn_cc(spawn_cmd: list, spawn_input: str | None, spawn_use_stdin: bool):
         """Launch a CC subprocess and start its stderr drainer. Returns the
         asyncio.subprocess.Process. Used for the initial run and each
         auto-continue relaunch on max_tokens stop."""
@@ -1267,10 +1346,10 @@ async def run_claude(prompt: str, cwd: str, conv_id: int = 0, server_port: int =
             limit=16 * 1024 * 1024,
             **kwargs
         )
-        if spawn_use_stdin and p.stdin and spawn_prompt is not None:
+        if spawn_use_stdin and p.stdin and spawn_input is not None:
             async def _feed_stdin():
                 try:
-                    p.stdin.write(spawn_prompt.encode("utf-8"))
+                    p.stdin.write(spawn_input.encode("utf-8"))
                     await p.stdin.drain()
                     p.stdin.close()
                 except Exception as e:
@@ -1286,7 +1365,9 @@ async def run_claude(prompt: str, cwd: str, conv_id: int = 0, server_port: int =
         return p
 
     print(f"[CC] Starting subprocess in {cwd}")
-    print(f"[CC] CMD: {' '.join(cmd[:8])}{'...' if len(cmd) > 8 else ''}")
+    # Inline -p arguments contain user data and retrieval capabilities. Never
+    # print argv: short recovery prompts used to leak their full scope token.
+    print(f"[CC] Launch: stdin={use_stdin} resume={bool(resume_session_id)}")
     print(f"[CC] use_llama={use_llama} use_openrouter={use_openrouter} model={model} effort={effort}")
     print(f"[CC] Prompt length: {len(prompt)} chars (stdin={use_stdin})")
     print(f"[CC] Hook env: LOOM_CONV_ID={conv_id} LOOM_PORT={server_port}")
@@ -1311,7 +1392,7 @@ async def run_claude(prompt: str, cwd: str, conv_id: int = 0, server_port: int =
             await context_guard.close()
             raise
     try:
-        proc = await _spawn_cc(cmd, prompt, use_stdin)
+        proc = await _spawn_cc(cmd, spawn_input, use_stdin)
     except BaseException:
         if context_guard:
             await context_guard.close()
@@ -1362,22 +1443,18 @@ async def run_claude(prompt: str, cwd: str, conv_id: int = 0, server_port: int =
 
                 rtype = raw.get("type", "?")
                 if rtype == "stream_event":
-                    _ev = raw.get("event", {}) or {}
-                    _evt_type = _ev.get("type", "?")
-                    _delta = _ev.get("delta", {}) or {}
-                    _dtype = _delta.get("type", "")
-                    _snippet = ""
-                    if _dtype == "text_delta":
-                        _snippet = repr((_delta.get("text") or "")[:40])
-                    elif _dtype == "thinking_delta":
-                        _snippet = repr((_delta.get("thinking") or "")[:40])
-                    print(f"[CC-TRACE] stream_event {_evt_type}/{_dtype} {_snippet}")
+                    # Stdout is Main's persistent log: record block structure
+                    # only. Per-delta lines scaled with output and copied it.
+                    _evt_type = (raw.get("event") or {}).get("type", "?")
+                    if _evt_type != "content_block_delta":
+                        print(f"[CC-TRACE] stream_event {_evt_type}")
                 else:
                     print(f"[CC] event: {rtype}")
 
                 for evt in _process_event(raw, stream_state):
                     et = evt.get("type")
                     if et == "result":
+                        saw_result = True
                         # Aggregate across relaunches; emit once at the end.
                         cum_cost_usd += float(evt.get("cost_usd") or 0)
                         cum_duration_ms += int(evt.get("duration_ms") or 0)
@@ -1396,8 +1473,7 @@ async def run_claude(prompt: str, cwd: str, conv_id: int = 0, server_port: int =
                     else:
                         yield evt
 
-                if rtype == "result":
-                    saw_result = True
+                if saw_result:
                     print("[CC] Got result event, stopping stream reader")
                     break
 
@@ -1476,7 +1552,7 @@ async def cancel_claude(proc):
             import subprocess
             try:
                 subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)],
-                               capture_output=True, timeout=5)
+                               capture_output=True, timeout=5, creationflags=0x08000000)
             except Exception:
                 proc.kill()
         else:

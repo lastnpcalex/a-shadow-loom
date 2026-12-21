@@ -7,6 +7,7 @@ import uvicorn
 
 from exo.core import database as db
 from exo.runtime.event_router import SubscriptionRouter
+from tests.browser_diagnostics import record_navigations, write_navigations
 from tests.test_fullstack_queue_isolation import _eventually, _free_port
 
 playwright = pytest.importorskip("playwright.async_api")
@@ -25,7 +26,9 @@ async def queue_browser(tmp_database, tmp_path, monkeypatch, isolate_model_disco
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     conv = await db.create_conversation("Queue presentation fixture", mode="codex", project_dir=str(workspace))
-    user = await db.add_message(conv["id"], "user", "First fixture prompt")
+    # Keep the chat scrollable even when the test removes the assistant row.
+    prompt = "\n".join(f"Fixture prompt line {i}" for i in range(80))
+    user = await db.add_message(conv["id"], "user", prompt)
     assistant = await db.add_message(conv["id"], "assistant", "\n\n".join(["Provider partial"] * 60), parent_id=user["id"])
     queued = await db.add_message(conv["id"], "user", "Queued fixture prompt", parent_id=assistant["id"])
     await db.enqueue_generation(queued["id"], conv["id"], assistant["id"])
@@ -38,6 +41,7 @@ async def queue_browser(tmp_database, tmp_path, monkeypatch, isolate_model_disco
             browser = await pw.chromium.launch(headless=True)
             try:
                 page = await browser.new_page()
+                navigations = record_navigations(page)
                 errors = []
                 page.on("pageerror", lambda exc: errors.append(str(exc)))
                 await page.route("**/api/local/all-models", lambda r: r.fulfill(json={"models": []}))
@@ -48,7 +52,10 @@ async def queue_browser(tmp_database, tmp_path, monkeypatch, isolate_model_disco
                 await page.goto(f"http://127.0.0.1:{port}/?conversation={conv['id']}&branch={queued['id']}&view=chat", wait_until="domcontentloaded")
                 await page.wait_for_function("State.ws?.readyState === WebSocket.OPEN && !State.ws._needsSync && !State._restoringView && !!_queuedGeneration && document.querySelector('#loading-overlay').classList.contains('hidden')")
                 await page.locator(".queued-message .queue-edit-btn").wait_for()
-                yield page, conv, assistant, queued
+                try:
+                    yield page, conv, assistant, queued
+                finally:
+                    write_navigations(navigations, tmp_path)
                 assert not errors, errors
             finally:
                 await browser.close()
@@ -136,6 +143,7 @@ async def test_queue_status_updates_without_replacing_rows(queue_browser, stream
         scroller.scrollTop = 100;
         window.queueScroll = scroller.scrollTop;
     }""", {"streaming": streaming, "missingParent": missing_parent, "assistantId": assistant["id"], "queuedId": queued["id"]})
+    assert await page.evaluate("queueScroll") == 100, "Queue fixture must start scrolled 100px down"
     # Force the formerly timing-dependent background reload. Streaming must
     # not make an unchanged chain replace its focused queue controls.
     await page.evaluate("loadMessages(State.currentConvId)")

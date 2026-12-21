@@ -27,12 +27,82 @@ class ResumeDecision:
 
 _HARNESS_LABELS = {
     "claude": "Claude Code",
+    # Stored session modes that all launch the Claude Code harness. They stay
+    # separate decision modes (a backend switch still rebuilds), but a person
+    # reading the handoff notice sees one harness name.
+    "openrouter-claude": "Claude Code",
+    "openrouter": "Claude Code",
+    "dream-claude": "Claude Code",
+    "umans": "Claude Code",
+    "local": "Claude Code",
     "codex": "Codex",
     "gemini": "Antigravity",
     "goose": "Goose ACP",
+    "weave": "Weave",
     "dream": "Dream",
     "hermes": "Hermes ACP",
 }
+
+
+def harness_label(mode) -> str:
+    """Human name for a stored session mode; unknown values stay verbatim."""
+    key = str(mode or "").strip()
+    return _HARNESS_LABELS.get(key, key or "agent")
+
+
+def _turn_boundary_evidence(message: Mapping) -> dict | None:
+    raw = message.get("generation_metadata")
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(raw, dict):
+        return None
+    boundary = raw.get("turn_boundary")
+    if not isinstance(boundary, dict) or boundary.get("version") != 1:
+        return None
+    return boundary
+
+
+def format_turn_boundary_items(killed_tasks: list) -> str:
+    labels: list[str] = []
+    for item in killed_tasks[:5]:
+        if not isinstance(item, dict):
+            continue
+        cmd = str(item.get("command") or "").strip()
+        ident = str(item.get("id") or item.get("name") or item.get("pid") or "").strip()
+        if cmd and ident:
+            labels.append(f"{ident} ({cmd[:80]})")
+        elif cmd or ident:
+            labels.append((cmd or ident)[:100])
+    if len(killed_tasks) > 5:
+        labels.append(f"+{len(killed_tasks) - 5} more")
+    return "; ".join(labels)
+
+
+def _agy_turn_boundary_note(boundary_message: Mapping, reason: str) -> str:
+    if reason not in {"resume", "verified_completed_recovery"}:
+        return ""
+    boundary = _turn_boundary_evidence(boundary_message)
+    if boundary is None:
+        return ""
+    if boundary.get("interrupted_background_work") is True:
+        items = format_turn_boundary_items(boundary.get("killed_tasks") or [])
+        detail = f" ({items})" if items else ""
+        return (
+            f" Note: when the prior turn ended, Loom terminated background work that was "
+            f"still active at the turn boundary{detail}. Verify or re-run it if still needed "
+            "before continuing."
+        )
+    if boundary.get("verified") is True and boundary.get("interrupted_background_work") is False:
+        return (
+            " The prior turn completed cleanly and Loom verified that no background tasks or "
+            "child processes remained active at teardown; any Antigravity server-restart or "
+            "stopped-tasks notice reflects only Loom's completed per-turn ACP exit, so no prior "
+            "tasks need checking or restarting for this new turn."
+        )
+    return ""
 
 
 def add_continuity_notice(
@@ -55,7 +125,7 @@ def add_continuity_notice(
         (m for m in messages if m.get("id") == decision.message_id),
         None,
     ) or {}
-    target_harness = _HARNESS_LABELS.get(target_mode, target_mode or "agent")
+    target_harness = harness_label(target_mode)
 
     if decision.can_resume:
         notice = (
@@ -72,11 +142,20 @@ def add_continuity_notice(
                 " The prior turn failed after a confirmed native terminal event. "
                 "Inspect retained tool outcomes before repeating any action; this is a new user-directed turn."
             )
+        elif decision.reason == "model_switch":
+            source_model = str(boundary.get("cc_model_used") or "the previous model")
+            notice += (
+                f" The model changed from {source_model} to {target_model or 'the selected model'} "
+                "and Loom switched it inside this native session, so the retained transcript and "
+                "tool outcomes are the ones above, not a replay."
+            )
+        if target_mode == "gemini":
+            notice += _agy_turn_boundary_note(boundary, decision.reason)
         return f'<loom_continuity kind="native_resume">{notice}</loom_continuity>\n\n{prompt}'
 
     if decision.reason == "provider_boundary":
         source_mode = str(boundary.get("cc_session_mode") or "previous harness")
-        source_harness = _HARNESS_LABELS.get(source_mode, source_mode)
+        source_harness = harness_label(source_mode)
         notice = (
             f"Agent harness changed from {source_harness} to {target_harness}. "
             "Loom rebuilt this turn from the canonical branch history included below."
@@ -168,6 +247,7 @@ def resume_rejected(error) -> bool:
         "invalid session", "invalid thread", "session does not exist",
         "thread does not exist", "session has been deleted", "stale session",
         "no rollout found", "rollout not found",
+        "trajectory not found", "conversation not found",
         "chunk exceed the limit", "separator is not found", "buffer limit",
         "codex app-server launch failed",
     ))
@@ -183,8 +263,20 @@ def context_exhausted(error) -> bool:
     text = str(error or "").casefold()
     return any(term in text for term in (
         "contextwindowexceeded", "context_length_exceeded", "context window exceeded",
+        "prompt is too long", "prompt too long",
         "exceeds the available context size", "maximum context length",
         "loom local context admission failed", "local request still needs",
+        # Goose reports its own compaction failure in prose; without these the
+        # turn dies as a generic provider error even though Loom can rebuild
+        # from canonical history instead.
+        "context limit exceeded", "context length exceeded",
+        "reduce the length of the messages", "input is too long",
+        # Antigravity (agy) reports cumulative per-request inline media limit
+        # overflow through mediaresolve; rebuilding in a fresh session clears
+        # historical attachments from prior turns.
+        "request inline media budget exceeded",
+        "mediaresolve: request inline media budget exceeded",
+        "request media exceeds limit",
     ))
 
 
@@ -196,6 +288,7 @@ def recovery_evidence(session_id, mode, error, *, terminal_confirmed=False, erro
         "contextwindowexceeded", "context size", "context length", "context_length",
         "context window", "badrequest", "bad request", "not found", "no such session",
         "invalid session", "model mismatch", "corrupt", "unauthorized",
+        "inline media budget", "mediaresolve", "request media exceeds limit",
     ))
     transient = code in {
         "responsestreamdisconnected", "responsestreamconnectionfailed",
@@ -261,6 +354,7 @@ def select_resume_session(
     *,
     target_model: str | None = None,
     models_match: Callable[[str, str], bool] | None = None,
+    model_switch: Callable[[str, str], bool] | None = None,
 ) -> ResumeDecision:
     """Select a resumable session at the nearest assistant boundary.
 
@@ -268,6 +362,13 @@ def select_resume_session(
     at the first prior assistant turn even when it is foreign, unscoped,
     model-incompatible, errored, empty, or missing a native session id. It
     never searches farther back for an older compatible session.
+
+    ``model_switch`` names the boundaries where the harness can retarget an
+    already-loaded native session (Goose ACP does this with
+    ``session/set_config_option``). Only those keep the native transcript and
+    switch the model in place; every other model change rebuilds, because
+    resuming a session whose recorded model cannot be retargeted would run the
+    old model under the new model's label.
 
     Legacy rows with no ``cc_session_mode`` deliberately rebuild once. Their
     native session namespace cannot be proven safe across harnesses; after the
@@ -303,6 +404,15 @@ def select_resume_session(
             }
         ):
             continue
+        session_mode = str(message.get("cc_session_mode") or "").strip()
+        # A session from another harness cannot be resumed, whatever its
+        # lifecycle says. Report the harness handoff before the failure checks:
+        # a turn interrupted by a usage limit on a *different* harness was
+        # previously labelled "assistant_failed", which reads as "Loom could
+        # not parse the interruption" when the real cause is the harness
+        # boundary. This ordering also gives the rebuild its handoff notice.
+        if session_mode and session_mode != target_mode:
+            return ResumeDecision(None, "provider_boundary", message_id)
         recoverable = lifecycle in {"failed", "partial_failed"} and _has_recovery_evidence(message, target_mode)
         if lifecycle in {"failed", "partial_failed"} and not recoverable:
             # Keep the native session id for diagnosis, but do not implicitly
@@ -310,7 +420,16 @@ def select_resume_session(
             # failed. A later turn rebuilds from Loom's canonical partial text
             # and tool transcript instead.
             return ResumeDecision(None, "assistant_failed", message_id)
-        if content.startswith("[Error:") and not recoverable:
+        stripped_content = content.strip()
+        agy_executor_error = (
+            session_mode == "gemini"
+            and bool(stripped_content)
+            and (
+                stripped_content.startswith("⚠ agent executor error:")
+                or stripped_content.splitlines()[-1].lstrip().startswith("⚠ agent executor error:")
+            )
+        )
+        if (content.startswith("[Error:") or agy_executor_error) and not recoverable:
             return ResumeDecision(None, "assistant_error", message_id)
         if not content.strip() and not _has_content_blocks(message) and not recoverable:
             return ResumeDecision(None, "assistant_empty", message_id)
@@ -318,11 +437,8 @@ def select_resume_session(
         if not session_id:
             return ResumeDecision(None, "assistant_without_session", message_id)
 
-        session_mode = str(message.get("cc_session_mode") or "").strip()
         if not session_mode:
             return ResumeDecision(None, "legacy_unscoped_session", message_id)
-        if session_mode != target_mode:
-            return ResumeDecision(None, "provider_boundary", message_id)
 
         if target_model and (models_match is not None or recoverable):
             recorded_model = str(message.get("cc_model_used") or "").strip()
@@ -339,6 +455,8 @@ def select_resume_session(
                     attestation = json.loads(attestation)  # validated above
                 compatible = target_model in (recorded_model, attestation.get("requested_model"))
             if not compatible:
+                if model_switch is not None and model_switch(recorded_model, target_model):
+                    return ResumeDecision(session_id, "model_switch", message_id)
                 return ResumeDecision(None, "model_boundary", message_id)
 
         return ResumeDecision(session_id, "recoverable_failure" if recoverable else "resume", message_id)

@@ -16,6 +16,7 @@ and [workspace rules](../../AGENTS.md) apply.
 | [continuity_engine.py](continuity_engine.py) | Harness-neutral fresh-context/checkpoint planning; native continuation bypasses replay work |
 | [replay_budget.py](replay_budget.py) | Fresh-agent payload admission; destination capacity, instruction/tool/output reserves; native resumes bypass the gate |
 | [provider_contract.py](provider_contract.py) | Provider-independent native-session boundary selection; prevents A → B → A from reviving a stale harness session |
+| [continuity_preview.py](continuity_preview.py) | Read-only pre-send preview of that same resume rule for the composer notice; never admits, launches or persists |
 | [turn_recovery.py](turn_recovery.py) | Shared bounded overflow-continuation gate, recorded tool outcomes, teardown/stop checks and attempt-scoped tool identities |
 | [child_context.py](child_context.py) | Child-owned event-prefix adapter for that same engine; explicit recovery, separate checkpoint/retrieval storage, no parent-tree replay |
 | [local_context_guard.py](local_context_guard.py) | Per-run llama-server request admission and explicit context summaries. |

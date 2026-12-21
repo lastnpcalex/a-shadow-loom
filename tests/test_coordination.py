@@ -113,14 +113,14 @@ async def test_generation_finalizer_and_done_callback_obey_exit_evidence(monkeyp
     import server
     monkeypatch.setattr(server, "_active_generations", {})
     monkeypatch.setattr(server, "_generation_snapshots", {})
-    monkeypatch.setattr(server, "_shutdown_requested", False)
+    monkeypatch.setattr(server._application_tasks, "stopping", False)
     monkeypatch.setattr(server, "_ws_send", AsyncMock())
     backgrounds = []
     def background(coro, *args, **kwargs):
         task = asyncio.create_task(coro)
         backgrounds.append(task)
         return task
-    monkeypatch.setattr(server, "_spawn_background_task", background)
+    monkeypatch.setattr(server._application_tasks, "spawn", background)
     dispatch = AsyncMock()
     monkeypatch.setattr(server, "_dispatch_ready_queued_generations", dispatch)
     conv = await db.create_conversation("Coordination fixture", mode="codex")
@@ -178,7 +178,7 @@ async def test_cancel_before_first_execution_releases_without_entering_provider(
     import server
     monkeypatch.setattr(server, "_active_generations", {})
     monkeypatch.setattr(server, "_generation_snapshots", {})
-    monkeypatch.setattr(server, "_shutdown_requested", False)
+    monkeypatch.setattr(server._application_tasks, "stopping", False)
     provider = AsyncMock()
     monkeypatch.setattr(server, "_handle_generation_with_workspace_safety", provider)
     backgrounds = []
@@ -186,7 +186,7 @@ async def test_cancel_before_first_execution_releases_without_entering_provider(
         task = asyncio.create_task(coro)
         backgrounds.append(task)
         return task
-    monkeypatch.setattr(server, "_spawn_background_task", background)
+    monkeypatch.setattr(server._application_tasks, "spawn", background)
     conv = await db.create_conversation("Pre-entry cancellation fixture", mode="codex")
     prompt = await db.add_message(conv["id"], "user", "fixture")
     _, task = await server._launch_generation_task(None, conv["id"], {"parent_id": prompt["id"]})

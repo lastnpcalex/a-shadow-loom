@@ -33,16 +33,23 @@ async def test_desktop_footer_has_shared_loom_surface_and_keeps_controls_clickab
     await page.evaluate("workspaceSetOpen('left', false); workspaceSetOpen('right', false)")
     await page.wait_for_function("document.getElementById('view-chat').classList.contains('workspace-controls-flanking')")
     surface = await page.evaluate("""() => {
-        const body = document.getElementById('chat-workspace-body');
-        const css = getComputedStyle(body, '::before');
-        return {background: css.backgroundColor, blur: css.backdropFilter, width: css.width,
-            height: parseFloat(css.height), composer: document.getElementById('input-area').offsetHeight,
-            bodyWidth: body.clientWidth};
+        const tb = document.getElementById('chat-workspace-toolbar');
+        const css = getComputedStyle(tb);
+        const bodyBefore = getComputedStyle(document.getElementById('chat-workspace-body'), '::before');
+        return {
+            tbBackground: css.backgroundColor,
+            tbBlur: css.backdropFilter,
+            tbWidthNum: parseFloat(css.width),
+            viewWidth: document.getElementById('view-chat').clientWidth,
+            bodyBeforeDisplay: bodyBefore.display,
+            composerBackground: getComputedStyle(document.getElementById('input-area')).backgroundColor,
+        };
     }""")
-    assert surface['background'] == 'rgba(5, 5, 15, 0.9)'
-    assert surface['blur'] != 'none'
-    assert abs(float(surface['width'].replace('px', '')) - surface['bodyWidth']) < 1
-    assert abs(surface['height'] - surface['composer']) < 1
+    assert surface['tbBackground'] == 'rgba(5, 5, 15, 0.9)'
+    assert surface['tbBlur'] != 'none'
+    assert abs(surface['tbWidthNum'] - surface['viewWidth']) < 1
+    assert surface['bodyBeforeDisplay'] == 'none'
+    assert surface['composerBackground'] not in ('', 'rgba(0, 0, 0, 0)', 'transparent')
     await page.locator('#user-input').fill('The composer keeps its Loom surface')
     await page.locator('#workspace-toggle-left').click()
     await expect(page.locator('#workspace-left')).to_be_visible()
@@ -50,4 +57,4 @@ async def test_desktop_footer_has_shared_loom_surface_and_keeps_controls_clickab
     await page.set_viewport_size({'width': 1000, 'height': 800})
     await page.wait_for_function("!document.getElementById('view-chat').classList.contains('workspace-controls-flanking')")
     assert await page.locator('#chat-workspace-toolbar').evaluate('el => getComputedStyle(el).backgroundColor') != 'rgba(0, 0, 0, 0)'
-    assert await page.locator('#input-area').evaluate('el => getComputedStyle(el).backgroundColor') == 'rgba(5, 5, 15, 0.9)'
+    assert await page.locator('#input-area').evaluate('el => getComputedStyle(el).backgroundColor') not in ('', 'rgba(0, 0, 0, 0)', 'transparent')

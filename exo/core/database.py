@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 import aiosqlite
 import json
+import re
 import time
 import uuid
 from weakref import WeakKeyDictionary
@@ -107,6 +108,13 @@ CREATE TABLE IF NOT EXISTS style_state (
 CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_messages_parent ON messages(parent_id);
 CREATE INDEX IF NOT EXISTS idx_summaries_conv ON summaries(conversation_id);
+
+CREATE TABLE IF NOT EXISTS model_picker_preferences (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    revision INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    updated_at REAL NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS bookmarks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -428,6 +436,9 @@ CREATE TABLE IF NOT EXISTS agent_runs (
     access TEXT,
     queue_reason TEXT,
     released_result TEXT,
+    release_source TEXT,
+    airlock_scan TEXT,
+    airlock_dismissed_at REAL,
     failure_kind TEXT,
     status TEXT NOT NULL DEFAULT 'queued',
     pid INTEGER,
@@ -447,6 +458,7 @@ CREATE TABLE IF NOT EXISTS agent_runs (
 CREATE INDEX IF NOT EXISTS idx_agent_runs_conv ON agent_runs(conversation_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_parent ON agent_runs(parent_run_id);
 CREATE INDEX IF NOT EXISTS idx_agent_runs_status ON agent_runs(status, heartbeat_at);
+CREATE INDEX IF NOT EXISTS idx_agent_runs_conv_status ON agent_runs(conversation_id, status, created_at);
 
 CREATE TABLE IF NOT EXISTS agent_events (
     run_id TEXT NOT NULL,
@@ -477,6 +489,27 @@ CREATE TABLE IF NOT EXISTS agent_context_scopes (
     fingerprint TEXT NOT NULL,
     owner_id TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS workspace_push_grants (
+    id TEXT PRIMARY KEY,
+    workspace_key TEXT NOT NULL,
+    workspace_path TEXT NOT NULL,
+    destination_dir TEXT NOT NULL,
+    destination_key TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    created_at REAL NOT NULL,
+    UNIQUE(workspace_key, destination_key)
+);
+CREATE INDEX IF NOT EXISTS idx_push_grants_ws
+    ON workspace_push_grants(workspace_key, created_at);
+
+CREATE TABLE IF NOT EXISTS workspace_airlock_policies (
+    workspace_key TEXT PRIMARY KEY,
+    workspace_path TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'strict' CHECK(mode IN ('strict', 'guarded', 'trusted_local')),
+    blocklist TEXT NOT NULL DEFAULT '[]',
+    updated_at REAL NOT NULL
+);
 """
 
 
@@ -486,6 +519,12 @@ def _is_sqlite_corruption_error(exc: Exception) -> bool:
         "database disk image is malformed" in text
         or "database is corrupt" in text
     )
+
+
+# Media and Mycelial Swarm tables share this instance's database and WAL lifecycle.
+from exo.core.media_store import SCHEMA as _MEDIA_SCHEMA
+from exo.runtime.swarm_manager import SCHEMA as _SWARM_SCHEMA
+SCHEMA += _MEDIA_SCHEMA + _SWARM_SCHEMA
 
 
 async def get_db() -> aiosqlite.Connection:
@@ -934,6 +973,25 @@ async def delete_old_pending_permissions(before: float) -> int:
     return deleted
 
 
+async def delete_pending_permissions_for_draft(draft_msg_id: int) -> int:
+    """Drop pending rows whose draft can never answer them again.
+
+    Called when a generation is reaped as orphaned: no process holds the
+    request any more, so the durable row would otherwise advertise an
+    approval that the live permission map (and the bell's answer routes)
+    can no longer resolve.
+    """
+    db = await get_db()
+    cursor = await db.execute(
+        "DELETE FROM pending_permissions "
+        "WHERE draft_msg_id = ? OR (draft_msg_id IS NULL AND parent_id = ?)",
+        (draft_msg_id, draft_msg_id),
+    )
+    deleted = cursor.rowcount if cursor.rowcount and cursor.rowcount > 0 else 0
+    await db.commit()
+    return deleted
+
+
 async def get_permission_notices() -> list[dict]:
     """Identity-only pending notices for the global bell; no approval payload."""
     connection = await get_db()
@@ -1162,6 +1220,8 @@ async def _run_migrations(db):
         "ALTER TABLE agent_runs ADD COLUMN access TEXT",
         "ALTER TABLE agent_runs ADD COLUMN queue_reason TEXT",
         "ALTER TABLE agent_runs ADD COLUMN released_result TEXT",
+        "ALTER TABLE agent_runs ADD COLUMN release_source TEXT",
+        "ALTER TABLE agent_runs ADD COLUMN airlock_scan TEXT",
         "ALTER TABLE agent_runs ADD COLUMN failure_kind TEXT",
         "ALTER TABLE agent_runs ADD COLUMN requested_effort TEXT",
         "ALTER TABLE agent_runs ADD COLUMN model_attestation TEXT",
@@ -1176,6 +1236,32 @@ async def _run_migrations(db):
             await db.execute(sql)
         except Exception:
             pass  # Column already exists
+    added_airlock_dismissed = False
+    try:
+        await db.execute("ALTER TABLE agent_runs ADD COLUMN airlock_dismissed_at REAL")
+        added_airlock_dismissed = True
+    except Exception:
+        pass  # Column already exists
+    if added_airlock_dismissed:
+        now_ts = time.time()
+        cutoff_ts = now_ts - AIRLOCK_QUEUE_MAX_AGE_SEC
+        await db.execute(
+            """UPDATE agent_runs
+               SET airlock_dismissed_at = COALESCE(completed_at, started_at, created_at, ?)
+               WHERE status IN ('completed', 'failed', 'paused')
+                 AND COALESCE(released_result, '') = ''
+                 AND airlock_dismissed_at IS NULL
+                 AND (
+                     airlock_scan IS NULL
+                     OR COALESCE(completed_at, started_at, created_at) < ?
+                 )""",
+            (now_ts, cutoff_ts),
+        )
+        await db.commit()
+    await db.execute(
+        "CREATE INDEX IF NOT EXISTS idx_agent_runs_conv_status "
+        "ON agent_runs(conversation_id, status, created_at)"
+    )
 
     # A non-parallel agent provider is not allowed to create even its durable
     # assistant draft unless the insert names the one live lease authorized
@@ -1363,6 +1449,24 @@ async def _run_migrations(db):
             UNIQUE(conversation_id, client_instance_id)
         )""",
         "CREATE INDEX IF NOT EXISTS idx_loom_cursors_thread ON loom_thread_cursors(thread_id, updated_at)",
+        """CREATE TABLE IF NOT EXISTS workspace_push_grants (
+            id TEXT PRIMARY KEY,
+            workspace_key TEXT NOT NULL,
+            workspace_path TEXT NOT NULL,
+            destination_dir TEXT NOT NULL,
+            destination_key TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL,
+            UNIQUE(workspace_key, destination_key)
+        )""",
+        "CREATE INDEX IF NOT EXISTS idx_push_grants_ws ON workspace_push_grants(workspace_key, created_at)",
+        """CREATE TABLE IF NOT EXISTS workspace_airlock_policies (
+            workspace_key TEXT PRIMARY KEY,
+            workspace_path TEXT NOT NULL,
+            mode TEXT NOT NULL DEFAULT 'strict' CHECK(mode IN ('strict', 'guarded', 'trusted_local')),
+            blocklist TEXT NOT NULL DEFAULT '[]',
+            updated_at REAL NOT NULL
+        )""",
     ]
     for sql in table_migrations:
         await db.execute(sql)
@@ -2378,23 +2482,114 @@ async def get_message_ancestor_ids(conv_id: int, msg_id: int) -> set[int]:
     return {row["id"] for row in rows}
 
 
-async def get_branch_to_root(msg_id: int) -> list[dict]:
-    """Walk from a message up to the root, return list root->leaf order."""
-    chain = []
+# One recursive walk instead of one round trip per ancestor: a long thread used
+# to cost N sequential queries before it could render. The depth guard keeps a
+# corrupted parent cycle from looping forever.
+_BRANCH_CHAIN_CTE = """WITH RECURSIVE chain(id, parent_id, depth) AS (
+        SELECT id, parent_id, 0 FROM messages WHERE id = ?
+        UNION ALL
+        SELECT m.id, m.parent_id, chain.depth + 1
+        FROM messages m JOIN chain ON m.id = chain.parent_id
+        WHERE chain.depth < 10000
+    )"""
+
+
+async def get_branch_to_root(msg_id: int, tail: int = None, before: int = None) -> list[dict]:
+    """Return the root->leaf branch for a message, newest ``tail`` when asked.
+
+    ``tail`` windows a long thread: the returned list is always root->leaf and
+    always ends at ``msg_id``, so a caller can render the visible end of the
+    thread and load older pages on demand. ``before`` (requires ``tail``) pages
+    back instead: the ``tail`` messages immediately older than ``before`` on the
+    same path, still root->leaf and excluding ``before`` itself.
+    """
     db = await get_db()
-    current_id = msg_id
-    while current_id is not None:
+    if before is not None:
+        if not tail:
+            raise ValueError("before requires tail")
         rows = await db.execute_fetchall(
-            "SELECT * FROM messages WHERE id = ?", (current_id,)
+            _BRANCH_CHAIN_CTE
+            + """, anchor AS (SELECT MIN(depth) AS depth FROM chain WHERE id = ?)
+                  SELECT m.* FROM chain JOIN messages m ON m.id = chain.id
+                  WHERE chain.depth > (SELECT depth FROM anchor)
+                  ORDER BY chain.depth ASC LIMIT ?""",
+            (msg_id, int(before), int(tail)),
+        )
+        chain = [dict(r) for r in rows]
+        chain.reverse()  # nearest-first read, root->leaf return
+        return chain
+    if tail:
+        rows = await db.execute_fetchall(
+            _BRANCH_CHAIN_CTE
+            + """ SELECT m.* FROM chain JOIN messages m ON m.id = chain.id
+                  ORDER BY chain.depth ASC LIMIT ?""",
+            (msg_id, int(tail)),
+        )
+        chain = [dict(r) for r in rows]
+        chain.reverse()  # nearest-first read, root->leaf return
+        return chain
+    rows = await db.execute_fetchall(
+        _BRANCH_CHAIN_CTE
+        + """ SELECT m.* FROM chain JOIN messages m ON m.id = chain.id
+              ORDER BY chain.depth DESC""",
+        (msg_id,),
+    )
+    return [dict(r) for r in rows]
+
+
+async def count_branch_to_root(msg_id: int) -> int:
+    """Number of messages on the branch, so a windowed load can report more."""
+    db = await get_db()
+    rows = await db.execute_fetchall(
+        _BRANCH_CHAIN_CTE + " SELECT COUNT(*) AS total FROM chain", (msg_id,)
+    )
+    return int(rows[0]["total"]) if rows else 0
+
+
+async def get_branch_depth(msg_id: int, ancestor_id: int) -> int | None:
+    """Steps from ``msg_id`` up to ``ancestor_id`` on its branch; None if it is not on that path."""
+    db = await get_db()
+    rows = await db.execute_fetchall(
+        _BRANCH_CHAIN_CTE + " SELECT MIN(depth) AS depth FROM chain WHERE id = ?",
+        (msg_id, int(ancestor_id)),
+    )
+    depth = rows[0]["depth"] if rows else None
+    return int(depth) if depth is not None else None
+
+
+async def add_compaction_marker(conv_id: int, anchor_id: int, content: str,
+                                cc_session_id: str = None) -> dict:
+    """Splice a boundary above an existing reply without changing its thread/leaf.
+
+    Read the current parent inside the write transaction so successive
+    boundaries form a chain. No sibling or cursor is moved.
+    """
+    async with write_transaction() as connection:
+        rows = await connection.execute_fetchall(
+            "SELECT * FROM messages WHERE id = ? AND conversation_id = ?",
+            (anchor_id, conv_id),
         )
         if not rows:
-            break
-        msg = dict(rows[0])
-        chain.append(msg)
-        current_id = msg["parent_id"]
-
-    chain.reverse()
-    return chain
+            raise ValueError("compaction anchor does not belong to conversation")
+        anchor = dict(rows[0])
+        cursor = await connection.execute(
+            """INSERT INTO messages
+               (conversation_id, parent_id, role, content, token_estimate,
+                is_active, cc_session_id, loom_thread_id, created_at, chat_items)
+               VALUES (?, ?, 'system', ?, ?, ?, ?, ?, ?, '[]')""",
+            (conv_id, anchor["parent_id"], content, len(content) // 3,
+             anchor["is_active"], cc_session_id, anchor["loom_thread_id"], time.time()),
+        )
+        marker_id = cursor.lastrowid
+        await connection.execute("UPDATE messages SET parent_id = ? WHERE id = ?",
+                                 (marker_id, anchor_id))
+        if anchor["parent_id"] is None:
+            await connection.execute(
+                "UPDATE loom_threads SET root_message_id = ? WHERE thread_id = ? AND root_message_id = ?",
+                (marker_id, anchor["loom_thread_id"], anchor_id),
+            )
+        rows = await connection.execute_fetchall("SELECT * FROM messages WHERE id = ?", (marker_id,))
+        return dict(rows[0])
 
 
 async def set_active_branch(conv_id: int, leaf_id: int):
@@ -2978,6 +3173,57 @@ async def get_branch_state(conv_id: int, leaf_msg_id: int) -> list[dict]:
                 }
             effective[key]["data"][delta["field"]] = delta["value"]
 
+    # Also project native full-Weave world-tool events (`weave_state_events`)
+    # along the exact root-to-leaf branch prefix fingerprint.
+    if branch:
+        db = await get_db()
+        event_rows = await db.execute_fetchall(
+            "SELECT message_id, prefix_fingerprint, payload FROM weave_state_events WHERE conversation_id = ?",
+            (conv_id,),
+        )
+        if event_rows:
+            indexed_events = {r["message_id"]: r for r in event_rows}
+            try:
+                from exo.context.continuity_engine import BranchSnapshot, fingerprint
+
+                snap_messages = BranchSnapshot.from_messages(branch).messages
+            except (ValueError, TypeError, KeyError):
+                snap_messages = ()
+            prefix = []
+            for snap_msg in snap_messages:
+                prefix.append(snap_msg)
+                row = indexed_events.get(snap_msg["id"])
+                if not row or row["prefix_fingerprint"] != fingerprint(prefix):
+                    continue
+                try:
+                    changes = json.loads(row["payload"])
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                for change in changes:
+                    if not isinstance(change, dict):
+                        continue
+                    eid = str(change.get("entity_id") or "")
+                    label = str(change.get("name") or eid)
+                    category = str(change.get("category") or "facts")
+                    field = str(change.get("field") or "")
+                    if not field:
+                        continue
+                    schema_id = f"world_{category}" if category != "facts" else "world_state"
+                    existing_key = next(
+                        (k for k, v in effective.items()
+                         if v.get("label", "").casefold() == label.casefold()
+                         and category == "facts"),
+                        None,
+                    )
+                    key = existing_key or (schema_id, label)
+                    if key not in effective:
+                        effective[key] = {
+                            "schema_id": key[0],
+                            "label": label,
+                            "data": {},
+                        }
+                    effective[key]["data"][field] = change.get("value", "")
+
     return list(effective.values())
 
 
@@ -3105,6 +3351,33 @@ async def get_all_bookmarks() -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def _normalize_started_at(value):
+    if not value:
+        return None
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
+
+
+def _agent_notification_key(run_id: str, status: str, started_at) -> str:
+    return json.dumps(
+        [str(run_id), str(status), _normalize_started_at(started_at)],
+        separators=(",", ":"),
+    )
+
+
+def _normalized_dismissal_tuples(keys: list[str]) -> set[tuple[str, str, object]]:
+    result: set[tuple[str, str, object]] = set()
+    for raw in keys:
+        try:
+            parsed = json.loads(raw)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(parsed, list) and len(parsed) >= 3:
+            result.add((str(parsed[0]), str(parsed[1]), _normalize_started_at(parsed[2])))
+    return result
+
+
 async def get_agent_notification_dismissals() -> list[str]:
     connection = await get_db()
     rows = await connection.execute_fetchall("SELECT notification_key FROM agent_notification_dismissals")
@@ -3116,6 +3389,22 @@ async def dismiss_agent_notifications(keys: list[str]):
     await connection.executemany(
         "INSERT OR IGNORE INTO agent_notification_dismissals(notification_key) VALUES (?)",
         [(key,) for key in keys],
+    )
+    await connection.commit()
+
+
+async def dismiss_conversation_agent_notifications(conversation_id: int) -> None:
+    connection = await get_db()
+    rows = await connection.execute_fetchall(
+        "SELECT run_id, status, started_at FROM agent_runs WHERE conversation_id = ? AND status IN ('completed', 'failed')",
+        (int(conversation_id),),
+    )
+    keys = [(_agent_notification_key(r["run_id"], r["status"], r["started_at"]),) for r in rows]
+    if not keys:
+        return
+    await connection.executemany(
+        "INSERT OR IGNORE INTO agent_notification_dismissals(notification_key) VALUES (?)",
+        keys,
     )
     await connection.commit()
 
@@ -3876,13 +4165,16 @@ def _decode_agent_run(row) -> dict | None:
         item["path_scope"] = json.loads(item.get("path_scope") or "[]")
     except (TypeError, json.JSONDecodeError):
         item["path_scope"] = []
-    for key in ("result", "error", "image_request", "access", "model_attestation"):
+    for key in ("result", "error", "image_request", "access", "model_attestation", "airlock_scan"):
         value = item.get(key)
         if value and isinstance(value, str):
             try:
                 item[key] = json.loads(value)
             except json.JSONDecodeError:
-                pass
+                if key == "access":
+                    item[key] = {"sensitive": True, "read": [], "write": []}
+        if key == "access" and item.get("access") is not None and not isinstance(item.get("access"), dict):
+            item["access"] = {"sensitive": True, "read": [], "write": []}
     return item
 
 
@@ -3930,6 +4222,231 @@ async def list_agent_runs(
     return [_decode_agent_run(row) for row in rows]
 
 
+AIRLOCK_QUEUE_MAX_AGE_SEC = 24 * 3600
+
+_SENSITIVE_RUN_SQL = (
+    "(access IS NOT NULL AND json_valid(access) AND json_type(access) = 'object' "
+    "AND COALESCE(json_extract(access, '$.sensitive'), 0) = 1)"
+)
+
+_AIRLOCK_HAS_HANDOFF_SQL = (
+    "(status = 'completed' OR (result IS NOT NULL AND json_valid(result) "
+    "AND TRIM(COALESCE(json_extract(result, '$.text'), '')) != ''))"
+)
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+async def list_agent_runs_page(
+    conversation_id: int,
+    *,
+    status_filter: str = "all",
+    query: str = "",
+    limit: int = 30,
+    offset: int = 0,
+    include_active_on_first_page: bool = True,
+    human: bool = True,
+) -> dict:
+    db = await get_db()
+    conv_id = int(conversation_id)
+    airlock_cutoff = time.time() - AIRLOCK_QUEUE_MAX_AGE_SEC
+    awaiting_release_sql = (
+        f"({_SENSITIVE_RUN_SQL} AND pid IS NULL AND status IN ('completed','failed','paused') "
+        "AND COALESCE(released_result, '') = '' "
+        "AND airlock_dismissed_at IS NULL "
+        "AND COALESCE(completed_at, started_at, created_at) >= ? "
+        f"AND {_AIRLOCK_HAS_HANDOFF_SQL})"
+    )
+    count_rows = await db.execute_fetchall(
+        f"""SELECT
+               COUNT(*) AS total,
+               COALESCE(SUM(CASE WHEN status IN ('queued','needs_relaunch','launching','running','cancel_requested') THEN 1 ELSE 0 END), 0) AS active_count,
+               COALESCE(SUM(CASE WHEN status IN ('needs_relaunch','paused','blocked') THEN 1 ELSE 0 END), 0) AS attention_count,
+               COALESCE(SUM(CASE WHEN {awaiting_release_sql} THEN 1 ELSE 0 END), 0) AS awaiting_release_count,
+               COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0) AS completed_count,
+               COALESCE(SUM(CASE WHEN status IN ('failed','cancelled') THEN 1 ELSE 0 END), 0) AS failed_count
+           FROM agent_runs WHERE conversation_id = ?""",
+        (airlock_cutoff, conv_id),
+    )
+    row0 = count_rows[0] if count_rows else None
+    dismissed = _normalized_dismissal_tuples(await get_agent_notification_dismissals())
+    unseen_rows = await db.execute_fetchall(
+        "SELECT run_id, status, started_at FROM agent_runs WHERE conversation_id = ? AND status IN ('completed', 'failed')",
+        (conv_id,),
+    )
+    unseen_completed = 0
+    unseen_failed = 0
+    for r in unseen_rows:
+        if (str(r["run_id"]), str(r["status"]), _normalize_started_at(r["started_at"])) in dismissed:
+            continue
+        if r["status"] == "completed":
+            unseen_completed += 1
+        else:
+            unseen_failed += 1
+    counts = {
+        "all": int(row0["total"] or 0) if row0 else 0,
+        "active": int(row0["active_count"] or 0) if row0 else 0,
+        "attention": int(row0["attention_count"] or 0) if row0 else 0,
+        "awaiting_release": (int(row0["awaiting_release_count"] or 0) if row0 else 0) if human else 0,
+        "completed": int(row0["completed_count"] or 0) if row0 else 0,
+        "failed": int(row0["failed_count"] or 0) if row0 else 0,
+        "unseen_completed": unseen_completed,
+        "unseen_failed": unseen_failed,
+    }
+
+    where = ["conversation_id = ?"]
+    params: list[object] = [conv_id]
+    normalized_filter = (status_filter or "all").strip().lower()
+    if normalized_filter == "active":
+        where.append("status IN ('queued','needs_relaunch','launching','running','cancel_requested')")
+    elif normalized_filter == "attention":
+        where.append("status IN ('needs_relaunch','paused','blocked')")
+    elif normalized_filter == "airlock":
+        where.append(awaiting_release_sql)
+        params.append(airlock_cutoff)
+    elif normalized_filter == "completed":
+        where.append("status = 'completed'")
+    elif normalized_filter == "failed":
+        where.append("status IN ('failed','cancelled')")
+
+    q_raw = (query or "").strip().lower()
+    if q_raw:
+        q_id = re.sub(r"^(?:agent:|#)+", "", q_raw) or q_raw
+        like_raw = f"%{_escape_like(q_raw)}%"
+        like_id = f"%{_escape_like(q_id)}%"
+
+        public_cols = [
+            "LOWER(run_id) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(parent_run_id, '')) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(status, '')) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(requested_harness, '')) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(effective_harness, '')) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(requested_model, '')) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(effective_model, '')) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(model_profile, '')) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(failure_kind, '')) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(queue_reason, '')) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(released_result, '')) LIKE ? ESCAPE '\\'",
+        ]
+        public_params: list[object] = [like_id, like_id, *(like_raw for _ in range(len(public_cols) - 2))]
+
+        virtual_clauses: list[str] = []
+        if len(q_raw) >= 3 and any(q_raw in kw for kw in ("sensitive", "private", "sensitive local task")):
+            virtual_clauses.append(_SENSITIVE_RUN_SQL)
+        if len(q_raw) >= 3 and any(q_raw in kw for kw in ("awaiting_human_release", "awaiting release", "unreleased")):
+            virtual_clauses.append(
+                f"({_SENSITIVE_RUN_SQL} AND pid IS NULL AND status IN ('completed','failed','paused') AND COALESCE(released_result, '') = '')"
+            )
+        if q_raw == "released":
+            virtual_clauses.append(f"({_SENSITIVE_RUN_SQL} AND COALESCE(released_result, '') != '')")
+        if q_raw == "withheld":
+            virtual_clauses.append(
+                f"({_SENSITIVE_RUN_SQL} AND COALESCE(released_result, '') = '' AND NOT (pid IS NULL AND status IN ('completed','failed','paused')))"
+            )
+
+        private_cols = [
+            "LOWER(COALESCE(task, '')) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(result, '')) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(error, '')) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(access, '')) LIKE ? ESCAPE '\\'",
+            "LOWER(COALESCE(model_attestation, '')) LIKE ? ESCAPE '\\'",
+        ]
+        private_params: list[object] = [like_raw for _ in private_cols]
+
+        if human:
+            clauses = [*public_cols, *private_cols, *virtual_clauses]
+            where.append(f"({' OR '.join(clauses)})")
+            params.extend(public_params)
+            params.extend(private_params)
+        else:
+            public_group = f"({' OR '.join([*public_cols, *virtual_clauses])})"
+            non_sensitive_private = f"(NOT {_SENSITIVE_RUN_SQL} AND ({' OR '.join(private_cols)}))"
+            where.append(f"({public_group} OR {non_sensitive_private})")
+            params.extend(public_params)
+            params.extend(private_params)
+
+    clause = " AND ".join(where)
+    filtered_rows = await db.execute_fetchall(
+        f"SELECT COUNT(*) AS cnt FROM agent_runs WHERE {clause}",
+        params,
+    )
+    filtered_total = int(filtered_rows[0]["cnt"] or 0) if filtered_rows else 0
+
+    page_offset = max(0, int(offset))
+    effective_limit = max(1, min(200, int(limit)))
+    if page_offset == 0 and normalized_filter == "all" and not q_raw and include_active_on_first_page:
+        priority_count = counts["active"] + counts["attention"]
+        effective_limit = max(effective_limit, min(500, priority_count))
+
+    order_sql = """CASE
+        WHEN status IN ('needs_relaunch','paused','blocked') THEN 0
+        WHEN status IN ('queued','launching','running','cancel_requested') THEN 1
+        ELSE 2
+    END ASC, COALESCE(started_at, created_at) DESC, created_at DESC, run_id DESC"""
+
+    base_rows = await db.execute_fetchall(
+        f"""SELECT agent_runs.*,
+                (SELECT COALESCE(MAX(sequence), 0) FROM agent_events
+                 WHERE agent_events.run_id = agent_runs.run_id) AS event_sequence
+            FROM agent_runs
+            WHERE {clause}
+            ORDER BY {order_sql}
+            LIMIT ? OFFSET ?""",
+        [*params, effective_limit, page_offset],
+    )
+    decoded = [_decode_agent_run(row) for row in base_rows]
+    next_offset = page_offset + len(base_rows)
+    has_more = next_offset < filtered_total
+
+    # Keep nested children attached when loading unfiltered pages.
+    if normalized_filter == "all" and not q_raw and base_rows:
+        seen_ids = {str(item["run_id"]) for item in decoded if item}
+        parent_ids = list(seen_ids)
+        if parent_ids:
+            placeholders = ",".join("?" for _ in parent_ids)
+            child_rows = await db.execute_fetchall(
+                f"""SELECT agent_runs.*,
+                        (SELECT COALESCE(MAX(sequence), 0) FROM agent_events
+                         WHERE agent_events.run_id = agent_runs.run_id) AS event_sequence
+                    FROM agent_runs
+                    WHERE conversation_id = ? AND parent_run_id IN ({placeholders})""",
+                [conv_id, *parent_ids],
+            )
+            for row in child_rows:
+                item = _decode_agent_run(row)
+                if item and str(item["run_id"]) not in seen_ids:
+                    seen_ids.add(str(item["run_id"]))
+                    decoded.append(item)
+
+    result_payload = {
+        "runs": [item for item in decoded if item is not None],
+        "total": counts["all"],
+        "filtered_total": filtered_total,
+        "offset": page_offset,
+        "limit": effective_limit,
+        "next_offset": next_offset,
+        "has_more": has_more,
+        "counts": counts,
+    }
+    if human:
+        q_rows = await db.execute_fetchall(
+            f"""SELECT agent_runs.*,
+                    (SELECT COALESCE(MAX(sequence), 0) FROM agent_events
+                     WHERE agent_events.run_id = agent_runs.run_id) AS event_sequence
+                FROM agent_runs
+                WHERE conversation_id = ? AND {awaiting_release_sql}
+                ORDER BY COALESCE(completed_at, started_at, created_at) DESC, run_id DESC
+                LIMIT 10""",
+            (conv_id, airlock_cutoff),
+        )
+        result_payload["airlock_queue"] = [
+            item for item in (_decode_agent_run(r) for r in q_rows) if item is not None
+        ]
+    return result_payload
+
+
 _AGENT_RUN_TERMINAL = ("cancelled", "completed", "failed")
 _AGENT_RUN_ACTIVE = ("queued", "launching", "running", "cancel_requested", "needs_relaunch")
 
@@ -3946,15 +4463,15 @@ async def update_agent_run(run_id: str, **fields) -> dict | None:
         "effective_model", "model_attestation", "result", "error", "cancel_requested",
         "client_instance_id",
         "started_at", "heartbeat_at", "completed_at", "requested_harness",
-        "requested_model", "model_profile", "path_scope",
-        "queue_reason", "released_result", "failure_kind",
+        "requested_model", "model_profile", "project_dir", "path_scope",
+        "queue_reason", "released_result", "release_source", "airlock_scan", "airlock_dismissed_at", "failure_kind",
     }
     updates = []
     params: list[object] = []
     for key, value in fields.items():
         if key not in allowed:
             continue
-        if key in {"result", "error", "model_attestation"} and value is not None and not isinstance(value, str):
+        if key in {"result", "error", "model_attestation", "airlock_scan"} and value is not None and not isinstance(value, str):
             value = json.dumps(value, ensure_ascii=False)
         if key == "path_scope":
             value = json.dumps(value or [])
@@ -4031,13 +4548,29 @@ async def append_agent_event(
     return events[0]
 
 
-async def append_agent_events(run_id: str, items: list[dict], *, run_state: dict | None = None) -> list[dict]:
+async def append_agent_events(
+    run_id: str,
+    items: list[dict],
+    *,
+    run_state: dict | None = None,
+    require_not_cancelled: bool = False,
+) -> list[dict]:
     """Persist an ordered batch and its optional terminal state in one transaction."""
     if not items:
         return []
-    if run_state and not set(run_state) <= {"status", "result", "error", "cancel_requested", "completed_at", "queue_reason", "failure_kind"}:
+    if run_state and not set(run_state) <= {
+        "status", "result", "error", "cancel_requested", "completed_at",
+        "queue_reason", "failure_kind", "airlock_scan", "released_result", "release_source",
+    }:
         raise ValueError("Unsupported child lifecycle field")
     async with write_transaction() as connection:
+        if require_not_cancelled:
+            cancel_rows = await connection.execute_fetchall(
+                "SELECT cancel_requested FROM agent_runs WHERE run_id = ?",
+                (str(run_id),),
+            )
+            if cancel_rows and cancel_rows[0]["cancel_requested"]:
+                return []
         cursor = await connection.execute(
             "SELECT COALESCE(MAX(sequence), 0) AS last_seq FROM agent_events WHERE run_id = ?",
             (str(run_id),),
@@ -4068,7 +4601,7 @@ async def append_agent_events(run_id: str, items: list[dict], *, run_state: dict
         if run_state:
             values = []
             for key, value in run_state.items():
-                if key in {"result", "error"} and value is not None and not isinstance(value, str):
+                if key in {"result", "error", "airlock_scan"} and value is not None and not isinstance(value, str):
                     value = json.dumps(value, ensure_ascii=False)
                 values.append(value)
             await connection.execute(
@@ -4118,8 +4651,220 @@ async def request_agent_resume(run_id: str) -> dict | None:
             raise ValueError("Only stopped paused/failed child runs without cancellation can be recovered")
         await connection.execute(
             "UPDATE agent_runs SET status='queued', provider_session_id=NULL, completed_at=NULL, "
-            "released_result=NULL, failure_kind=NULL, "
-            "error=? WHERE run_id=?",
+            "released_result=NULL, release_source=NULL, airlock_scan=NULL, airlock_dismissed_at=NULL, "
+            "failure_kind=NULL, error=? WHERE run_id=?",
             ("Resumed explicitly; recovering child-owned evidence, not replaying completed actions.", run_id))
         rows = await connection.execute_fetchall("SELECT * FROM agent_runs WHERE run_id=?", (run_id,))
         return _decode_agent_run(rows[0])
+
+
+async def dismiss_airlock_runs(
+    conversation_id: int,
+    run_ids: list[str] | None = None,
+    *,
+    dismiss_all: bool = False,
+) -> list[str]:
+    """Hide awaiting sensitive runs from active airlock review queues without releasing them."""
+    conv_id = int(conversation_id)
+    now = time.time()
+    base_where = (
+        f"conversation_id = ? AND {_SENSITIVE_RUN_SQL} AND pid IS NULL "
+        "AND status IN ('completed','failed','paused') "
+        "AND COALESCE(released_result, '') = '' "
+        "AND airlock_dismissed_at IS NULL"
+    )
+    async with write_transaction() as connection:
+        if dismiss_all:
+            rows = await connection.execute_fetchall(
+                f"SELECT run_id FROM agent_runs WHERE {base_where}",
+                (conv_id,),
+            )
+        else:
+            ids = [str(item).strip() for item in (run_ids or []) if str(item).strip()]
+            if not ids:
+                return []
+            placeholders = ",".join("?" for _ in ids)
+            rows = await connection.execute_fetchall(
+                f"SELECT run_id FROM agent_runs WHERE {base_where} AND run_id IN ({placeholders})",
+                [conv_id, *ids],
+            )
+        target_ids = [str(row["run_id"]) for row in rows]
+        if not target_ids:
+            return []
+        placeholders = ",".join("?" for _ in target_ids)
+        await connection.execute(
+            f"UPDATE agent_runs SET airlock_dismissed_at = ? WHERE conversation_id = ? AND run_id IN ({placeholders})",
+            [now, conv_id, *target_ids],
+        )
+        return target_ids
+
+
+# ── Workspace Push Grants ──
+
+
+def _normalize_push_grant_paths(workspace: str, destination_dir: str | None = None) -> tuple[str, str, str, str]:
+    from pathlib import Path
+    from search_space.index import canonical_workspace, workspace_key
+
+    ws_resolved = str(Path(workspace).expanduser().resolve(strict=False))
+    ws_key = workspace_key(ws_resolved)
+    if destination_dir is None:
+        return ws_key, ws_resolved, "", ""
+    dest_resolved = str(Path(destination_dir).expanduser().resolve(strict=False))
+    dest_key = canonical_workspace(dest_resolved)
+    return ws_key, ws_resolved, dest_resolved, dest_key
+
+
+async def list_workspace_push_grants(workspace: str) -> list[dict]:
+    """List workspace-persistent external file-push grants ordered oldest first."""
+    ws_key, _, _, _ = _normalize_push_grant_paths(workspace)
+    db = await get_db()
+    rows = await db.execute_fetchall(
+        """SELECT id, workspace_key, workspace_path, destination_dir, destination_key, label, created_at
+           FROM workspace_push_grants
+           WHERE workspace_key = ?
+           ORDER BY created_at ASC, id ASC""",
+        (ws_key,),
+    )
+    return [dict(row) for row in rows]
+
+
+async def add_workspace_push_grant(workspace: str, destination_dir: str, *, label: str = "", grant_id: str | None = None) -> dict:
+    """Persist a workspace push grant idempotently for ``(workspace, destination_dir)``."""
+    ws_key, ws_resolved, dest_resolved, dest_key = _normalize_push_grant_paths(workspace, destination_dir)
+    clean_label = str(label or "").strip()[:80]
+    now = time.time()
+    update_existing = grant_id is None
+    grant_id = grant_id or uuid.uuid4().hex
+    async with write_transaction() as connection:
+        await connection.execute(
+            """INSERT INTO workspace_push_grants
+               (id, workspace_key, workspace_path, destination_dir, destination_key, label, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(workspace_key, destination_key) DO UPDATE SET
+                   workspace_path = excluded.workspace_path,
+                   destination_dir = excluded.destination_dir,
+                   label = CASE WHEN excluded.label != '' THEN excluded.label ELSE workspace_push_grants.label END
+               WHERE ?""",
+            (grant_id, ws_key, ws_resolved, dest_resolved, dest_key, clean_label, now, update_existing),
+        )
+        rows = await connection.execute_fetchall(
+            """SELECT id, workspace_key, workspace_path, destination_dir, destination_key, label, created_at
+               FROM workspace_push_grants
+               WHERE workspace_key = ? AND destination_key = ?""",
+            (ws_key, dest_key),
+        )
+        return dict(rows[0])
+
+
+async def delete_workspace_push_grant(grant_id: str, *, workspace: str | None = None) -> bool:
+    """Revoke one workspace push grant."""
+    db = await get_db()
+    if workspace is not None:
+        ws_key, _, _, _ = _normalize_push_grant_paths(workspace)
+        cursor = await db.execute(
+            "DELETE FROM workspace_push_grants WHERE id = ? AND workspace_key = ?",
+            (str(grant_id), ws_key),
+        )
+    else:
+        cursor = await db.execute(
+            "DELETE FROM workspace_push_grants WHERE id = ?",
+            (str(grant_id),),
+        )
+    await db.commit()
+    return bool(cursor.rowcount and cursor.rowcount > 0)
+
+
+# ── Workspace Airlock Policies ──
+
+
+def _decode_airlock_policy_row(row, *, ws_key: str, ws_resolved: str) -> dict:
+    from exo.runtime.airlock_scanner import normalize_blocklist, normalize_mode
+
+    if not row:
+        return {
+            "workspace_key": ws_key,
+            "workspace_path": ws_resolved,
+            "mode": "strict",
+            "blocklist": [],
+            "updated_at": None,
+        }
+    corrupt = False
+    try:
+        raw_blocklist = json.loads(row["blocklist"] or "[]")
+        clean_blocklist = normalize_blocklist(raw_blocklist)
+    except (TypeError, ValueError, json.JSONDecodeError):
+        clean_blocklist = []
+        corrupt = True
+    try:
+        clean_mode = normalize_mode(row["mode"], default="strict")
+    except ValueError:
+        clean_mode = "strict"
+        corrupt = True
+    if corrupt:
+        # Fail closed when persisted policy metadata is corrupted or tampered.
+        clean_mode = "strict"
+    return {
+        "workspace_key": row["workspace_key"],
+        "workspace_path": row["workspace_path"],
+        "mode": clean_mode,
+        "blocklist": clean_blocklist,
+        "updated_at": row["updated_at"],
+    }
+
+
+async def get_workspace_airlock_policy(workspace: str) -> dict:
+    """Return persisted airlock mode and blocklist for ``workspace`` (default strict)."""
+    ws_key, ws_resolved, _, _ = _normalize_push_grant_paths(workspace)
+    db = await get_db()
+    rows = await db.execute_fetchall(
+        """SELECT workspace_key, workspace_path, mode, blocklist, updated_at
+           FROM workspace_airlock_policies
+           WHERE workspace_key = ?""",
+        (ws_key,),
+    )
+    return _decode_airlock_policy_row(rows[0] if rows else None, ws_key=ws_key, ws_resolved=ws_resolved)
+
+
+async def set_workspace_airlock_policy(
+    workspace: str,
+    *,
+    mode: str | None = None,
+    blocklist: list[str] | str | None = None,
+) -> dict:
+    """Persist workspace airlock policy mode and optional custom blocklist terms."""
+    from exo.runtime.airlock_scanner import normalize_blocklist, normalize_mode
+
+    ws_key, ws_resolved, _, _ = _normalize_push_grant_paths(workspace)
+    explicit_mode = normalize_mode(mode) if mode is not None else None
+    explicit_blocklist = normalize_blocklist(blocklist) if blocklist is not None else None
+    now = time.time()
+    async with write_transaction() as connection:
+        rows = await connection.execute_fetchall(
+            """SELECT workspace_key, workspace_path, mode, blocklist, updated_at
+               FROM workspace_airlock_policies
+               WHERE workspace_key = ?""",
+            (ws_key,),
+        )
+        existing = _decode_airlock_policy_row(rows[0] if rows else None, ws_key=ws_key, ws_resolved=ws_resolved)
+        clean_mode = explicit_mode if explicit_mode is not None else existing["mode"]
+        clean_blocklist = explicit_blocklist if explicit_blocklist is not None else list(existing["blocklist"])
+        await connection.execute(
+            """INSERT INTO workspace_airlock_policies
+               (workspace_key, workspace_path, mode, blocklist, updated_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(workspace_key) DO UPDATE SET
+                   workspace_path = excluded.workspace_path,
+                   mode = excluded.mode,
+                   blocklist = excluded.blocklist,
+                   updated_at = excluded.updated_at""",
+            (ws_key, ws_resolved, clean_mode, json.dumps(clean_blocklist, ensure_ascii=False), now),
+        )
+    return {
+        "workspace_key": ws_key,
+        "workspace_path": ws_resolved,
+        "mode": clean_mode,
+        "blocklist": clean_blocklist,
+        "updated_at": now,
+    }
+

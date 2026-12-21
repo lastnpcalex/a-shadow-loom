@@ -1,0 +1,6 @@
+formal/.lake/
+__pycache__/
+.pytest_cache/
+*.pyc
+openrouter_snapshot.json
+pareto_frontier*.png

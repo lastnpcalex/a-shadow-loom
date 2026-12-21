@@ -20,12 +20,14 @@ import shlex
 import shutil
 import sys
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from typing import Any, AsyncGenerator
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
+from exo.core import model_context
 from exo.workspace.loom_agent_prompt import prepend_loom_agent_context
 from exo.permissions.permission_policy import once_option
 from exo.permissions.acp_permissions import permission_action, remember_tool_call, tool_input_json
@@ -42,6 +44,12 @@ _PERMISSION_HTTP_TIMEOUT = (24 * 60 * 60) + 60.0
 _STREAM_LIMIT = 16 * 1024 * 1024
 _OPENROUTER_REASONING_EFFORTS = {"minimal", "low", "medium", "high", "xhigh", "max", "none"}
 _DEFAULT_OPENROUTER_FAST_MODEL = "z-ai/glm-5.3-flash"
+_GENERIC_PROVIDER_RATE_LIMIT = "Rate limit exceeded: Provider returned error"
+_GOOGLE_BYOK_SPEND_CAP = (
+    "Google AI Studio is temporarily rate limiting the project behind your OpenRouter BYOK key "
+    "to prevent it from exceeding its monthly spending cap. Wait before retrying or check "
+    "the project spending cap in Google AI Studio."
+)
 _GOOSE_TERMINAL_ERROR_RE = re.compile(
     r"Ran into this error:\s*(?P<detail>.*?)\s*"
     r"Please retry if you think this is a transient or recoverable error\.\s*$",
@@ -273,6 +281,43 @@ def model_label(model: str | None) -> str:
     return f"goose:{provider}:{model_id}" if model_id else "goose"
 
 
+def can_switch_model_in_session(recorded: str | None, target: str | None) -> bool:
+    """True only when a Goose session can change model without shrinking its window.
+
+    Goose restores the model recorded in a loaded or forked session, and ACP
+    ``session/set_config_option`` can retarget it in place. Loom cannot measure
+    how large the next request of a *native* session will be, so a switch into a
+    smaller window can overflow before Goose compacts. Downshifts therefore take
+    the ordinary preparation path, which budgets and summarizes for the
+    destination; only same-backend, non-shrinking switches keep the transcript.
+    """
+    recorded_backend, recorded_id = split_goose_model(recorded)
+    target_backend, target_id = split_goose_model(target)
+    if not (recorded_id and target_id) or recorded_backend != target_backend:
+        return False
+    source = model_context.goose_context_limit(recorded_backend, recorded_id)
+    destination = model_context.goose_context_limit(target_backend, target_id)
+    if not source or not destination:
+        # Unknown windows (local llama-server capacity, unlisted models) cannot
+        # prove safety; rebuilding is the conservative answer.
+        return False
+    return destination >= source
+
+
+def _goose_config_option(result, option_id: str) -> str:
+    """Read one ACP config option's current value from a session response.
+
+    Goose 1.45 reports the session's effective model in ``configOptions``
+    (``{"id": "model", "currentValue": ...}``); it never returns the
+    ``models.currentModelId`` object the adapter used to read, so that path
+    alone left every Goose turn attested as launch configuration only.
+    """
+    for option in (result or {}).get("configOptions") or []:
+        if isinstance(option, dict) and option.get("id") == option_id:
+            return str(option.get("currentValue") or "").strip()
+    return ""
+
+
 def _goose_model_attestation(
     requested_model: str | None,
     effective_model: str | None = None,
@@ -312,6 +357,47 @@ def _goose_model_attestation(
         "session_id": session_id or None,
         "fallback_allowed": False,
     }
+
+
+async def _switch_goose_session_model(rpc, session_id: str, model: str, proc, state) -> str:
+    """Retarget an already-loaded Goose session and return its reported model.
+
+    Goose has no ``session/set_model`` (that method belongs to Antigravity) and
+    ``session/load`` restores the model recorded in the session instead of the
+    launching ``GOOSE_MODEL``, so a same-harness model change can only be
+    applied through the ACP config option. The response is the runtime
+    evidence: an unproven switch must fall back to a rebuilt session rather
+    than run a turn under a label the session does not honour.
+    """
+    _, model_id = split_goose_model(model)
+    if not (session_id and model_id):
+        raise RuntimeError("Goose model switch rejected: no session or model id")
+    try:
+        result = await _rpc_request_via_reader(
+            rpc,
+            "session/set_config_option",
+            {"sessionId": session_id, "configId": "model", "value": model_id},
+            proc,
+            state,
+            timeout=30.0,
+        )
+    except Exception as exc:
+        # A timeout or a JSON-RPC error is a rejection too. The caller only
+        # recognizes this phrase, so every refusal has to carry it or the turn
+        # would abort instead of rebuilding from history.
+        raise RuntimeError(
+            f"Goose model switch rejected: {_exception_text(exc) or 'config option failed'}"
+        ) from exc
+    reported = _goose_config_option(result, "model")
+    if not reported:
+        raise RuntimeError(
+            "Goose model switch rejected: the config-option response carried no model state"
+        )
+    if reported.casefold() != model_id.casefold():
+        raise RuntimeError(
+            f"Goose model switch rejected: session reports {reported!r} instead of {model_id!r}"
+        )
+    return reported
 
 
 def _truthy(value: str | None) -> bool:
@@ -359,36 +445,105 @@ def _llama_context_limit(model_id: str | None) -> int:
         return int(os.environ.get("LLAMA_CONTEXT_SIZE", "32768"))
 
 
-def _find_goose_sessions_db() -> Path | None:
-    candidates = []
-    appdata = os.environ.get("APPDATA")
-    if appdata:
-        candidates.append(Path(appdata) / "Block" / "Goose" / "data" / "sessions" / "sessions.db")
-        candidates.append(Path(appdata) / "Goose" / "data" / "sessions" / "sessions.db")
-    localappdata = os.environ.get("LOCALAPPDATA")
-    if localappdata:
-        candidates.append(Path(localappdata) / "Block" / "Goose" / "data" / "sessions" / "sessions.db")
-        candidates.append(Path(localappdata) / "Goose" / "data" / "sessions" / "sessions.db")
+def _goose_data_roots():
+    for var in ("APPDATA", "LOCALAPPDATA"):
+        if root := os.environ.get(var):
+            yield Path(root) / "Block" / "Goose" / "data"
+            yield Path(root) / "Goose" / "data"
     home = Path.home()
-    candidates.extend([
-        home / ".local" / "share" / "goose" / "sessions" / "sessions.db",
-        home / ".config" / "goose" / "sessions" / "sessions.db",
-        home / "Library" / "Application Support" / "Block" / "Goose" / "data" / "sessions" / "sessions.db",
-        home / "Library" / "Application Support" / "Goose" / "data" / "sessions" / "sessions.db",
-    ])
-    for c in candidates:
-        if c.is_file():
-            return c
+    yield home / ".local" / "share" / "goose"
+    yield home / ".config" / "goose"
+    yield home / "Library" / "Application Support" / "Block" / "Goose" / "data"
+    yield home / "Library" / "Application Support" / "Goose" / "data"
+
+
+def _find_goose_sessions_db() -> Path | None:
+    for root in _goose_data_roots():
+        candidate = root / "sessions" / "sessions.db"
+        if candidate.is_file():
+            return candidate
     return None
 
 
-def _sync_goose_session_context_limit(session_id: str, capacity: int) -> bool:
+def _goose_provider_log_entries(path: Path, session_id: str, since: float, until: float):
+    """Read only the recent log tail and select records owned by this session."""
+    with path.open("rb") as handle:
+        size = handle.seek(0, os.SEEK_END)
+        if size > 64 * 1024:
+            handle.seek(-64 * 1024, os.SEEK_END)
+            handle.readline()
+        else:
+            handle.seek(0)
+        lines = handle.read(64 * 1024).splitlines()
+    for line in lines:
+        try:
+            entry = json.loads(line)
+            if entry["span"]["session.id"] != session_id:
+                continue
+            timestamp = datetime.fromisoformat(entry["timestamp"]).timestamp()
+            if since <= timestamp <= until:
+                yield timestamp, entry["target"], entry["fields"]["message"]
+        except (ValueError, KeyError, TypeError, OverflowError, OSError):
+            continue
+
+
+def openrouter_rate_limit_detail(error: str, session_id: str, since: float, until: float) -> str:
+    """Recover the verified spend-cap reason Goose flattens in its ACP reply."""
+    if error != _GENERIC_PROVIDER_RATE_LIMIT or not session_id:
+        return error
+    dates = {datetime.fromtimestamp(stamp).date().isoformat() for stamp in (since, until)}
+    candidates = []
+    for root in _goose_data_roots():
+        for date in dates:
+            try:
+                for path in (root / "logs" / "cli" / date).glob("*.log"):
+                    if (modified := path.stat().st_mtime) >= since:
+                        candidates.append((modified, path))
+            except OSError:
+                continue
+
+    latest = None
+    for _, path in sorted(candidates, key=lambda item: item[0], reverse=True)[:16]:
+        provider_failure = None
+        try:
+            for timestamp, target, message in _goose_provider_log_entries(path, session_id, since, until):
+                if target == "goose_providers::http_status" and isinstance(message, str):
+                    provider_failure = timestamp, message
+                if target != "goose::agents::agent" or message != f"Error: {error}":
+                    continue
+                if latest is not None and timestamp <= latest[0]:
+                    continue
+                latest = timestamp, provider_failure
+        except OSError:
+            continue
+    if latest is None or latest[1] is None:
+        return error
+    terminal_time, (failure_time, failure) = latest
+    if 0 <= terminal_time - failure_time <= 2 and all(marker in failure for marker in (
+        "Provider request failed with status: 429",
+        '"provider_name": String("Google AI Studio")',
+        '"is_byok": Bool(true)',
+        '"limit_source": String("upstream_provider_account")',
+        "RESOURCE_EXHAUSTED",
+        "temporarily rate-limited to prevent exceeding its monthly spending cap",
+    )):
+        # Persist a fixed explanation, never the raw log or provider payload.
+        return f"{error}. {_GOOGLE_BYOK_SPEND_CAP}"
+    return error
+
+
+def _sync_goose_session_context_limit(session_id: str, capacity: int, *, exact: bool = False) -> bool:
     """Ensure a resumed or newly created Goose session reflects the running model's context capacity.
 
     Goose persists session model configs in its SQLite database and reuses that
     saved context_limit on session/load and session/fork, ignoring GOOSE_CONTEXT_LIMIT
     environment overrides. Updating the stored session record allows resumed sessions
     to expand to the live model's capacity instead of prematurely triggering compaction.
+
+    ``exact`` also lowers a stored window, which is what an in-place model switch
+    needs: the session keeps the previous model's capacity otherwise, and a
+    larger-than-real window suppresses the compaction that would keep the next
+    turn inside the new model's limit.
     """
     if not session_id or not capacity or capacity <= 0:
         return False
@@ -403,7 +558,10 @@ def _sync_goose_session_context_limit(session_id: str, capacity: int) -> bool:
                 return False
             cfg = json.loads(row[0])
             current_limit = cfg.get("context_limit")
-            if current_limit is None or current_limit < capacity:
+            stale = current_limit != capacity if exact else (
+                current_limit is None or current_limit < capacity
+            )
+            if stale:
                 cfg["context_limit"] = capacity
                 conn.execute("UPDATE sessions SET model_config_json = ? WHERE id = ?", (json.dumps(cfg), session_id))
                 conn.commit()
@@ -507,6 +665,17 @@ def _goose_env(model: str | None, permission_mode: str | None = None, effort: st
     elif provider == "openrouter":
         env["GOOSE_PROVIDER"] = "openrouter"
         env["GOOSE_MODEL"] = model_id
+        # Goose leaves the session's context_limit null when its own provider
+        # inventory carries no window for the model (true for several newer
+        # OpenRouter entries), and then renders a nonsense "tokens remaining"
+        # figure in its turn context. Hand it the window Loom already knows.
+        # Local backends deliberately never use this: their window is
+        # llama-server's served n_ctx, not a catalogue value.
+        _context_limit = model_context.goose_context_limit("openrouter", model_id)
+        if _context_limit:
+            # Force it, matching the local path's rule: a stale environment
+            # value must not overstate a session's window.
+            env["GOOSE_CONTEXT_LIMIT"] = str(_context_limit)
         # Goose uses a separate fast-model slot for auxiliary requests such as
         # session naming, classification, and tool-call summaries. Pin that
         # slot explicitly so its provider default cannot send hidden Gemini
@@ -807,7 +976,7 @@ async def _bridge_permission(
     feedback = ""
     decision_source = "bridge_error"
     try:
-        async with httpx.AsyncClient(verify=False) as client:
+        async with httpx.AsyncClient(verify=False) as client:  # pqc-allow: loopback self-signed local relay
             resp = await client.post(
                 f"{protocol}://127.0.0.1:{loom_port}/api/cc-permission",
                 json=body,
@@ -947,6 +1116,7 @@ async def run_goose(
     branch: list[dict] | None = None,
     resume_session_id: str | None = None,
     fork_session: bool = False,
+    switch_model_on_resume: bool = False,
     nrol_operator: bool = False,
     builtins: str | list[str] | None = None,
     effort: str | None = None,
@@ -988,7 +1158,7 @@ async def run_goose(
     effective_scope = permission_scope or (f"gen:{gen_key[2]}" if gen_key else "")
     client_instance_id = client_instance_id or getattr(task, "_client_instance_id", None)
     effective_parent_run_id = parent_run_id or getattr(task, "_parent_run_id", None) or (
-        effective_scope if not agent_run_id else None
+        (effective_scope or None) if not agent_run_id else None
     )
     env = _goose_env(model, permission_mode, effort)
     if preparation:
@@ -1097,6 +1267,7 @@ async def run_goose(
         t0 = _time.time()
         session_id = ""
         models_info: dict = {}
+        switched_model = ""
         prompt_fut: asyncio.Future | None = None
         prompt_req_id: int | None = None
         finished = False
@@ -1130,8 +1301,35 @@ async def run_goose(
                     method = "session/fork" if fork_session else "session/load"
                     params = {"sessionId": resume_session_id, "cwd": acp_cwd, "mcpServers": mcp_servers}
                     res = await _rpc_request_via_reader(rpc, method, params, proc, state)
-                    session_id = (res or {}).get("sessionId") or (res or {}).get("session_id") or resume_session_id
+                    resumed_id = (res or {}).get("sessionId") or (res or {}).get("session_id") or ""
+                    session_id = resumed_id or resume_session_id
                     models_info = (res or {}).get("models") or {}
+                    if switch_model_on_resume:
+                        # Retargeting a shared session would rewrite the model
+                        # branch other turns fork from, so only a session this
+                        # call actually created may be switched.
+                        if not resumed_id or resumed_id == resume_session_id:
+                            raise RuntimeError(
+                                "Goose model switch rejected: the fork did not report its own session"
+                            )
+                        # The loaded session keeps the model recorded at fork
+                        # time; switch it before the prompt so the turn runs (and
+                        # is attested) as the model the user selected. The
+                        # response, not the fork handshake, is the post-switch
+                        # truth used for attestation below.
+                        switched_model = await _switch_goose_session_model(
+                            rpc, session_id, model, proc, state
+                        )
+                        # The stored window belongs to the previous model; give
+                        # the session the switched model's real capacity. Local
+                        # backends take llama-server's served n_ctx, never a
+                        # catalogue value.
+                        backend, model_id = split_goose_model(model)
+                        window = capacity if local_backend else model_context.goose_context_limit(
+                            backend, model_id
+                        )
+                        if session_id and window:
+                            _sync_goose_session_context_limit(session_id, window, exact=True)
                     if local_backend and session_id and capacity:
                         _sync_goose_session_context_limit(session_id, capacity)
                 except Exception as exc:
@@ -1168,11 +1366,36 @@ async def run_goose(
                 if preparation:
                     _assert_acp_tool_free(init_result, res)
 
-            effective_model = (
-                models_info.get("currentModelId")
-                or models_info.get("current_model_id")
-                or ""
-            )
+            effective_model = ""
+            if switched_model:
+                # The config-option response is the only evidence about the turn
+                # that will actually run; the fork handshake, and any model field
+                # it carries, still describes the pre-switch session.
+                effective_model = f"{split_goose_model(model)[0]}:{switched_model}"
+            if not effective_model:
+                effective_model = (
+                    models_info.get("currentModelId")
+                    or models_info.get("current_model_id")
+                    or ""
+                )
+            if not effective_model:
+                # Goose 1.45 reports the session's model as an ACP config
+                # option; keep it as harness-level evidence instead of
+                # degrading every turn to launch configuration.
+                option_model = _goose_config_option(res, "model")
+                if option_model:
+                    requested_provider = split_goose_model(model)[0]
+                    option_provider = _goose_config_option(res, "provider")
+                    # llama/dream are served over the OpenAI-compatible
+                    # protocol, so Goose names that transport "openai" there.
+                    # Label the model with the route Loom launched so a local
+                    # turn is not reported as a provider mismatch.
+                    effective_provider = (
+                        requested_provider
+                        if requested_provider in {"llama", "dream"}
+                        else (option_provider or requested_provider)
+                    )
+                    effective_model = f"{effective_provider}:{option_model}"
             attestation = _goose_model_attestation(
                 model,
                 effective_model,
@@ -1349,7 +1572,8 @@ async def cancel_goose(proc: asyncio.subprocess.Process) -> None:
         import subprocess
 
         try:
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=5)
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True, timeout=5, creationflags=0x08000000)
         except Exception:
             proc.kill()
     else:

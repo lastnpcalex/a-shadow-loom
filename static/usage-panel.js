@@ -13,7 +13,8 @@
     modal.innerHTML = '<div class="usage-content" role="dialog" aria-labelledby="usage-title"><div class="usage-heading"><h2 id="usage-title">Usage</h2><button type="button" class="popup-control" id="usage-refresh" title="Refresh usage" aria-label="Refresh usage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M20 12a8 8 0 1 0-2 5"/></svg></button><button type="button" class="popup-control" id="usage-close" title="Close usage" aria-label="Close usage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><div id="usage-summary"></div></div>';
     document.body.appendChild(modal);
     const summary = document.getElementById('usage-summary');
-    summary.append(document.getElementById('provider-usage-monitor'), document.getElementById('settings-openrouter-monitor'));
+    summary.append(document.getElementById('provider-usage-monitor'), document.getElementById('settings-openrouter-monitor'),
+        document.getElementById('media-usage-monitor'));
     document.querySelector('[data-settings-tab="usage"]').remove();
     function close(restoreFocus = false) {
         modal.classList.add('hidden');

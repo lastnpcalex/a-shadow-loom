@@ -27,7 +27,7 @@ def canary_registry(monkeypatch):
     catalog = registry.ModelRegistry(data)
     monkeypatch.setattr(registry, "REGISTRY", catalog)
     # Nothing outside this single in-memory definition changes. No user config.
-    monkeypatch.setattr(server, "CC_MODELS", server._initial_cc_models())
+    monkeypatch.setattr(server._model_catalog, "groups", server.model_discovery.initial_groups())
     monkeypatch.setattr(server.config, "enable_goose", True)
     return catalog
 
@@ -88,9 +88,9 @@ async def test_native_catalog_pins_supplement_discovery_and_supply_context(monke
     monkeypatch.setattr(server.config, "enable_umans_models", True)
     spec = registry.ROUTES[route]
     # Simulate an already-refreshed discovery group, with no canary in it.
-    monkeypatch.setattr(server, "CC_MODELS", [{"group": spec["group"], "models": [{"value": "existing", "label": "Existing discovery"}]}])
+    monkeypatch.setattr(server._model_catalog, "groups", [{"group": spec["group"], "models": [{"value": "existing", "label": "Existing discovery"}]}])
     if route == 'codex':
-        monkeypatch.setattr(server, 'load_local_codex_models', lambda: [])
+        monkeypatch.setattr(server.model_discovery, "load_local_codex_models", lambda: [])
     response = await client.get("/api/cc-models")
     values = {m["value"] for m in response.json()[0]["models"]}
     selector = spec["prefix"] + model_id
@@ -128,9 +128,9 @@ def test_python_js_share_all_catalog_selectors_and_compatibility_rules():
     assert registry.resolve("unknown") == {}
 
 
-def test_explicit_local_and_hermes_modes_are_not_inferred_from_cc_selector():
+def test_local_gguf_resolves_to_local_and_hermes_is_not_inferred():
     import server
-    assert server._mode_for_cc_model("fixture.gguf") is None
+    assert server._mode_for_cc_model("fixture.gguf") == "local"
     assert server._mode_for_cc_model("hermes:fixture") is None
 
 
@@ -182,8 +182,8 @@ def test_old_running_host_fallback_keeps_known_picker_routes():
 def test_codex_picker_retains_catalog_pin_with_partial_discovery(monkeypatch):
     import server
     rows = [{'value': 'codex-gpt-6-sol', 'label': 'Discovered Sol'}]
-    monkeypatch.setattr(server, 'load_local_codex_models', lambda: rows)
-    models = server.get_initial_codex_models()
+    monkeypatch.setattr(server.model_discovery, "load_local_codex_models", lambda: rows)
+    models = server.model_discovery.initial_codex_models()
     assert any(row['value'] == 'codex-gpt-6.1-sol' for row in models)
     assert [row for row in models if row['value'] == 'codex-gpt-6-sol'] == rows
     assert rows == [{'value': 'codex-gpt-6-sol', 'label': 'Discovered Sol'}]
@@ -199,31 +199,34 @@ def test_codex_picker_tracks_cache_updates_after_startup_without_provider_call(m
     monkeypatch.setattr(codex_client, 'discover_codex_models', AsyncMock(
         side_effect=AssertionError('Picker must only read local cache')))
     cache.write_text(json.dumps({'models': [{'slug': 'gpt-old-fixture', 'display_name': 'Old fixture'}]}))
-    startup = [{'group': 'ChatGPT Codex (codex)', 'models': server.get_initial_codex_models()}]
-    monkeypatch.setattr(server, 'CC_MODELS', startup)
+    startup = [{'group': 'ChatGPT Codex (codex)', 'models': server.model_discovery.initial_codex_models()}]
+    monkeypatch.setattr(server._model_catalog, "groups", startup)
     cache.write_text(json.dumps({'models': [
         {'slug': 'gpt-6.1-sol', 'display_name': 'Sol 6.1 discovered'},
         {'slug': 'gpt-new-fixture', 'display_name': 'New fixture'},
         {'slug': 'gpt-hidden-fixture', 'display_name': 'Hidden', 'visibility': 'hide'},
     ]}))
-    models = server._cc_models_with_runtime_goose_llama()[0]['models']
+    models = server.model_discovery.runtime_groups(server._model_catalog)[0]['models']
     values = [row['value'] for row in models]
     assert values.count('codex-gpt-6.1-sol') == 1
     assert models[0]['label'] == 'Codex (Sol 6.1 discovered)'
     assert 'codex-gpt-new-fixture' in values
     assert 'codex-gpt-old-fixture' not in values
     assert 'codex-gpt-hidden-fixture' not in values
-    assert startup[0]['models'][0]['value'] == 'codex-gpt-old-fixture'
+    # The owner retains the last usable ordinary-turn cache, so a failed
+    # refresh or incomplete subsequent write cannot roll back what was served.
+    assert server._model_catalog.groups[0]['models'][0]['value'] == 'codex-gpt-6.1-sol'
     codex_client.discover_codex_models.assert_not_awaited()
     cache.write_text('incomplete cache write')
-    recovered = server._cc_models_with_runtime_goose_llama()[0]['models']
+    recovered = server.model_discovery.runtime_groups(server._model_catalog)[0]['models']
     assert any(row['value'] == 'codex-gpt-6.1-sol' for row in recovered)
-    assert any(row['value'] == 'codex-gpt-old-fixture' for row in recovered)
+    assert any(row['value'] == 'codex-gpt-new-fixture' for row in recovered)
+    assert not any(row['value'] == 'codex-gpt-old-fixture' for row in recovered)
 
 
 async def test_pareto_model_group_in_picker(client, monkeypatch):
     import server
-    monkeypatch.setattr(server, "CC_MODELS", server._initial_cc_models())
+    monkeypatch.setattr(server._model_catalog, "groups", server.model_discovery.initial_groups())
     monkeypatch.setattr(server.config, "enable_goose", True)
     resp = await client.get("/api/cc-models")
     assert resp.status_code == 200
@@ -232,27 +235,58 @@ async def test_pareto_model_group_in_picker(client, monkeypatch):
     pareto = next((g for g in groups if g["group"] == "Pareto"), None)
     assert pareto is not None, "Pareto group must be present in picker"
     models = {m["value"]: m for m in pareto["models"]}
-    assert "gemini:gemini-3.8-flash-high" in models
-    assert models["gemini:gemini-3.8-flash-high"]["effort"] == "high"
-    assert models["gemini:gemini-3.8-flash-high"]["label"] == "Gemini Flash 3.8 (High)"
-
-    assert "codex-gpt-6.1-sol" in models
-    assert models["codex-gpt-6.1-sol"]["effort"] == "medium"
-    assert models["codex-gpt-6.1-sol"]["label"] == "GPT 6.1 Sol (Medium)"
-
-    assert "goose:openrouter:z-ai/glm-5.3-flash" in models
+    assert [m["value"] for m in pareto["models"]] == [
+        "claude-fable-5-2",
+        "codex-gpt-6.1-sol",
+        "gemini:gemini-4-hydrogen-xhigh",
+        "codex-gpt-6.1-terra",
+        "claude-haiku-5-5",
+        "goose:openrouter:deepseek/deepseek-v4.1-flash-1017",
+        "goose:openrouter:z-ai/glm-5.3-flash",
+    ]
+    assert models["claude-fable-5-2"]["effort"] == "max"
+    assert models["codex-gpt-6.1-sol"]["effort"] == "max"
+    assert models["gemini:gemini-4-hydrogen-xhigh"]["effort"] == "xhigh"
+    assert models["codex-gpt-6.1-terra"]["effort"] == "max"
+    assert models["claude-haiku-5-5"]["effort"] == "max"
+    assert models["goose:openrouter:deepseek/deepseek-v4.1-flash-1017"]["effort"] == "max"
     assert models["goose:openrouter:z-ai/glm-5.3-flash"]["effort"] == "xhigh"
-    assert models["goose:openrouter:z-ai/glm-5.3-flash"]["label"] == "GLM 5.3 Flash (Extra High in Goose)"
-
-    sonnet_models = [m for m in pareto["models"] if "sonnet" in m["value"].lower()]
-    assert [m["value"] for m in sonnet_models] == ["claude-sonnet-5-5[1m]"]
-    assert sonnet_models[0]["effort"] == "medium"
-    assert sonnet_models[0]["label"] == "Claude Sonnet 5.5 (Medium in CC, 1M)"
-    from exo.core.model_context import is_1m_anthropic
-    assert is_1m_anthropic(sonnet_models[0]["value"])
 
     # Verify routing
-    assert server._mode_for_cc_model("gemini:gemini-3.8-flash-high") == "gemini"
-    assert server._mode_for_cc_model("codex-gpt-6.1-sol") == "codex"
-    assert server._mode_for_cc_model("goose:openrouter:z-ai/glm-5.3-flash") == "goose"
-    assert server._mode_for_cc_model("claude-sonnet-5-5[1m]") == "claude"
+    for selector, expected_mode in [
+        ("claude-fable-5-2", "claude"),
+        ("codex-gpt-6.1-sol", "codex"),
+        ("gemini:gemini-4-hydrogen-xhigh", "gemini"),
+        ("codex-gpt-6.1-terra", "codex"),
+        ("claude-haiku-5-5", "claude"),
+        ("goose:openrouter:deepseek/deepseek-v4.1-flash-1017", "goose"),
+        ("goose:openrouter:z-ai/glm-5.3-flash", "goose"),
+    ]:
+        assert server._mode_for_cc_model(selector) == expected_mode
+    assert evaluate("_allowsXhighEffortValue('gemini:gemini-4-hydrogen-xhigh')") is True
+
+
+def test_anthropic_effort_levels_follow_model_generation():
+    from tests.js_model_registry import evaluate
+    models = ["opus", "sonnet[1m]", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1",
+              "claude-opus-5-5", "claude-opus-4-8[1m]", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"]
+    rows = evaluate("%s.map(m => [m, _allowsXhighEffortValue(m), _allowsMaxEffortValue(m)])" % json.dumps(models))
+    assert rows == [
+        ["opus", True, True], ["sonnet[1m]", True, True], ["claude-sonnet-5-5", True, True],
+        ["claude-haiku-5-5", True, True], ["claude-fable-5-1", True, True], ["claude-opus-5-5", True, True],
+        ["claude-opus-4-8[1m]", True, True], ["claude-opus-4-6", False, True],
+        ["claude-sonnet-4-6", False, True], ["claude-haiku-4-5", False, False]]
+
+
+def test_local_vision_uses_mmproj_config(tmp_path, monkeypatch):
+    from exo.providers import llama_client
+
+    monkeypatch.setattr(llama_client, "ROOT", tmp_path)
+    (tmp_path / "models_config.json").write_text(json.dumps({
+        "Qwen-VL.gguf": {"mmproj": "mmproj-Qwen-VL.gguf"},
+        "Qwen-Text.gguf": {"mmproj": None},
+    }), encoding="utf-8")
+
+    assert llama_client.model_supports_vision("Qwen-VL.gguf") is True
+    assert llama_client.model_supports_vision("Qwen-Text.gguf") is False
+    assert llama_client.model_supports_vision("missing.gguf") is False

@@ -91,6 +91,39 @@ def test_source_identity_covers_uncommitted_modules_and_check_inventory(tmp_path
     assert source_identity(tmp_path)["tested_source_sha256"] == previous
 
 
+@pytest.mark.parametrize("relative", [
+    "exo/workspace/new_stage.py", "tests/test_new_stage.py",
+    "tests/new_oracle.test.cjs", "tools/new_check.py",
+], ids=["backend", "python-test", "node-test", "checker"])
+def test_untracked_core_edits_invalidate_acceptance(tmp_path, monkeypatch, relative):
+    import subprocess
+    from exo.validation.acceptance_status import source_identity
+
+    def fake_run(args, **kwargs):
+        # Git has not seen this new source yet; discovery must cover it.
+        return subprocess.CompletedProcess(args, 0, stdout=b"" if args[1] == "ls-files" else "fixture-head\n")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    before = source_identity(tmp_path)
+    source = tmp_path / relative
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("first source version\n", encoding="utf-8")
+    accepted = source_identity(tmp_path)
+    assert accepted != before, "Adding core source must invalidate the old identity"
+    report = {"passed": True, "source_unchanged": True, "source": accepted}
+    assert evaluate_acceptance(report, accepted, accepted)["state"] == "verified"
+    source.write_text("changed source version\n", encoding="utf-8")
+    assert evaluate_acceptance(report, source_identity(tmp_path), accepted)["state"] == "stale"
+    source.unlink()
+    assert source_identity(tmp_path) == before
+
+    # Personal workspaces remain outside core-source discovery.
+    personal = tmp_path / "ExoHome" / "personal.py"
+    personal.parent.mkdir()
+    personal.write_text("personal workspace content\n", encoding="utf-8")
+    assert source_identity(tmp_path) == before
+
+
 @pytest.mark.asyncio
 async def test_admin_requires_report_checkout_and_running_main_to_match(monkeypatch):
     import json

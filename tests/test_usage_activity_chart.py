@@ -83,21 +83,38 @@ async def test_existing_ledger_migration_preserves_deleted_history():
     assert len(await store.rows(conn))==1
 
 
-async def test_admin_chart_proxy_preserves_filters_and_status(monkeypatch):
+async def test_admin_chart_proxy_preserves_filters_and_status(monkeypatch, admin_client):
     import admin_server
     import httpx
-    from starlette.requests import Request
-    request=Request({'type':'http','method':'GET','path':'/api/usage/chart',
-        'query_string':b'period=custom&start=2026-10-10&end=2026-10-12&group=harness&selection=goose',
-        'headers':[]})
     async def get(port,path,timeout):
         assert port==1234
+        assert timeout==25.0
         assert path=='/api/usage/chart?period=custom&start=2026-10-10&end=2026-10-12&group=harness&selection=goose'
         return httpx.Response(400,json={'detail':'Unknown category'})
     monkeypatch.setattr(admin_server,'INSTANCES',{'main':{'port':1234}})
     monkeypatch.setattr(admin_server,'_get_instance',get)
-    response=await admin_server.api_usage_chart(request)
+    response=await admin_client.get('/api/usage/chart?period=custom&start=2026-10-10&end=2026-10-12&group=harness&selection=goose')
     assert response.status_code==400
+    assert response.headers['cache-control']=='no-store'
+    assert response.json()=={'detail':'Unknown category'}
+
+
+async def test_admin_chart_proxy_reencodes_query_values(monkeypatch, admin_client):
+    import admin_server
+    import httpx
+    from unittest.mock import AsyncMock
+
+    relay=AsyncMock(return_value=httpx.Response(200,json={'buckets':[]}))
+    monkeypatch.setattr(admin_server,'INSTANCES',{'main':{'port':1234}})
+    monkeypatch.setattr(admin_server,'_get_instance',relay)
+    response=await admin_client.get('/api/usage/chart?selection=old&group=backend%2Fprovider'
+                                    '&selection=A%2BB%20%26%20C&timezone=America%2FLos_Angeles')
+    relay.assert_awaited_once_with(1234, '/api/usage/chart?selection=A%2BB+%26+C'
+                                  '&group=backend%2Fprovider&timezone=America%2FLos_Angeles',
+                                  timeout=25.0)
+    assert response.status_code==200
+    assert response.json()=={'buckets':[]}
+    assert response.headers['cache-control']=='no-store'
 
 
 async def test_chart_route_and_validation(activity_api):
@@ -113,4 +130,4 @@ async def test_chart_route_and_validation(activity_api):
 
 
 # Share the isolated modular API fixture, without importing any live host.
-from tests.test_usage_activity_integration import activity_api
+from tests.test_usage_activity_integration import activity_api, admin_client

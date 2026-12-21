@@ -12,9 +12,13 @@
     dismiss.type = 'button';
     dismiss.textContent = '×';
     dismiss.setAttribute('aria-label', 'Dismiss usage warning until refresh');
-    dismiss.addEventListener('click', () => { dismissed = true; banner.hidden = true; });
+    dismiss.addEventListener('click', () => { dismissed = true; banner.hidden = true; syncUsageDot(); });
     banner.append(warningText, dismiss);
-    if (mainUI) document.getElementById('app-header')?.insertAdjacentElement('afterend', banner);
+    // The warning ribbon lives at the top of the Usage panel, not in the page chrome.
+    function mountBanner() {
+        const host = document.getElementById('usage-summary');
+        if (mainUI && host && banner.parentNode !== host) host.prepend(banner);
+    }
     let loading = false;
     let lastAttempt = 0;
     let snapshot = null;
@@ -22,6 +26,86 @@
     const escape = value => String(value ?? '').replace(/[&<>"']/g, ch =>
         ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
     const numeric = value => typeof value === 'number' && Number.isFinite(value);
+    const clampPercent = value => numeric(value) ? Math.min(100, Math.max(0, value)) : null;
+    const quotaScales = new Map([
+        [300, {segments: 5, hint: 'One segment is one hour’s share of the quota (20%).'}],
+        [10080, {segments: 7, hint: 'One segment is one day’s share of the quota (about 14.3%).'}],
+    ]);
+
+    function quotaPeriodWindow(period, clipToMonth = false, now = new Date()) {
+        const y = now.getUTCFullYear(), m = now.getUTCMonth(), d = now.getUTCDate();
+        const monthStart = Date.UTC(y, m, 1), monthEnd = Date.UTC(y, m + 1, 1);
+        let start, end;
+        if (period === 'daily') {
+            start = Date.UTC(y, m, d);
+            end = Date.UTC(y, m, d + 1);
+        } else if (period === 'weekly') {
+            const dow = now.getUTCDay() || 7;
+            const prevMonday = Date.UTC(y, m, d - (dow - 1));
+            const nextMonday = Date.UTC(y, m, d + (8 - dow));
+            start = clipToMonth ? Math.max(monthStart, prevMonday) : prevMonday;
+            end = clipToMonth ? Math.min(monthEnd, nextMonday) : nextMonday;
+        } else if (period === 'monthly') {
+            start = monthStart;
+            end = monthEnd;
+        } else {
+            return null;
+        }
+        const elapsed = end > start ? clampPercent(((now.getTime() - start) / (end - start)) * 100) : null;
+        return {start, end, elapsed};
+    }
+
+    function quotaBurnMetrics(usedPercent, elapsedPercent) {
+        const used = clampPercent(usedPercent);
+        const elapsed = clampPercent(elapsedPercent);
+        if (used === null || elapsed === null) return null;
+        return {elapsed: Number(elapsed.toFixed(2)), overlap: Number(Math.max(0, used - elapsed).toFixed(2))};
+    }
+
+    function quotaBurnOverlayHtml(usedPercent, elapsedPercent, segments = 0, meta = null) {
+        const overlay = quotaBurnOverlayElement(usedPercent, elapsedPercent, segments, meta);
+        return overlay ? overlay.outerHTML : '';
+    }
+
+    function quotaBurnOverlayElement(usedPercent, elapsedPercent, segments = 0, meta = null) {
+        const metrics = quotaBurnMetrics(usedPercent, elapsedPercent);
+        if (!metrics) return null;
+        const overlay = document.createElement('div');
+        overlay.className = segments > 0 ? 'quota-pace-overlay quota-segmented' : 'quota-pace-overlay';
+        overlay.setAttribute('aria-hidden', 'true');
+        if (segments > 0) overlay.style.setProperty('--quota-segments', String(segments));
+        if (meta?.period) {
+            overlay.dataset.burnPeriod = meta.period;
+            overlay.dataset.burnClip = meta.clipToMonth ? '1' : '0';
+            overlay.dataset.burnUsed = String(clampPercent(usedPercent));
+        }
+        overlay.style.setProperty('--elapsed', `${metrics.elapsed}%`);
+        overlay.style.setProperty('--overlap', `${metrics.overlap}%`);
+        for (const cls of ['quota-pace-overlap', 'quota-pace-time', 'quota-pace-tick']) {
+            const layer = document.createElement('div');
+            layer.className = cls;
+            overlay.append(layer);
+        }
+        return overlay;
+    }
+
+    function quotaBurnTick(now = new Date()) {
+        document.querySelectorAll('.quota-pace-overlay[data-burn-period]').forEach(el => {
+            const win = quotaPeriodWindow(el.dataset.burnPeriod, el.dataset.burnClip === '1', now);
+            const metrics = quotaBurnMetrics(Number(el.dataset.burnUsed), win?.elapsed);
+            if (!metrics) return;
+            el.style.setProperty('--elapsed', `${metrics.elapsed}%`);
+            el.style.setProperty('--overlap', `${metrics.overlap}%`);
+        });
+    }
+
+    window.quotaBurnOverlay = {
+        periodWindow: quotaPeriodWindow,
+        metrics: quotaBurnMetrics,
+        html: quotaBurnOverlayHtml,
+        element: quotaBurnOverlayElement,
+        tick: quotaBurnTick,
+    };
     const resetDuration = seconds => {
         const totalMinutes = Math.max(1, Math.ceil(seconds / 60));
         const days = Math.floor(totalMinutes / 1440);
@@ -31,7 +115,13 @@
             .filter(Boolean).join(' ');
     };
 
+    // The collapsed header has no room for the strip; the Usage icon carries a dot instead.
+    function syncUsageDot() {
+        document.getElementById('btn-usage')?.classList.toggle('usage-alert', mainUI && !banner.hidden);
+    }
+
     function render() {
+        mountBanner();
         if (!snapshot) {
             if (card) {
                 document.getElementById('provider-usage-status').textContent = loading
@@ -41,6 +131,7 @@
             if (mainUI && failed) {
                 warningText.textContent = 'Quota monitor unavailable; remaining capacity is unknown.';
                 banner.hidden = dismissed;
+                syncUsageDot();
             }
             return;
         }
@@ -103,9 +194,17 @@
                         ...(row.window_minutes === 300 ? {} : {weekday: 'short'}), hour: 'numeric', minute: '2-digit'})}`;
                 const label = row.pool ? (row.window_minutes === 300 ? '5-hour' : 'Weekly')
                     : provider.provider === 'codex' ? String(row.label).replace(/^codex: /i, '') : row.label;
+                const scale = quotaScales.get(row.window_minutes);
+                const scaleAttrs = scale
+                    ? `class="quota-segmented" style="--quota-segments: ${scale.segments}" title="${scale.hint}"` : '';
+                const hasTimeWindow = !stale && !expired && numeric(row.resets_at) && numeric(row.window_minutes) && row.window_minutes > 0;
+                const elapsedPercent = hasTimeWindow
+                    ? (1 - Math.max(0, row.resets_at - now) / (row.window_minutes * 60)) * 100
+                    : null;
+                const overlayHtml = quotaBurnOverlayHtml(used, elapsedPercent, scale ? scale.segments : 0);
                 return `<div class="quota-window ${stale || expired ? 'stale' : severity}">
                     <strong>${escape(label)}</strong><span title="${displayRemaining}% remaining${stale || expired ? ' (last observation)' : ''}">${displayUsed}% used${stale || expired ? ' (stale)' : ''}</span>
-                    <progress max="100" value="${used}" aria-label="${escape(provider.label + ' ' + row.label)} usage" aria-valuetext="${displayUsed}% used, ${displayRemaining}% remaining${stale || expired ? ' (last observation)' : ''}"></progress>
+                    <progress ${scaleAttrs} max="100" value="${used}" aria-label="${escape(provider.label + ' ' + row.label)} usage" aria-valuetext="${displayUsed}% used, ${displayRemaining}% remaining${stale || expired ? ' (last observation)' : ''}"></progress>${overlayHtml}
                     <small title="${numeric(row.resets_at) ? escape(new Date(row.resets_at * 1000).toLocaleString()) : ''}" aria-label="${escape('Reset: ' + reset)}">${escape(reset)}</small></div>`;
             }).join('');
             for (const [pool, used] of pools) {
@@ -136,6 +235,7 @@
             warningText.textContent = [...warnings, uncertainty].filter(Boolean).join(' · ');
             banner.classList.toggle('critical', critical);
             banner.hidden = dismissed || !warningText.textContent;
+            syncUsageDot();
         }
     }
 

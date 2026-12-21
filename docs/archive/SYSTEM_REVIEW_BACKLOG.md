@@ -1,7 +1,7 @@
 # EXO system review and follow-up backlog
 
 This is the durable return point for work intentionally deferred while the core
-revived.
+Loom/EXO system remains in active use. Optional external operator packages are excluded from core.
 
 ## Modularity
 
@@ -77,6 +77,7 @@ revived.
 
 ## Stretch: reusable locked workspace profiles
 
+Design a user-defined profile format for NROL-style restricted spaces without
 hard-coding a new Loom mode. A profile should declare:
 
 - allowed MCP/tool surface and explicit absence of filesystem/shell tools;

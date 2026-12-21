@@ -8,6 +8,18 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 
+# Turn and launch bodies live in exo modules now; these checks follow them.
+SERVER_SOURCES = (
+    REPO / "server.py",
+    REPO / "exo" / "runtime" / "generation_dispatch.py",
+    REPO / "exo" / "runtime" / "turn_lifecycle.py",
+    REPO / "exo" / "web" / "ws_transport.py",
+)
+
+
+def read_server_source() -> str:
+    return "\n".join(path.read_text(encoding="utf-8") for path in SERVER_SOURCES)
+
 
 def test_tree_view_composer_creates_a_server_owned_root_thread():
     app_source = read_frontend_source(REPO / 'static' / 'app.js')
@@ -80,7 +92,7 @@ def test_composer_and_send_route_are_bound_to_the_exact_viewport():
 
 def test_queued_message_follows_running_assistant_instead_of_branching():
     source = read_frontend_source(REPO / 'static' / 'chat.js')
-    server_source = (REPO / "server.py").read_text(encoding="utf-8")
+    server_source = read_server_source()
     database_source = (REPO / 'exo/core/database.py').read_text(encoding="utf-8")
 
     assert "function _activeQueueParentId()" in source
@@ -110,13 +122,33 @@ def test_conversation_load_always_releases_blocking_overlay():
     end = source.index("async function createConversation()", start)
     body = source[start:end]
 
-    assert "showLoading();\n    try {" in body
+    assert "showLoading(options.newThread ? 'Starting a new thread...' : 'Loading conversation...');\n    try {" in body
     assert "} finally {" in body
     assert "if (requestSeq === _conversationLoadRequestSeq) hideLoading();" in body
 
 
+def test_loading_overlay_uses_the_braille_blackhole_splash():
+    app = read_frontend_source(REPO / 'static' / 'app.js')
+    chat = read_frontend_source(REPO / 'static' / 'chat.js')
+    branch = read_frontend_source(REPO / 'static' / 'ui' / 'branch-navigation.js')
+
+    assert '<canvas class="loading-blackhole"' in app
+    assert 'BrailleLoader.attach(' in app
+    loader = read_frontend_source(REPO / 'static' / 'braille-loader.js')
+    assert '/static/img/blackhole-spinner.gif' in loader
+    assert 'brailleColor1' in loader
+    assert 'showLoading(options.newThread ?' in app
+    assert "'Loading conversation...'" in app
+    assert 'newest ${initialWindow} of ${State.branchTotal} messages' in app
+    assert "showLoading('Switching branch...')" in chat
+    assert "showLoading('Starting a new thread...')" in branch
+
+
 def test_parallel_ws_generate_requires_explicit_parent():
-    source = (REPO / "server.py").read_text(encoding="utf-8")
+    # The socket loop, and this guard, live in exo/web/ws_chat.py; server.py
+    # keeps the app composition, so accept the guard in either served module.
+    source = "".join(path.read_text(encoding="utf-8")
+                     for path in (REPO / "server.py", REPO / "exo" / "web" / "ws_chat.py"))
     assert 'parallel_same_checkout and action == "generate" and "parent_id" not in data' in source
     assert "parent_id is required when parallel agents are enabled" in source
 
@@ -273,7 +305,7 @@ def test_parallel_stream_ownership_never_uses_visible_leaf_as_authority():
 
 def test_parallel_generation_events_are_scoped_to_exact_run_subscriptions():
     chat_source = read_frontend_source(REPO / 'static' / 'chat.js')
-    server_source = (REPO / "server.py").read_text(encoding="utf-8")
+    server_source = read_server_source()
 
     assert "const _loomClientInstanceId" in chat_source
     assert "new URLSearchParams({ client_instance_id: _loomClientInstanceId })" in chat_source
@@ -284,7 +316,9 @@ def test_parallel_generation_events_are_scoped_to_exact_run_subscriptions():
     assert 'websocket.query_params.get("client_instance_id")' in server_source
     assert "task._client_instance_id = client_instance_id" in server_source
     assert 'tagged.setdefault("client_instance_id", client_instance_id)' in server_source
-    assert "_event_router.recipients(envelope, clients)" in server_source
+    # Delivery lives in exo.web.ws_transport; Main injects the live router.
+    assert "event_router.recipients(envelope, clients)" in server_source
+    assert "event_router=_generation_state.event_router," in server_source
     assert "Never derive a subscription from the task's origin socket" in server_source
     assert "async def _websocket_can_subscribe_run(" in server_source
     assert 'str(cursor.get("thread_id")) == str(thread_id)' in server_source
@@ -499,22 +533,23 @@ def test_subagent_manager_is_a_compact_composer_popover_not_a_chat_row():
         re.S,
     )
     assert messages
+    workspace_css = (REPO / "static" / "chat-workspace.css").read_text(encoding="utf-8")
     assert "agent-activity-panel" not in messages.group("body")
-    assert index_source.index('id="canvas-slug-pill"') < index_source.index('id="agent-manager-anchor"')
+    assert 'id="agent-manager-anchor"' in index_source
     assert 'id="btn-agent-manager"' in index_source
+    assert 'id="workspace-agents-pane"' in index_source
     assert 'id="agent-manager-panel"' in index_source
-    assert "function _agentManagerTarget()" in chat_source
-    assert "placement.insertBefore(anchor, canvas)" in chat_source
-    assert "API.get(`/api/conversations/${requestedConv}/agent-runs`)" in chat_source
+    assert "setWorkspaceAgentsOpen" in chat_source
+    assert "/api/conversations/${convId}/agent-runs?paged=1" in chat_source
     assert "void refreshAgentRuns();" in chat_source
     assert "`agent:${run.run_id}`" in chat_source
     assert "`/api/agent-runs/${encodeURIComponent(run.run_id)}/events?after_sequence=${after}&limit=500`" in chat_source
     assert "const verb = cancel ? 'cancel' : 'resume';" in chat_source
-    assert "else if (kind === 'agent_paused') run.status = 'paused';" in chat_source
+    assert "else if (kind === 'agent_paused')" in chat_source and "run.status = 'paused';" in chat_source
     assert "_ACTIVE_AGENT_RUN_STATUSES" in chat_source
     assert "details.className = 'agent-run-card'" in chat_source
     assert ".agent-manager-panel" in style_source
-    assert "width: min(440px, calc(100vw - 32px));" in style_source
+    assert "#workspace-agents-pane .agent-manager-panel" in workspace_css
     assert ".agent-task" in style_source
     assert "text-overflow: ellipsis;" in style_source
 

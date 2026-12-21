@@ -25,7 +25,7 @@ const _ATTESTATION_SOURCE_DEFAULTS = {
 };
 
 function _harnessLabelForModel(model) {
-    const kind = _agentKindForModel(model, State.currentConv);
+    const kind = _agentKindForModel(model, null);
     if (kind === 'codex') return 'Codex app-server';
     if (kind === 'claude') return 'Claude Code';
     if (kind === 'gemini') return 'Antigravity (agy)';
@@ -38,7 +38,7 @@ function _harnessLabelForModel(model) {
     return '';
 }
 
-function _parseModelAttestation(value) {
+function _parseModelAttestation(value, modelFallback = '', sessionMode = '') {
     if (!value) return null;
     let parsed = value;
     if (typeof value === 'string') {
@@ -52,10 +52,18 @@ function _parseModelAttestation(value) {
     // from the evidence source so old verified Codex turns do not render as
     // "Unknown harness" (or inherit an unrelated current conversation mode).
     const att = { ...parsed };
+    if (modelFallback && !att.requested_model && !att.launch_model && !att.effective_model) {
+        att.requested_model = modelFallback;
+    }
     const sourceDefaults = _ATTESTATION_SOURCE_DEFAULTS[att.source];
     const model = att.effective_model || att.launch_model || att.requested_model || '';
+    const recoveryHarness = {goose: 'Goose ACP', codex: 'Codex app-server',
+        claude: 'Claude Code', gemini: 'Antigravity (agy)',
+        'openrouter-claude': 'Claude Code', 'dream-claude': 'Claude Code'
+    }[att.session_recovery?.session_mode || sessionMode];
     if (!att.harness) {
-        att.harness = sourceDefaults?.[0] || _harnessLabelForModel(model) || 'Unknown harness';
+        att.harness = sourceDefaults?.[0] || recoveryHarness
+            || (model ? _harnessLabelForModel(model) : '') || 'Unknown harness';
     }
     if (!att.verification_level) {
         att.verification_level = sourceDefaults?.[1]
@@ -88,17 +96,32 @@ function _modelAttestationSourceLabel(source) {
     return source || 'Unknown';
 }
 
-function _renderModelAttestation(value) {
-    const att = _parseModelAttestation(value);
+function _modelAttestationDisplayName(name) {
+    if (!/\.gguf$/i.test(name)) return name;
+    const filename = name.split(/[\\/]/).pop();
+    return filename.replace(/-00001-of-\d{5}\.gguf$/i, '');
+}
+
+function _renderModelAttestation(value, modelFallback = '') {
+    const att = _parseModelAttestation(value, modelFallback);
     if (!att) return '';
     const status = ['verified', 'mismatch', 'configured', 'unverified', 'requested'].includes(att.status)
         ? att.status : 'unverified';
     const model = att.effective_model || att.launch_model || att.requested_model || 'unknown model';
+    const displayModel = _modelAttestationDisplayName(model);
     const harness = att.harness || 'Unknown harness';
     const continuity = att.session_continuity || '';
     const continuityReason = att.session_continuity_reason || '';
-    const continuityLabel = continuityReason === 'provider_boundary' ? 'harness handoff'
+    // A branch with no prior assistant turn is not rebuilding anything: the
+    // turn starts a new native session. `no_prior_session` is the older
+    // spelling, kept for attestations already stored. Reasons that describe an
+    // actual rebuild (failed turn, missing or foreign session) keep their
+    // labels.
+    const continuityLabel = continuityReason === 'no_prior_session' ? 'new session'
+        : continuityReason === 'no_assistant_session' ? 'new session'
+        : continuityReason === 'provider_boundary' ? 'harness handoff'
         : continuityReason === 'model_boundary' ? 'model handoff'
+        : continuityReason === 'model_switch' ? 'model switched in session'
         : continuity === 'forked' ? 'native fork'
         : continuity === 'resumed' ? 'native resume'
         : continuity === 'rebuilt' ? 'history rebuild'
@@ -140,7 +163,7 @@ function _renderModelAttestation(value) {
         : status === 'configured'
             ? `${harness} was configured for ${model}, but did not expose independent effective-model evidence.`
         : status === 'requested'
-            ? `${model} is the selected model; waiting for provider confirmation.`
+            ? `${model} was selected; provider identity has not been confirmed.`
             : `Model identity is ${status}. Click for details.`;
     const preparationRows = preparationCalls.map((call, index) => {
         const route = [call.harness, call.requested_model].filter(Boolean).join(' · ');
@@ -151,16 +174,16 @@ function _renderModelAttestation(value) {
         `<div><span>${escapeHtml(String(key))}</span><code>${escapeHtml(String(val))}</code></div>`
     ).join('');
     return `<details class="model-attestation model-attestation-${status}" title="${escapeHtml(title)}">` +
-        `<summary><span class="model-attestation-full">${mark} ${escapeHtml(harness)} · ${escapeHtml(model)}${escapeHtml(suffix)}` +
+        `<summary><span class="model-attestation-full">${mark} ${escapeHtml(harness)} · ${escapeHtml(displayModel)}${escapeHtml(suffix)}` +
         `${continuityLabel ? ` · ${escapeHtml(continuityLabel)}` : ''}</span>` +
-        `<span class="model-attestation-compact">${mark} ${escapeHtml(model)}${escapeHtml(suffix)}</span></summary>` +
+        `<span class="model-attestation-compact">${mark} ${escapeHtml(displayModel)}${escapeHtml(suffix)}</span></summary>` +
         `<div class="model-attestation-panel">${panel}</div>` +
         `</details>`;
 }
 
 function _updateStreamingModelAttestation(attestation, model = null) {
     if (!streamingDiv) return;
-    const att = _parseModelAttestation(attestation);
+    const att = _parseModelAttestation(attestation, model || '');
     if (!att && !model) return;
     const role = streamingDiv.querySelector('.message-role');
     if (role) role.textContent = _assistantRoleLabelForModel(model, State.currentConv, att);

@@ -155,6 +155,25 @@ async def save(conv_id, run_id, message_id, item):
     return public_item(item)
 
 
+async def remove(conv_id, message_id, item_id):
+    """Drop one reply's reference to a snapshot in a single transaction.
+
+    The preserved blob stays on disk: forks and child runs can share it, and
+    unreferenced blobs are retained by design. Forks hold their own rows, so
+    they keep working.
+    """
+    async with db.write_transaction() as connection:
+        rows = await connection.execute_fetchall('SELECT message_id FROM chat_items WHERE item_id = ? AND conversation_id = ?', (item_id, conv_id))
+        if not rows or rows[0]['message_id'] != message_id:
+            raise LookupError('Attachment not found on this reply')
+        await connection.execute('DELETE FROM chat_items WHERE item_id = ?', (item_id,))
+        rows = await connection.execute_fetchall('SELECT chat_items FROM messages WHERE id = ? AND conversation_id = ?', (message_id, conv_id))
+        if not rows:
+            raise LookupError('Target message disappeared')
+        items = [entry for entry in json.loads(rows[0]['chat_items'] or '[]') if entry.get('id') != item_id]
+        await connection.execute('UPDATE messages SET chat_items = ? WHERE id = ?', (json.dumps(items), message_id))
+
+
 async def run_items(run_id):
     connection = await db.get_db()
     rows = await connection.execute_fetchall('SELECT payload FROM chat_items WHERE run_id = ? ORDER BY rowid', (run_id,))

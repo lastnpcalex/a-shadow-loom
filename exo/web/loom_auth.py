@@ -25,6 +25,7 @@ because agents can edit files in the workspace:
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -288,6 +289,62 @@ def credential(scope) -> str | None:
             and _matches_secret(_header(scope, RELAY_HEADER))):
         return "relay"
     return None
+
+
+# ── Portal bell approvals ──
+# The EXOLOOM gateway verifies Access, the device gate and a per-request
+# envelope before forwarding. Main sees only a loopback peer, so for bell
+# permission review the gateway adds a single-use proof keyed from its bridge
+# secret. Like the Admin cookie store, that key is readable by the same OS user.
+
+PORTAL_HOST = "portal.example.invalid"
+PORTAL_APPROVAL_PREFIX = "/api/notification-permissions/"
+PORTAL_APPROVAL_CONTEXT = b"exo-main-notification-approval-v1"
+_portal_nonces: dict[str, float] = {}
+
+
+def portal_key_file() -> Path:
+    override = os.environ.get("LOOM_PORTAL_BRIDGE_KEY")
+    if override:
+        return Path(override)
+    return Path(os.environ.get("LOCALAPPDATA", "")) / "A Shadow Loom" / "exoloom-gateway" / "bridge.key"
+
+
+def portal_approval(scope, body: bytes, now: float | None = None) -> bool:
+    """True only for a fresh, exact, gateway-proven bell review request."""
+    client = scope.get("client")
+    if not client or not is_loopback(client[0]) or _header(scope, "host") != PORTAL_HOST:
+        return False
+    path = (scope.get("raw_path") or scope.get("path", "").encode()).decode("latin-1")
+    query = (scope.get("query_string") or b"").decode("latin-1")
+    path += "?" + query if query else ""
+    if not path.startswith(PORTAL_APPROVAL_PREFIX):
+        return False
+    timestamp = _header(scope, "x-exo-portal-time") or ""
+    nonce = _header(scope, "x-exo-portal-nonce") or ""
+    proof = _header(scope, "x-exo-portal-proof") or ""
+    now = time.time() if now is None else now
+    if (not re.fullmatch(r"[0-9]{10}", timestamp) or abs(now - int(timestamp)) > 30
+            or not re.fullmatch(r"[a-f0-9-]{36}", nonce) or not re.fullmatch(r"[a-f0-9]{64}", proof)):
+        return False
+    try:
+        secret = portal_key_file().read_text(encoding="utf-8").strip()
+    except OSError:
+        return False
+    if len(secret) < 43:
+        return False
+    key = hmac.new(secret.encode(), PORTAL_APPROVAL_CONTEXT, "sha256").digest()
+    payload = json.dumps(["portal-approval-v1", scope.get("method", "GET"), path, timestamp, nonce,
+                          hashlib.sha256(body).hexdigest()], separators=(",", ":")).encode()
+    if not hmac.compare_digest(proof, hmac.new(key, payload, "sha256").hexdigest()):
+        return False
+    for seen, expiry in list(_portal_nonces.items()):
+        if expiry <= now:
+            del _portal_nonces[seen]
+    if nonce in _portal_nonces or len(_portal_nonces) >= 10000:
+        return False
+    _portal_nonces[nonce] = now + 65
+    return True
 
 
 def browser_request(scope) -> bool:

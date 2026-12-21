@@ -89,6 +89,8 @@ function createPermissionCard(instance, item) {
     card.className = 'permission-card';
     const raw = typeof item.tool_input === 'string' ? item.tool_input : JSON.stringify(item.tool_input || {}, null, 2);
     const summary = typeof item.input_summary === 'string' ? item.input_summary : JSON.stringify(item.input_summary || '');
+    const isPush = item.approval_method === 'loom_file_push' || item.tool_name === 'PushFiles';
+    const scopeOptions = item.approval_method === 'loom_file_push' ? item.push_request?.grant_scope_options : null;
     card.innerHTML = `<div class="activity-identity">${supervisionIdentity(instance, item)}</div>
         <div class="activity-links">${supervisionLinks(instance, item)}</div>
         <h3>${esc(item.tool_name || 'Tool request')} <span class="count">${esc(item.profile || '')}</span></h3>
@@ -98,12 +100,18 @@ function createPermissionCard(instance, item) {
             <p class="permission-rule">${esc(item.rule_preview || 'This request supports one-time approval only.')}</p></details>
         <label class="permission-note">Optional note to the agent (for example, why you are denying)
             <textarea class="text-input" rows="2" maxlength="4000" aria-label="Permission feedback"></textarea></label>
+        ${scopeOptions?.length ? '<label class="permission-note">Save folder<select class="text-input permission-push-scope"></select></label>' : ''}
         <div class="permission-actions">
             <button type="button" class="btn btn-green" data-decision="allow">Allow once</button>
-            ${item.supports_allow_all ? '<button type="button" class="btn btn-cyan" data-decision="branch">Allow for Branch</button>' : ''}
+            ${item.supports_allow_all ? `<button type="button" class="btn btn-cyan" data-decision="branch">${isPush ? 'Allow always' : 'Allow for Branch'}</button>` : ''}
             <button type="button" class="btn btn-warn" data-decision="deny">Deny</button>
         </div>
         <div class="permission-result empty-note" role="status"></div>`;
+    const scopeSelect = card.querySelector('.permission-push-scope');
+    if (scopeSelect) {
+        for (const opt of scopeOptions) scopeSelect.add(new Option(opt, opt));
+        scopeSelect.value = item.push_request.default_grant_dir || scopeOptions[0];
+    }
     card.querySelectorAll('[data-decision]').forEach(button => {
         button.addEventListener('click', () => answerAdminPermission(card, button.dataset.decision));
     });
@@ -113,7 +121,7 @@ function createPermissionCard(instance, item) {
 function setPermissionAvailable(card, available) {
     card._available = available;
     card.classList.toggle('stale', !available);
-    card.querySelectorAll('button').forEach(button => { button.disabled = !available || !!card._busy; });
+    card.querySelectorAll('button, .permission-push-scope').forEach(control => { control.disabled = !available || !!card._busy; });
     if (!available) card.querySelector('.permission-result').textContent = 'Instance unavailable — last known request. Refresh before deciding.';
     else if (!card._busy && !card._error) card.querySelector('.permission-result').textContent = '';
 }
@@ -302,11 +310,19 @@ async function answerAdminPermission(card, decision) {
     setPermissionAvailable(card, true);
     result.textContent = 'Sending decision…';
     try {
+        const body = {
+            conv_id: item.conv_id, run_id: item.run_id,
+            allow: decision !== 'deny', always: decision === 'branch',
+            feedback: card.querySelector('textarea').value,
+        };
+        if ((item.approval_method === 'loom_file_push' || item.tool_name === 'PushFiles') && body.allow && body.always) {
+            const grantDir = card.querySelector('.permission-push-scope')?.value
+                || item.push_request?.default_grant_dir || item.push_request?.grant_scope_options?.[0];
+            if (grantDir) body.grant_dir = grantDir;
+        }
         const response = await fetch(`/api/supervision/${encodeURIComponent(instance)}/permissions/${encodeURIComponent(item.request_id)}`, {
             method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Loom-Admin': '1' },
-            body: JSON.stringify({ conv_id: item.conv_id, run_id: item.run_id,
-                allow: decision !== 'deny', always: decision === 'branch',
-                feedback: card.querySelector('textarea').value }), signal: AbortSignal.timeout(15000),
+            body: JSON.stringify(body), signal: AbortSignal.timeout(15000),
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.detail || data.error || `HTTP ${response.status}`);

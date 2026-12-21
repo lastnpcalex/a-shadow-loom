@@ -27,10 +27,12 @@ async def test_canvas_does_not_reposition_toolbar_or_duplicate_copy(activity_bro
     await page.locator('#btn-canvas-toggle').click()
     await page.wait_for_function('State.currentConv.canvas_enabled')
     before = await page.locator('#workspace-controls-left').bounding_box()
-    await page.locator('#workspace-toggle-canvas').click()
-    await page.wait_for_selector('#workspace-canvas-pane')
+    await page.locator('#btn-agent-manager').click()
+    await page.wait_for_selector('#workspace-agents-pane')
     assert await page.locator('#workspace-controls-left').bounding_box() == before
     assert await page.locator('#workspace-copy-canvas').count() == 0
+    assert await page.locator('#workspace-canvas-pane').count() == 0
+    assert await page.locator('#workspace-canvas-iframe').count() == 0
     assert await page.locator('#canvas-slug-pill').is_visible()
     assert await page.locator('#btn-canvas-toggle').is_visible()
     geometry = await page.evaluate("""() => {
@@ -40,10 +42,10 @@ async def test_canvas_does_not_reposition_toolbar_or_duplicate_copy(activity_bro
     }""")
     assert geometry < 2
     await page.screenshot(path=str(tmp_path / 'stable-canvas-controls.png'))
-    await page.locator('#workspace-canvas-close').click()
+    await page.locator('#agent-manager-close').click()
     await page.set_viewport_size({'width': 1000, 'height': 800})
-    await page.locator('#workspace-toggle-canvas').click()
-    await page.wait_for_selector('#workspace-canvas-pane')
+    await page.locator('#btn-agent-manager').click()
+    await page.wait_for_selector('#workspace-agents-pane')
 
 
 async def test_canvas_copy_invokes_clipboard_during_click(activity_browser):

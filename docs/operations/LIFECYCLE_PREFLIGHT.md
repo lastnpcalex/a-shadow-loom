@@ -23,6 +23,7 @@ C:\Python314\python.exe tools/adversarial_review.py --base HEAD~1 --path exo/run
 Requires the normal test dependencies and Playwright Chromium. Each stage runs
 in a separate pytest process with fresh SQLite databases and ephemeral local
 listeners. Fixtures stop only listeners/providers they own. No production host
+URL, database, restart or deployment option exists. NROL and live sidecars are
 excluded. Direct Anthropic subscription is not required.
 
 Adversarial review uses the existing authenticated Claude Code adapter with
@@ -89,6 +90,13 @@ output, focus return, reload while running and durable landing. A lost launch
 acknowledgement must recover without replaying the provider command. Submitted
 prompt URLs restore a unique saved reply, and a failure before provider launch
 must remain visible after reload. Tests use the rendered workspace controls.
+Mandatory mobile Send cases also exercise the real provider handler with only
+its native adapter replaced: completion over HTTP while sockets fail, and reload
+of the empty persisted draft followed by a live snapshot and completion. Both
+require one answer card, one adapter launch, a completed/released durable lease,
+and preservation of the unsent text, real uploaded attachment, model and thread.
+Their `wall_ms` includes reconciliation and the final reload; it is not native
+inference latency or a physical-device network measurement.
 The launch-state Lean proofs and generated JavaScript oracle cover state
 transitions; they do not certify rendered pixels, authenticated tunnel delivery,
 provider availability or every possible CSS change. Those require browser and

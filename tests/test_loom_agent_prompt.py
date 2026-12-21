@@ -2,9 +2,9 @@ from pathlib import Path
 
 
 def test_loom_agent_contract_is_role_neutral():
-    from exo.workspace.loom_agent_prompt import load_loom_agent_prompt
+    from exo.workspace.loom_agent_prompt import load_loom_agent_full
 
-    text = load_loom_agent_prompt()
+    text = load_loom_agent_full()
 
     assert "inside Loom" in text
     assert "Do not assume the task is software engineering" in text
@@ -29,9 +29,81 @@ def test_loom_agent_contract_is_role_neutral():
     assert "does not automatically inherit this conversation transcript" in text
     assert "call `wait_agent` and then `get_agent`" in text
     assert "use `profile=\"local\"` only when a local model is intentional" in text
+    assert "Pick a child model from `list_subagent_models`, not from memory" in text
     assert "exo-extension.json" in text
     assert "\"dashboard\"" in text
     assert "focused code agent" not in text.lower()
+
+
+def test_contract_reads_agents_md_and_separates_refusal_sources():
+    from exo.workspace.loom_agent_prompt import load_loom_agent_prompt
+
+    text = load_loom_agent_prompt()
+
+    assert "read its root `AGENTS.md` and the nearest subsystem `AGENTS.md` if they exist" in text
+    assert "`[Loom policy]`" in text
+    assert "`Denied by user in Loom UI`" in text
+    assert "Do not repeat a refused call with the same tool and path" in text
+    assert "load its schema with a tool-search tool" in text
+
+
+def test_always_on_contract_states_lifecycle_and_delegation_rules():
+    from exo.workspace.loom_agent_prompt import load_loom_agent_prompt
+
+    text = load_loom_agent_prompt()
+
+    assert "You run headlessly, so native subagents, background agents and wakeups you started" in text
+    assert "may be cut off with no result when your turn ends" in text
+    assert "not a provider-native Task or subagent tool" in text
+    assert "Use subagents only for independent, parallel, or isolated workstreams" in text
+
+
+def test_contract_documents_execute_and_external_grants():
+    from exo.workspace.loom_agent_prompt import load_loom_agent_full
+
+    text = load_loom_agent_full()
+    assert "access.execute=True" in text
+    assert "Children with neither write nor execute cannot run" in text
+    assert "Absolute paths outside the workspace are accepted only with `sensitive=true`" in text
+
+
+def test_always_on_contract_stays_within_budget():
+    from exo.workspace.loom_agent_prompt import load_loom_agent_prompt
+
+    # The core is sent on every turn, so any growth is paid on every turn.
+    assert len(load_loom_agent_prompt()) <= 6000
+
+
+def test_core_points_only_at_pages_that_exist():
+    import re
+
+    from exo.workspace.loom_agent_prompt import load_loom_agent_prompt, load_loom_man_pages
+
+    pages_section = load_loom_agent_prompt().split("## Pages", 1)[1].split("## Handoff", 1)[0]
+    named = set(re.findall(r"`([a-z][a-z0-9-]+)`", pages_section)) - {"loom_man"}
+    assert named
+    assert named <= set(load_loom_man_pages())
+
+
+def test_loom_man_lists_topics_and_reads_pages():
+    from exo.mcp import mcp_loom_agents
+    from exo.workspace.loom_agent_prompt import load_loom_man_pages
+
+    index = mcp_loom_agents.loom_man()
+    for topic in load_loom_man_pages():
+        assert f"{topic} - " in index
+    assert mcp_loom_agents.loom_man("permissions").startswith("# Permissions and refusals")
+    assert "A refusal names its source" in mcp_loom_agents.loom_man(" permissions ")
+    assert mcp_loom_agents.loom_man("workspace-isolation").startswith("# Workspace isolation refusals")
+    assert mcp_loom_agents.loom_man("../../secrets").startswith("Unknown topic")
+
+
+def test_spawn_agent_docstring_matches_the_access_rules():
+    source = (Path(__file__).resolve().parents[1] / "exo/mcp/mcp_loom_agents.py").read_text(encoding="utf-8")
+    assert "an empty write list alone is" in source
+    assert "access={\"read\":[...],\"execute\":True}" in source
+    assert "Absolute paths outside the workspace are" in source
+    assert "accepted only with sensitive=True" in source
 
 
 
@@ -51,7 +123,9 @@ def test_claude_special_roles_do_not_get_generic_contract():
     assert claude_client._loom_append_system_prompt(
         None, backstage_parent_id=12
     ) is None
-    pass
+    assert claude_client._loom_append_system_prompt(
+        "Operator", nrol_operator=True
+    ) == "Operator"
 
 
 def test_codex_contract_uses_developer_instructions_without_agents_md(tmp_path):
@@ -71,7 +145,9 @@ def test_codex_special_roles_do_not_get_generic_developer_override():
     assert codex_client._codex_developer_instructions(
         "Project rules", backstage_parent_id=99
     ) is None
-    pass
+    assert codex_client._codex_developer_instructions(
+        "Project rules", nrol_operator=True
+    ) is None
 
 
 def test_codex_config_read_developer_instructions_are_preserved():
@@ -110,8 +186,30 @@ def test_agy_ordinary_prompt_gets_loom_contract_without_gemini_md(tmp_path):
     prompt = gemini_client._prepare_agy_prompt("run the script")
 
     assert "<loom_agent_contract provider=\"agy\">" in prompt
+    assert "<loom_turn_rules provider=\"agy\">" in prompt
+    assert "ignore any built-in" not in prompt.lower()
+    assert "WaitMsBeforeAsync=10000" in prompt
+    assert "NEVER take Option B" in prompt
+    assert "Always take Option A" in prompt
     assert "<user_task>\nrun the script\n</user_task>" in prompt
     assert not (tmp_path / "GEMINI.md").exists()
+
+
+def test_agy_acp_session_meta_respects_capability_and_roles():
+    from exo.providers import gemini_client
+
+    caps_supported = {
+        "agentCapabilities": {
+            "_meta": {"antigravity": {"tier": True, "systemPrompt": {"append": True}}}
+        }
+    }
+    meta = gemini_client._agy_acp_session_meta(caps_supported)
+    assert meta == {"antigravity": {"systemPrompt": {"append": gemini_client._AGY_TURN_RULES}}}
+    assert gemini_client._agy_acp_session_meta({}) is None
+    assert gemini_client._agy_acp_session_meta({"agentCapabilities": {}}) is None
+    assert gemini_client._agy_acp_session_meta(caps_supported, preparation=True) is None
+    assert gemini_client._agy_acp_session_meta(caps_supported, nrol_operator=True) is None
+    assert gemini_client._agy_acp_session_meta(caps_supported, backstage_parent_id=99) is None
 
 
 def test_agy_special_roles_keep_original_prompt():
@@ -120,10 +218,16 @@ def test_agy_special_roles_keep_original_prompt():
     assert gemini_client._prepare_agy_prompt(
         "edit cards", backstage_parent_id=99
     ) == "edit cards"
-    pass
     assert gemini_client._prepare_agy_prompt(
-        "resume task", is_first_turn=False
-    ) == "resume task"
+        "audit topic", nrol_operator=True
+    ) == "audit topic"
+    assert gemini_client._prepare_agy_prompt(
+        "prepare context", preparation=True
+    ) == "prepare context"
+    resumed = gemini_client._prepare_agy_prompt("resume task", is_first_turn=False)
+    assert "<loom_agent_contract" not in resumed
+    assert '<loom_turn_rules provider="agy">' in resumed
+    assert resumed.endswith("\n\nresume task")
 
 
 def test_goose_ordinary_prompt_gets_loom_host_safety_contract():
@@ -145,8 +249,12 @@ def test_goose_ordinary_prompt_gets_loom_host_safety_contract():
 
 def test_dedicated_roles_identify_loom_and_forbid_host_restart():
     repo = Path(__file__).resolve().parent.parent
-    backstage = (repo / 'docs/agents/backstage.md').read_text(encoding="utf-8")
-    for role_prompt in (backstage,):
+    role_prompts = [(repo / "docs/agents/backstage.md").read_text(encoding="utf-8")]
+    operator_path = repo / "extensions" / "nrol-ao" / "nrol_ao" / "OPERATOR.md"
+    if operator_path.is_file():
+        role_prompts.append(operator_path.read_text(encoding="utf-8"))
+
+    for role_prompt in role_prompts:
         assert "active Loom instance" in role_prompt
         assert "restart" in role_prompt
         assert "human operator" in role_prompt
@@ -156,7 +264,18 @@ def test_existing_operator_file_landing_still_uses_dedicated_role(tmp_path, monk
     from exo.providers import codex_client
     from exo.extensions.managed_extensions import ExtensionRegistry
 
-    operator_md = "# Fixture operator\nUse only the approved fixture MCP.\n"
+    operator_path = (
+        codex_client.ROOT / "extensions" / "nrol-ao" / "nrol_ao" / "OPERATOR.md"
+    )
+    operator_md = (
+        operator_path.read_text(encoding="utf-8")
+        if operator_path.is_file()
+        else (
+            "# Operator Role\n\n"
+            "You are running inside the active Loom instance.\n"
+            "Never restart the host; leave restarts to the human operator.\n"
+        )
+    )
     monkeypatch.setattr(ExtensionRegistry, 'operator_profiles', lambda self, provider=None: [{}])
     monkeypatch.setattr(ExtensionRegistry, 'operator_instructions', lambda self, provider: operator_md)
     codex_client._ensure_operator_instructions(tmp_path)
@@ -217,8 +336,49 @@ def test_claude_session_injects_model_identity():
 def test_claude_special_roles_skip_model_identity():
     from exo.providers import claude_client
 
-    pass
+    # nrol_operator and backstage use dedicated prompts, not the contract
+    assert claude_client._loom_append_system_prompt(
+        "Op", nrol_operator=True, cc_model="umans-glm-5.2"
+    ) == "Op"
     assert claude_client._loom_append_system_prompt(
         None, backstage_parent_id=5, cc_model="umans-glm-5.2"
     ) is None
+
+
+def test_swarm_man_page_uses_live_pareto_and_avoids_hardcoded_model_versions():
+    from exo.mcp import mcp_loom_agents
+
+    text = mcp_loom_agents.loom_man("swarm")
+    low = text.lower()
+
+    assert 'swarm(action="models")' in text
+    assert "tier_recommendations" in text
+    assert "never pick a model from memory" in low
+    assert "unranked" in low
+    assert "cross-family" in low
+    assert "claude-fable-*" in text
+    assert "*carbon*" in text
+
+    forbidden_stale_slugs = (
+        "gpt-5.4",
+        "gemini-3.1",
+        "gpt-6-astra",
+        "gpt-6.2-astra",
+        "gpt-6.2-sol",
+        "gpt-6.1-sol",
+        "gpt-6.1-terra",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "gemini-4-argon",
+        "gemini-4-hydrogen",
+        "gemini-4-carbon",
+        "3.8-flash",
+        "deepseek-v4.1",
+        "glm-5.3",
+    )
+    for slug in forbidden_stale_slugs:
+        assert slug not in low, f"Stale model slug leaked into swarm.md: {slug}"
 

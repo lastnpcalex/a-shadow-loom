@@ -69,10 +69,10 @@ def restore_child_processes(monkeypatch, tmp_path):
         raise ConnectionError("isolated lifecycle test instance has no listener")
 
     admin_server._child_procs.clear()
-    admin_server._instance_lifecycle_locks.clear()
-    admin_server._admin_restart_requested = False
-    monkeypatch.setattr(admin_server, '_admin_restart_helper', None)
-    monkeypatch.setattr(admin_server, '_admin_restart_requested_at', None)
+    admin_server._process_service._instance_lifecycle_locks.clear()
+    admin_server._process_service._admin_restart_requested = False
+    monkeypatch.setattr(admin_server._process_service, '_admin_restart_helper', None)
+    monkeypatch.setattr(admin_server._process_service, '_admin_restart_requested_at', None)
     admin_server.INSTANCES[_TEST_INSTANCE] = {
         "port": _TEST_PORT,
         "label": "Isolated lifecycle test",
@@ -87,8 +87,8 @@ def restore_child_processes(monkeypatch, tmp_path):
         admin_server.INSTANCES.pop(_TEST_INSTANCE, None)
         admin_server._child_procs.clear()
         admin_server._child_procs.update(original)
-        admin_server._instance_lifecycle_locks.clear()
-        admin_server._admin_restart_requested = False
+        admin_server._process_service._instance_lifecycle_locks.clear()
+        admin_server._process_service._admin_restart_requested = False
 
 
 def _discovery(*identities, errors=()):
@@ -100,8 +100,8 @@ def _discovery(*identities, errors=()):
 def test_pytest_cannot_target_live_main_instance(monkeypatch):
     monkeypatch.setenv("PYTEST_CURRENT_TEST", "lifecycle safety tripwire")
     with pytest.raises(RuntimeError, match="isolated test instance"):
-        admin_server._assert_safe_lifecycle_target("main")
-    admin_server._assert_safe_lifecycle_target(_TEST_INSTANCE)
+        admin_server._process_service._assert_safe_lifecycle_target("main")
+    admin_server._process_service._assert_safe_lifecycle_target(_TEST_INSTANCE)
 
 
 @pytest.mark.asyncio
@@ -110,7 +110,7 @@ async def test_pytest_cannot_invoke_live_admin_restart(monkeypatch):
     popen = Mock()
     monkeypatch.setattr(admin_server.subprocess, "Popen", popen)
 
-    response = await admin_server.admin_restart()
+    response = await admin_server._process_service.admin_restart()
 
     assert response.status_code == 409
     assert "pytest" in json.loads(response.body)["error"]
@@ -121,11 +121,11 @@ def test_admin_restart_helper_waits_for_exact_pid_before_spawn(monkeypatch, tmp_
     identity = (5151, 123.5)
     waits = Mock(return_value=True)
     popen = Mock(return_value=SimpleNamespace(pid=5252))
-    monkeypatch.setattr(admin_server, "_wait_for_identity_exit_blocking", waits)
-    monkeypatch.setattr(admin_server, "_admin_port_is_free", Mock(return_value=True))
+    monkeypatch.setattr(admin_server._process_service, "_wait_for_identity_exit_blocking", waits)
+    monkeypatch.setattr(admin_server._process_service, "_admin_port_is_free", Mock(return_value=True))
     monkeypatch.setattr(admin_server.subprocess, "Popen", popen)
 
-    result = admin_server._run_admin_restart_helper(
+    result = admin_server._process_service._run_admin_restart_helper(
         identity,
         port=65428,
         admin_script=tmp_path / "admin_server.py",
@@ -135,7 +135,7 @@ def test_admin_restart_helper_waits_for_exact_pid_before_spawn(monkeypatch, tmp_
 
     assert result == 0
     waits.assert_called_once_with(
-        identity, admin_server._ADMIN_SELF_GRACEFUL_EXIT_TIMEOUT
+        identity, admin_server._process_service._ADMIN_SELF_GRACEFUL_EXIT_TIMEOUT
     )
     command = popen.call_args.args[0]
     assert command == [sys.executable, str(tmp_path / "admin_server.py")]
@@ -166,11 +166,11 @@ def test_admin_restart_helper_real_pid_handoff(monkeypatch, tmp_path):
         return replacement
 
     monkeypatch.setattr(admin_server.subprocess, 'Popen', capture_replacement)
-    monkeypatch.setattr(admin_server, "_ADMIN_SELF_GRACEFUL_EXIT_TIMEOUT", 3)
-    monkeypatch.setattr(admin_server, "_ADMIN_SELF_FORCE_EXIT_TIMEOUT", 1)
+    monkeypatch.setattr(admin_server._process_service, "_ADMIN_SELF_GRACEFUL_EXIT_TIMEOUT", 3)
+    monkeypatch.setattr(admin_server._process_service, "_ADMIN_SELF_FORCE_EXIT_TIMEOUT", 1)
     started_at = time.monotonic()
     try:
-        result = admin_server._run_admin_restart_helper(
+        result = admin_server._process_service._run_admin_restart_helper(
             identity,
             port=65425,
             admin_script=replacement_script,
@@ -199,11 +199,11 @@ def test_admin_restart_helper_refuses_while_exact_pid_survives(
     waits = Mock(side_effect=[False, False])
     terminate = Mock()
     popen = Mock()
-    monkeypatch.setattr(admin_server, "_wait_for_identity_exit_blocking", waits)
-    monkeypatch.setattr(admin_server, "_terminate_exact_process", terminate)
+    monkeypatch.setattr(admin_server._process_service, "_wait_for_identity_exit_blocking", waits)
+    monkeypatch.setattr(admin_server._process_service, "_terminate_exact_process", terminate)
     monkeypatch.setattr(admin_server.subprocess, "Popen", popen)
 
-    result = admin_server._run_admin_restart_helper(
+    result = admin_server._process_service._run_admin_restart_helper(
         identity,
         port=65427,
         admin_script=tmp_path / "admin_server.py",
@@ -218,14 +218,14 @@ def test_admin_restart_helper_refuses_while_exact_pid_survives(
 
 def test_admin_restart_helper_refuses_occupied_port(monkeypatch, tmp_path):
     monkeypatch.setattr(
-        admin_server, "_wait_for_identity_exit_blocking", Mock(return_value=True)
+        admin_server._process_service, "_wait_for_identity_exit_blocking", Mock(return_value=True)
     )
-    monkeypatch.setattr(admin_server, "_ADMIN_SELF_FORCE_EXIT_TIMEOUT", 0)
-    monkeypatch.setattr(admin_server, "_admin_port_is_free", Mock(return_value=False))
+    monkeypatch.setattr(admin_server._process_service, "_ADMIN_SELF_FORCE_EXIT_TIMEOUT", 0)
+    monkeypatch.setattr(admin_server._process_service, "_admin_port_is_free", Mock(return_value=False))
     popen = Mock()
     monkeypatch.setattr(admin_server.subprocess, "Popen", popen)
 
-    result = admin_server._run_admin_restart_helper(
+    result = admin_server._process_service._run_admin_restart_helper(
         (5454, 789.5),
         port=65426,
         admin_script=tmp_path / "admin_server.py",
@@ -241,7 +241,7 @@ def test_admin_restart_helper_refuses_occupied_port(monkeypatch, tmp_path):
 async def test_admin_restart_route_spawns_exact_pid_helper(monkeypatch):
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.setattr(
-        admin_server,
+        admin_server._process_service,
         "_process_identity",
         Mock(return_value=(5555, 1000.25)),
     )
@@ -256,15 +256,18 @@ async def test_admin_restart_route_spawns_exact_pid_helper(monkeypatch):
         coroutine.close()
         return SimpleNamespace()
 
-    monkeypatch.setattr(admin_server.asyncio, "create_task", capture_task)
-
-    response = await admin_server.admin_restart()
+    # asyncio is a shared module. Restore task creation before the shared DB
+    # fixture drains named background tasks during teardown.
+    with monkeypatch.context() as scheduling:
+        scheduling.setattr(admin_server.asyncio, "create_task", capture_task)
+        response = await admin_server._process_service.admin_restart()
     payload = json.loads(response.body)
 
     assert response.status_code == 200
     assert payload["old_pid"] == 5555
     assert payload["helper_pid"] == 5656
     command = popen.call_args.args[0]
+    assert command[1] == str((admin_server._process_service.root / 'admin_server.py').resolve())
     assert command[2:] == [
         "--restart-admin-after-pid",
         "5555",
@@ -272,6 +275,26 @@ async def test_admin_restart_route_spawns_exact_pid_helper(monkeypatch):
         str(admin_server.ADMIN_PORT),
     ]
     assert scheduled
+
+
+async def test_failed_instance_spawn_closes_parent_log(monkeypatch, tmp_path):
+    service = admin_server._process_service
+    monkeypatch.setattr(service, 'root', tmp_path)
+    monkeypatch.setattr(service, '_collect_instance_processes', lambda _: _discovery())
+    calls = []
+    def spawn(*args, **kwargs):
+        calls.append(kwargs)
+        raise OSError('fixture spawn failure')
+    socket = Mock()
+    socket.__enter__ = Mock(return_value=SimpleNamespace(connect_ex=lambda _: 1))
+    socket.__exit__ = Mock(return_value=False)
+    with monkeypatch.context() as launch:
+        launch.setattr(admin_server.socket, 'socket', Mock(return_value=socket))
+        launch.setattr(admin_server.subprocess, 'Popen', spawn)
+        with pytest.raises(OSError, match='fixture spawn failure'):
+            await service.action_start(_TEST_INSTANCE)
+    assert calls[0]['stdout'].closed
+    assert _TEST_INSTANCE not in admin_server._child_procs
 
 
 def test_admin_dashboard_waits_for_replacement_pid():
@@ -284,11 +307,11 @@ def test_admin_dashboard_waits_for_replacement_pid():
 
 async def test_admin_repeat_restart_retains_identity_without_respawning(monkeypatch):
     monkeypatch.delenv('PYTEST_CURRENT_TEST', raising=False)
-    monkeypatch.setattr(admin_server, '_admin_restart_requested', True)
-    monkeypatch.setattr(admin_server, '_admin_restart_helper', SimpleNamespace(pid=5656, poll=lambda: None))
+    monkeypatch.setattr(admin_server._process_service, '_admin_restart_requested', True)
+    monkeypatch.setattr(admin_server._process_service, '_admin_restart_helper', SimpleNamespace(pid=5656, poll=lambda: None))
     popen = Mock()
     monkeypatch.setattr(admin_server.subprocess, 'Popen', popen)
-    response = await admin_server.admin_restart()
+    response = await admin_server._process_service.admin_restart()
     data = json.loads(response.body)
     assert response.status_code == 202
     assert data['old_pid'] == admin_server.os.getpid()
@@ -300,39 +323,39 @@ async def test_admin_repeat_restart_retains_identity_without_respawning(monkeypa
 @pytest.mark.parametrize('exit_code', [0, 2])
 async def test_explicit_admin_retry_after_helper_exit_is_not_latched(monkeypatch, exit_code):
     monkeypatch.delenv('PYTEST_CURRENT_TEST', raising=False)
-    monkeypatch.setattr(admin_server, '_admin_restart_requested', True)
-    monkeypatch.setattr(admin_server, '_admin_restart_helper', SimpleNamespace(pid=5656, poll=lambda: exit_code))
-    monkeypatch.setattr(admin_server, '_process_identity', Mock(return_value=(5555, 1000.25)))
+    monkeypatch.setattr(admin_server._process_service, '_admin_restart_requested', True)
+    monkeypatch.setattr(admin_server._process_service, '_admin_restart_helper', SimpleNamespace(pid=5656, poll=lambda: exit_code))
+    monkeypatch.setattr(admin_server._process_service, '_process_identity', Mock(return_value=(5555, 1000.25)))
     monkeypatch.setattr('builtins.open', mock_open())
     # Deliberately fail the mocked launch: no OS process or exit task is ever created.
     popen = Mock(side_effect=OSError('fixture launch failure'))
     monkeypatch.setattr(admin_server.subprocess, 'Popen', popen)
-    response = await admin_server.admin_restart()
+    response = await admin_server._process_service.admin_restart()
     assert response.status_code == 500
     assert 'fixture launch failure' in json.loads(response.body)['error']
     popen.assert_called_once()
-    assert not admin_server._admin_restart_requested
+    assert not admin_server._process_service._admin_restart_requested
 
 
 async def test_admin_restart_log_failure_is_structured_and_does_not_launch(monkeypatch):
     monkeypatch.delenv('PYTEST_CURRENT_TEST', raising=False)
-    monkeypatch.setattr(admin_server, '_process_identity', Mock(return_value=(5555, 1000.25)))
+    monkeypatch.setattr(admin_server._process_service, '_process_identity', Mock(return_value=(5555, 1000.25)))
     monkeypatch.setattr('builtins.open', Mock(side_effect=PermissionError('fixture log unavailable')))
     popen = Mock()
     monkeypatch.setattr(admin_server.subprocess, 'Popen', popen)
-    response = await admin_server.admin_restart()
+    response = await admin_server._process_service.admin_restart()
     data = json.loads(response.body)
     assert response.status_code == 500
     assert 'Could not open admin restart log' in data['error']
     assert data['old_pid'] == 5555
-    assert not admin_server._admin_restart_requested
+    assert not admin_server._process_service._admin_restart_requested
     popen.assert_not_called()
 
 
 async def test_admin_status_reports_exited_restart_helper(monkeypatch):
-    monkeypatch.setattr(admin_server, 'check_instance', AsyncMock(return_value={'status': 'offline'}))
-    monkeypatch.setattr(admin_server, '_admin_restart_requested', True)
-    monkeypatch.setattr(admin_server, '_admin_restart_helper', SimpleNamespace(pid=5656, poll=lambda: 2))
+    monkeypatch.setattr(admin_server._process_service, 'check_instance', AsyncMock(return_value={'status': 'offline'}))
+    monkeypatch.setattr(admin_server._process_service, '_admin_restart_requested', True)
+    monkeypatch.setattr(admin_server._process_service, '_admin_restart_helper', SimpleNamespace(pid=5656, poll=lambda: 2))
     response = await admin_server.api_status()
     assert json.loads(response.body)['admin_restart'] == {
         'requested': True, 'requested_at': None, 'helper_pid': 5656, 'helper_exit_code': 2}
@@ -341,7 +364,7 @@ async def test_admin_status_reports_exited_restart_helper(monkeypatch):
 @pytest.mark.asyncio
 async def test_admin_status_exposes_serving_pid(monkeypatch):
     monkeypatch.setattr(
-        admin_server,
+        admin_server._process_service,
         "check_instance",
         AsyncMock(return_value={"status": "offline"}),
     )
@@ -357,7 +380,7 @@ async def test_restart_keeps_old_pid_until_actual_exit(monkeypatch):
     identity = (4242, 123.0)
     admin_server._child_procs[_TEST_INSTANCE] = SimpleNamespace(pid=identity[0])
     monkeypatch.setattr(
-        admin_server, "_collect_instance_processes", lambda _name: _discovery(identity)
+        admin_server._process_service, "_collect_instance_processes", lambda _name: _discovery(identity)
     )
     monkeypatch.setattr(admin_server, "_get_instance", AsyncMock(return_value=object()))
     monkeypatch.setattr(admin_server, "_post_instance", AsyncMock(return_value=object()))
@@ -372,16 +395,16 @@ async def test_restart_keeps_old_pid_until_actual_exit(monkeypatch):
         return [identity] if waits == 1 else []
 
     forced = Mock()
-    monkeypatch.setattr(admin_server, "_wait_for_instance_exit", wait_for_exit)
-    monkeypatch.setattr(admin_server, "_force_terminate_process_trees", forced)
+    monkeypatch.setattr(admin_server._process_service, "_wait_for_instance_exit", wait_for_exit)
+    monkeypatch.setattr(admin_server._process_service, "_force_terminate_process_trees", forced)
 
     async def start_after_exit(name):
         assert name == _TEST_INSTANCE
         assert _TEST_INSTANCE not in admin_server._child_procs
         return JSONResponse({"status": "replacement started"})
 
-    monkeypatch.setattr(admin_server, "_start_instance_locked", start_after_exit)
-    response = await admin_server.action_restart(_TEST_INSTANCE)
+    monkeypatch.setattr(admin_server._process_service, "_start_instance_locked", start_after_exit)
+    response = await admin_server._process_service.action_restart(_TEST_INSTANCE)
 
     assert response.status_code == 200
     assert json.loads(response.body)["status"] == "replacement started"
@@ -393,20 +416,20 @@ async def test_restart_refuses_replacement_while_old_pid_survives(monkeypatch):
     identity = (4343, 456.0)
     admin_server._child_procs[_TEST_INSTANCE] = SimpleNamespace(pid=identity[0])
     monkeypatch.setattr(
-        admin_server, "_collect_instance_processes", lambda _name: _discovery(identity)
+        admin_server._process_service, "_collect_instance_processes", lambda _name: _discovery(identity)
     )
     monkeypatch.setattr(admin_server, "_get_instance", AsyncMock(return_value=object()))
     monkeypatch.setattr(admin_server, "_post_instance", AsyncMock(return_value=object()))
     monkeypatch.setattr(
-        admin_server,
+        admin_server._process_service,
         "_wait_for_instance_exit",
         AsyncMock(return_value=[identity]),
     )
-    monkeypatch.setattr(admin_server, "_force_terminate_process_trees", Mock())
+    monkeypatch.setattr(admin_server._process_service, "_force_terminate_process_trees", Mock())
     start = AsyncMock()
-    monkeypatch.setattr(admin_server, "_start_instance_locked", start)
+    monkeypatch.setattr(admin_server._process_service, "_start_instance_locked", start)
 
-    response = await admin_server.action_restart(_TEST_INSTANCE)
+    response = await admin_server._process_service.action_restart(_TEST_INSTANCE)
     payload = json.loads(response.body)
 
     assert response.status_code == 409
@@ -420,12 +443,12 @@ async def test_restart_refuses_replacement_while_old_pid_survives(monkeypatch):
 async def test_start_refuses_listenerless_database_owner(monkeypatch):
     identity = (4444, 789.0)
     monkeypatch.setattr(
-        admin_server, "_collect_instance_processes", lambda _name: _discovery(identity)
+        admin_server._process_service, "_collect_instance_processes", lambda _name: _discovery(identity)
     )
     popen = Mock()
     monkeypatch.setattr(admin_server.subprocess, "Popen", popen)
 
-    response = await admin_server.action_start(_TEST_INSTANCE)
+    response = await admin_server._process_service.action_start(_TEST_INSTANCE)
     payload = json.loads(response.body)
 
     assert response.status_code == 409
@@ -452,10 +475,10 @@ async def test_offline_probe_retains_live_managed_pid(monkeypatch):
     admin_server._child_procs[_TEST_INSTANCE] = SimpleNamespace(pid=4545)
     monkeypatch.setattr(admin_server.httpx, "AsyncClient", FailingClient)
     monkeypatch.setattr(
-        admin_server, "_process_identity", lambda pid, **_kwargs: (pid, 100.0)
+        admin_server._process_service, "_process_identity", lambda pid, **_kwargs: (pid, 100.0)
     )
 
-    status = await admin_server.check_instance(
+    status = await admin_server._process_service.check_instance(
         _TEST_INSTANCE, admin_server.INSTANCES[_TEST_INSTANCE]
     )
 
@@ -479,8 +502,8 @@ async def test_listenerless_tracked_process_is_reaped_before_stop_succeeds(monke
         creationflags=flags,
     )
     admin_server._child_procs[name] = proc
-    monkeypatch.setattr(admin_server, "_INSTANCE_GRACEFUL_EXIT_TIMEOUT", 0.05)
-    monkeypatch.setattr(admin_server, "_INSTANCE_FORCE_EXIT_TIMEOUT", 3.0)
+    monkeypatch.setattr(admin_server._process_service, "_INSTANCE_GRACEFUL_EXIT_TIMEOUT", 0.05)
+    monkeypatch.setattr(admin_server._process_service, "_INSTANCE_FORCE_EXIT_TIMEOUT", 3.0)
     monkeypatch.setattr(
         admin_server,
         "_get_instance",
@@ -492,7 +515,7 @@ async def test_listenerless_tracked_process_is_reaped_before_stop_succeeds(monke
         AsyncMock(side_effect=ConnectionError("no listener")),
     )
     try:
-        stopped = await admin_server._stop_instance_and_verify(name)
+        stopped = await admin_server._process_service._stop_instance_and_verify(name)
         assert stopped["pids"] == [proc.pid]
         assert stopped["forced"] is True
         assert proc.wait(timeout=3) is not None
@@ -525,12 +548,12 @@ async def test_concurrent_restarts_are_serialized_per_instance(monkeypatch):
         active_actions -= 1
         return JSONResponse({"status": "started"})
 
-    monkeypatch.setattr(admin_server, "_stop_instance_and_verify", stop)
-    monkeypatch.setattr(admin_server, "_start_instance_locked", start)
+    monkeypatch.setattr(admin_server._process_service, "_stop_instance_and_verify", stop)
+    monkeypatch.setattr(admin_server._process_service, "_start_instance_locked", start)
 
     first, second = await asyncio.gather(
-        admin_server.action_restart(_TEST_INSTANCE),
-        admin_server.action_restart(_TEST_INSTANCE),
+        admin_server._process_service.action_restart(_TEST_INSTANCE),
+        admin_server._process_service.action_restart(_TEST_INSTANCE),
     )
 
     assert first.status_code == second.status_code == 200
@@ -544,7 +567,7 @@ async def test_old_stop_cannot_discard_newer_process_handle(monkeypatch):
     identity = (4646, 100.0)
     admin_server._child_procs[_TEST_INSTANCE] = old_handle
     monkeypatch.setattr(
-        admin_server, "_collect_instance_processes", lambda _name: _discovery(identity)
+        admin_server._process_service, "_collect_instance_processes", lambda _name: _discovery(identity)
     )
     monkeypatch.setattr(
         admin_server, "_get_instance", AsyncMock(side_effect=ConnectionError())
@@ -554,9 +577,9 @@ async def test_old_stop_cannot_discard_newer_process_handle(monkeypatch):
         admin_server._child_procs[_TEST_INSTANCE] = new_handle
         return []
 
-    monkeypatch.setattr(admin_server, "_wait_for_instance_exit", wait_for_exit)
+    monkeypatch.setattr(admin_server._process_service, "_wait_for_instance_exit", wait_for_exit)
 
-    await admin_server._stop_instance_and_verify(_TEST_INSTANCE)
+    await admin_server._process_service._stop_instance_and_verify(_TEST_INSTANCE)
 
     assert admin_server._child_procs[_TEST_INSTANCE] is new_handle
 
@@ -583,12 +606,12 @@ def test_listener_enumeration_failure_does_not_skip_database_owner_scan(
     )
     monkeypatch.setattr(psutil, "process_iter", lambda _attrs: [fake_proc])
     monkeypatch.setattr(
-        admin_server,
+        admin_server._process_service,
         "_process_identity",
         lambda pid, **_kwargs: (int(pid), 200.0) if pid is not None else None,
     )
     try:
-        result = admin_server._collect_instance_processes(name)
+        result = admin_server._process_service._collect_instance_processes(name)
     finally:
         admin_server.INSTANCES.pop(name, None)
 
@@ -629,8 +652,8 @@ async def test_listenerless_sqlite_owner_is_reaped_before_write_and_restart(
         "db": str(db_path),
     }
     admin_server._child_procs[name] = proc
-    monkeypatch.setattr(admin_server, "_INSTANCE_GRACEFUL_EXIT_TIMEOUT", 0.05)
-    monkeypatch.setattr(admin_server, "_INSTANCE_FORCE_EXIT_TIMEOUT", 3.0)
+    monkeypatch.setattr(admin_server._process_service, "_INSTANCE_GRACEFUL_EXIT_TIMEOUT", 0.05)
+    monkeypatch.setattr(admin_server._process_service, "_INSTANCE_FORCE_EXIT_TIMEOUT", 3.0)
     monkeypatch.setattr(
         admin_server,
         "_get_instance",
@@ -646,7 +669,7 @@ async def test_listenerless_sqlite_owner_is_reaped_before_write_and_restart(
             with closing(sqlite3.connect(db_path, timeout=0.05)) as connection:
                 connection.execute("INSERT INTO probe VALUES ('before reap')")
 
-        result = await admin_server._stop_instance_and_verify(name)
+        result = await admin_server._process_service._stop_instance_and_verify(name)
 
         assert result["forced"] is True
         assert proc.wait(timeout=3) is not None

@@ -19,6 +19,9 @@ import urllib.request
 from pathlib import Path
 
 from exo.workspace.loom_agent_prompt import loom_agent_contract_block, merge_system_prompts
+from exo.providers.workspace_mcp import workspace_mcp_config
+from exo.providers.codex_capabilities import workspace_reader_inventory
+from exo.runtime.generation_timing import mark_current
 
 log = logging.getLogger(__name__)
 
@@ -247,12 +250,14 @@ def _thread_mcp_servers(
     workspace_root: str | None = None,
     backstage_parent_id: int | None = None,
     operator_provider: str = "codex",
+    permission_scope: str | None = None,
 ) -> dict:
     """Return Loom's thread-scoped MCP surface for Codex.
 
     Operator threads receive only operator-scoped extension MCPs plus
     web-tools. Ordinary threads receive ordinary-scoped extensions plus the
-    Loom child-run control surface.
+    Loom child-run control surface. Ordinary children also receive the
+    permission-gated workspace fallback, including a structured text reader.
     """
     if not nrol_operator:
         control = _agent_control_mcp_config(
@@ -269,6 +274,18 @@ def _thread_mcp_servers(
         )
         if control:
             servers["loom-agent-control"] = control
+        if not backstage_parent_id and agent_run_id and not str(agent_run_id).startswith("gen:"):
+            scope = permission_scope
+            if not scope:
+                scope = f"agent:{agent_run_id}"
+            workspace = workspace_mcp_config(
+                conv_id, server_port, workspace_root=workspace_root,
+                permission_scope=scope,
+                agent_run_id=agent_run_id,
+                parent_run_id=parent_run_id, client_instance_id=client_instance_id,
+            )
+            if workspace:
+                servers["loom-workspace"] = workspace
         return servers
 
     servers = _extension_mcp_configs(conv_id, server_port, scope="operator", workspace_root=workspace_root,
@@ -725,6 +742,8 @@ async def discover_codex_models(force: bool = False) -> list[dict]:
     """Query `codex app-server` via JSON-RPC `model/list` or read cached models.
 
     Returns dropdown model rows: [{"value": "codex-...", "label": "Codex (...)"}].
+    With force=True, return only live evidence. The catalog owner decides
+    whether a failed live refresh may use the saved list and labels it cached.
     """
     import time
     cache_path = codex_models_cache_path()
@@ -816,7 +835,7 @@ async def discover_codex_models(force: bool = False) -> list[dict]:
             except Exception:
                 pass
 
-    if cache_path.exists():
+    if not force and cache_path.exists():
         try:
             data = json.loads(cache_path.read_text(encoding="utf-8"))
             return _parse_codex_models_json(data)
@@ -987,8 +1006,14 @@ def _compact_json(value, limit: int = 4000) -> str:
     return text[:limit] + f"...[truncated {len(text) - limit} chars]"
 
 
-def _app_user_input(prompt: str) -> list[dict]:
-    return [{"type": "text", "text": prompt}]
+# Image formats the OpenAI image input accepts; other attachments stay file pointers.
+NATIVE_IMAGE_EXTS = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp"})
+
+
+def _app_user_input(prompt: str, image_paths: list[str] | None = None) -> list[dict]:
+    items = [{"type": "text", "text": prompt}]
+    items.extend({"type": "localImage", "path": path} for path in image_paths or [])
+    return items
 
 
 def _app_sandbox_policy(cwd: str, nrol_operator: bool = False) -> dict:
@@ -1481,7 +1506,8 @@ async def run_codex(prompt: str, cwd: str, conv_id: int = 0, server_port: int = 
                     codex_goal: dict | None = None,
                     permission_scope: str = "",
                     agent_run_id: str | None = None,
-                    preparation: bool = False):
+                    preparation: bool = False,
+                    image_paths: list[str] | None = None):
     """Launch Codex app-server and yield Loom-compatible stream events.
 
     preparation=True requests a tool-free transport: read-only sandbox,
@@ -1530,6 +1556,7 @@ async def run_codex(prompt: str, cwd: str, conv_id: int = 0, server_port: int = 
             client_instance_id=getattr(task, "_client_instance_id", None),
             workspace_root=cwd,
             backstage_parent_id=backstage_parent_id,
+            permission_scope=permission_scope,
         )
     mcp_args = [
         arg
@@ -1796,6 +1823,7 @@ async def run_codex(prompt: str, cwd: str, conv_id: int = 0, server_port: int = 
         last_usage_input_tokens = 0
         last_usage_output_tokens = None
         started_tool_ids: set[str] = set()
+        completed_compactions: set[tuple] = set()
         diff_tool_ids: set[str] = set()
         unknown_event_types: set[str] = set()
         unknown_item_types: set[str] = set()
@@ -1817,6 +1845,7 @@ async def run_codex(prompt: str, cwd: str, conv_id: int = 0, server_port: int = 
                 init_result = init.get("result") or {}
                 app_server_user_agent = str(init_result.get("userAgent") or "").strip()
                 await _send({"method": "initialized"})
+                mark_current("native_initialized")
 
                 configured_instructions = None
                 config_read = {}
@@ -1853,6 +1882,7 @@ async def run_codex(prompt: str, cwd: str, conv_id: int = 0, server_port: int = 
                     )
                 else:
                     admitted_prompt = prompt
+                mark_current("context_admitted")
 
                 method, thread_params = _codex_thread_request(
                     cwd,
@@ -1919,6 +1949,22 @@ async def run_codex(prompt: str, cwd: str, conv_id: int = 0, server_port: int = 
                         "error": message,
                     }
                     return
+                # Ready means the attested thread can accept a turn.
+                mark_current("native_session_ready")
+                if (mcp_servers_cfg.get("loom-workspace") or {}).get("required"):
+                    inventory = await workspace_reader_inventory(_request, session_id, list(mcp_servers_cfg))
+                    yield inventory
+                    if inventory["status"] != "advertised":
+                        await _cleanup()
+                        yield {
+                            "type": "result", "is_error": True,
+                            "terminal_confirmed": False, "error_code": "required_tool_unavailable",
+                            "result_text": "", "session_id": session_id,
+                            "error": "Required Loom workspace reader unavailable (" + inventory["reason"]
+                                     + "); no task was submitted. Check the child tool configuration before resuming.",
+                        }
+                        return
+                    mark_current("required_tools_checked")
                 operator_mcps = sorted(n for n in mcp_servers_cfg if n != "web-tools") if nrol_operator else []
                 if operator_mcps:
                     yield {
@@ -1954,7 +2000,7 @@ async def run_codex(prompt: str, cwd: str, conv_id: int = 0, server_port: int = 
                     "turn/start",
                     {
                         "threadId": session_id,
-                        "input": _app_user_input(admitted_prompt),
+                        "input": _app_user_input(admitted_prompt, image_paths),
                         "cwd": cwd,
                         "model": codex_model,
                         "approvalPolicy": approval_policy,
@@ -1972,6 +2018,7 @@ async def run_codex(prompt: str, cwd: str, conv_id: int = 0, server_port: int = 
                         "resume_failed": bool(resume_session_id),
                     }
                     return
+                mark_current("turn_submitted")
                 turn_result = turn_start.get("result") or {}
                 turn = turn_result.get("turn") or {}
                 active_turn_id = str(
@@ -2192,7 +2239,13 @@ async def run_codex(prompt: str, cwd: str, conv_id: int = 0, server_port: int = 
                     content = _codex_item_text(item)
 
                     if item_type == "contextCompaction":
-                        yield {"type": "status", "text": "Codex native context compactified."}
+                        # Completion is the durable boundary; started alone is
+                        # insufficient evidence that compaction succeeded.
+                        key = (session_id, active_turn_id, item_id)
+                        if key not in completed_compactions:
+                            completed_compactions.add(key)
+                            yield {"type": "compact_boundary", "harness": "codex",
+                                   "session_id": session_id, "item_id": item_id}
                     elif item_type in ("reasoning", "reasoningSummary", "reasoning_summary", "summary") and content:
                         chunk_size = 128
                         for i in range(0, len(content), chunk_size):
@@ -2417,6 +2470,7 @@ async def cancel_codex(proc):
                     ['taskkill', '/F', '/T', '/PID', str(proc.pid)],
                     capture_output=True,
                     timeout=5,
+                    creationflags=0x08000000,
                 )
                 if result.returncode != 0 and proc.returncode is None:
                     proc.kill()

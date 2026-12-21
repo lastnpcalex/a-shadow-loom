@@ -192,8 +192,10 @@ def unwrap_goose(selector):
 # ── User-managed OpenRouter model overrides ─────────────────────────────
 # model_overrides.json lives next to model_catalog.json and is gitignored.
 # Entries may add new OpenRouter models or replace catalog entries by id.
-# Only backend:"openrouter" overrides are accepted, so the tab cannot
-# accidentally break native Anthropic/Codex/Gemini/Umans routes.
+# "hidden" lists shipped OpenRouter ids the user removed; the catalog merge
+# skips them until a save stops listing them. Only backend:"openrouter"
+# overrides are accepted, so the tab cannot accidentally break native
+# Anthropic/Codex/Gemini/Umans routes.
 
 OVERRIDES_FILENAME = "model_overrides.json"
 
@@ -206,19 +208,38 @@ def _overrides_path():
     return (ROOT / OVERRIDES_FILENAME)
 
 
-def load_overrides():
-    """Read the gitignored override file; missing file means no overrides."""
+def _overrides_document():
+    """Parsed model_overrides.json, or None when the file is absent."""
     path = _overrides_path()
     if not path.exists():
-        return []
+        return None
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
     except Exception as e:
         raise ValueError(f"model_overrides.json is not valid JSON: {e}")
-    models = data.get("models") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise ValueError("model_overrides.json must contain a 'models' list of objects")
+    return data
+
+
+def load_overrides():
+    """Read the gitignored override file; missing file means no overrides."""
+    data = _overrides_document()
+    if data is None:
+        return []
+    models = data.get("models")
     if not isinstance(models, list) or any(not isinstance(m, dict) for m in models):
         raise ValueError("model_overrides.json must contain a 'models' list of objects")
     return models
+
+
+def load_hidden():
+    """Shipped OpenRouter ids the user removed; a missing file or key means none."""
+    data = _overrides_document()
+    hidden = [] if data is None else data.get("hidden", [])
+    if not isinstance(hidden, list) or any(not isinstance(h, str) for h in hidden):
+        raise ValueError("model_overrides.json 'hidden' must be a list of model ids")
+    return hidden
 
 
 def _merge_overrides(catalog_data, overrides):
@@ -232,8 +253,47 @@ def _merge_overrides(catalog_data, overrides):
     return merged
 
 
-def validate_openrouter_overrides(models):
-    """Validate candidate overrides by dry-building a registry; returns cleaned list."""
+def _compose_openrouter(catalog_data, hidden, overrides):
+    """Catalog without hidden OpenRouter ids, then overrides replacing or adding by id."""
+    removed = {str(h).casefold() for h in hidden}
+    catalog = deepcopy(catalog_data)
+    catalog["models"] = [
+        m for m in catalog.get("models", [])
+        if not (m.get("backend") == "openrouter" and str(m["id"]).casefold() in removed)
+    ]
+    return _merge_overrides(catalog, overrides)
+
+
+def _shipped_openrouter_entries():
+    """Shipped OpenRouter catalog entries, before any override or removal applies."""
+    catalog = json.loads(_catalog_path().read_text(encoding="utf-8"))
+    return [deepcopy(m) for m in catalog.get("models", []) if m.get("backend") == "openrouter"]
+
+
+def shipped_openrouter_ids():
+    return {str(m["id"]).casefold() for m in _shipped_openrouter_entries()}
+
+
+def _clean_hidden(hidden, overrides):
+    """Shipped ids to remove; an id also saved as an override stays as that override."""
+    if hidden is None:
+        return []
+    if not isinstance(hidden, list) or not all(isinstance(h, str) for h in hidden):
+        raise ValueError("hidden must be a list of shipped model ids")
+    shipped = {str(m["id"]).casefold(): m["id"] for m in _shipped_openrouter_entries()}
+    overridden = {str(m["id"]).casefold() for m in overrides}
+    removed = {}
+    for raw in hidden:
+        key = raw.strip().casefold()
+        if key not in shipped:
+            raise ValueError(f"{raw!r} is not a shipped OpenRouter model, so it cannot be removed")
+        if key not in overridden:
+            removed[key] = shipped[key]
+    return sorted(removed.values(), key=str.casefold)
+
+
+def validate_openrouter_overrides(models, hidden=None):
+    """Validate candidate overrides and removals by dry-building a registry; returns cleaned overrides."""
     if not isinstance(models, list) or not all(isinstance(m, dict) for m in models):
         raise ValueError("models must be a list of model objects")
     cleaned = deepcopy(models)
@@ -242,16 +302,18 @@ def validate_openrouter_overrides(models):
             raise ValueError(
                 f"Only OpenRouter-backend models may be edited here "
                 f"(got backend {m.get('backend')!r} for id {m.get('id')!r})")
-    ModelRegistry(_merge_overrides(json.loads(_catalog_path().read_text(encoding="utf-8")), cleaned))
+    removed = _clean_hidden(hidden, cleaned)
+    ModelRegistry(_compose_openrouter(json.loads(_catalog_path().read_text(encoding="utf-8")), removed, cleaned))
     return cleaned
 
 
-def save_openrouter_overrides(models):
+def save_openrouter_overrides(models, hidden=None):
     """Validate, atomically persist, and hot-reload the registry."""
-    cleaned = validate_openrouter_overrides(models)
+    cleaned = validate_openrouter_overrides(models, hidden)
+    removed = _clean_hidden(hidden, cleaned)
     path = _overrides_path()
     tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({"version": 1, "models": cleaned}, indent=2) + "\n", encoding="utf-8")
+    tmp.write_text(json.dumps({"version": 1, "models": cleaned, "hidden": removed}, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
     reload_registry()
     return cleaned
@@ -265,12 +327,19 @@ def reload_registry():
 
 
 def _merged_catalog_data():
-    return _merge_overrides(json.loads(_catalog_path().read_text(encoding="utf-8")), load_overrides())
+    return _compose_openrouter(json.loads(_catalog_path().read_text(encoding="utf-8")), load_hidden(), load_overrides())
 
 
 def openrouter_catalog_models():
     """Full merged openrouter model definitions (id, label, context, aliases...)."""
     return [deepcopy(m) for m in REGISTRY.models if m["backend"] == "openrouter"]
+
+
+def openrouter_hidden_models():
+    """Shipped OpenRouter entries the user removed (not replaced), so the editor can restore them."""
+    removed = {h.casefold() for h in load_hidden()}
+    overridden = {str(m.get("id", "")).casefold() for m in load_overrides()}
+    return [m for m in _shipped_openrouter_entries() if str(m["id"]).casefold() in removed - overridden]
 
 
 REGISTRY = ModelRegistry(_merged_catalog_data())

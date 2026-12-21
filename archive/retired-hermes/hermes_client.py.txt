@@ -610,7 +610,7 @@ def _prepare_hermes_prompt(
     ``cwd`` is injected as a ``<loom_env>`` block so the model knows its
     working directory + the fact that the terminal is Git Bash (POSIX paths on
     Windows). Without this the model routinely emits `C:\\Users\\...` paths
-    which Git Bash mangles (`C:UsersUSERNAME...`) — costing 2-3 wasted tool calls
+    which Git Bash mangles (`C:UsersUSER...`) — costing 2-3 wasted tool calls
     per task while it learns to use `/c/Users/...`.
     """
     if not is_first_turn:
@@ -644,7 +644,7 @@ def _prepare_hermes_prompt(
         # The terminal tool runs Git Bash, so POSIX-style paths are required
         # even on Windows. Translate the cwd to its /c/... POSIX form so the
         # model doesn't have to guess and waste calls on `cd C:\Users\...`
-        # (which bash mangles to `C:UsersUSERNAME...`).
+        # (which bash mangles to `C:UsersUSER...`).
         posix_cwd = str(Path(cwd)).replace("\\", "/")
         # C:\Users\... -> /c/Users/...  (drive letter -> /<lower>/)
         if len(posix_cwd) >= 2 and posix_cwd[1] == ":":
@@ -655,7 +655,7 @@ def _prepare_hermes_prompt(
             f"You are on {'Windows' if is_win else sys.platform}. The terminal tool "
             f"runs Git Bash (POSIX shell), so use POSIX-style paths (e.g. "
             f"`/c/Users/...` not `C:\\\\Users\\\\...` — bash strips unescaped "
-            f"backslashes, mangling `C:\\\\Users\\\\USERNAME` to `C:UsersUSERNAME`). "
+            f"backslashes, mangling `C:\\\\Users\\\\USER` to `C:UsersUSER`). "
             f"Working directory: `{posix_cwd}`. `cd` there first if you need a "
             f"specific project root; otherwise commands run from the agent's "
             f"startup cwd.\n"

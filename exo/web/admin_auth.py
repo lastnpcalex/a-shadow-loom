@@ -128,7 +128,11 @@ class AdminGate:
         scope.setdefault("state", {})["admin_session"] = current
         public = path in {"/login", "/api/admin-auth/status", "/api/admin-auth/login"} or (
             path.startswith("/api/admin-auth/setup/") and loom_auth.direct_local(scope))
-        relay_route = (scope.get('method'), path) in {('GET', '/api/status')}
+        relay_route = (scope.get('method'), path) in {
+            ('GET', '/api/status'),
+            ('POST', '/internal/secrets/list'),
+            ('POST', '/internal/secrets/exec'),
+        }
         relay = (relay_route and loom_auth.direct_local(scope) and "origin" not in h and
                  loom_auth._matches_secret(h.get(loom_auth.RELAY_HEADER)))
         preflight = scope.get('method') == 'OPTIONS' and origin_ok
@@ -204,7 +208,7 @@ def install(app, instance_ports=()):
 
     def require_local(request):
         if not loom_auth.direct_local(request.scope):
-            raise HTTPException(403, "Initial setup is only available on the host through localhost")
+            raise HTTPException(403, "Initial setup is only available on this host through localhost")
 
     @app.post("/api/admin-auth/setup/start")
     async def setup_start(request: Request):

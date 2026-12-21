@@ -9,7 +9,7 @@ Different engines excel at different workloads:
 *   **Local GGUF Models** (via [llama_client.py](../../exo/providers/llama_client.py)) provide offline, always-on utility, low-cost execution, and private data handling.
 *   **Goose ACP** (via [goose_client.py](../../exo/providers/goose_client.py)) offers a conversational, tool-capable agent using the Agent Client Protocol. The former Hermes launch path is retired; historical conversations retain their identity.
 *   **Weave/OODA** (via [ooda_harness.py](../../exo/roleplay/ooda_harness.py)) guides local models through structured reasoning loops for creative writing and roleplay.
-*   **Extension operators**, provide typed domain workflows through registered MCP servers. Core owns operator restrictions and the permission bridge.
+*   **Extension operators**, provided by optional external extension packages, provide typed domain workflows through registered MCP servers. Core owns operator restrictions and the permission bridge.
 
 The Loom provides the shared, immutable infrastructure—the **warp** of the fabric—while the LLM clients serve as interchangeable **shuttles** weaving threads through the database, visual tree interface, and unified permissions system.
 
@@ -41,7 +41,7 @@ The Loom solves this through a unified, external permission gateway:
 ## 3. Epistemic Governance & Complex Workflows
 
 Loom extends beyond traditional coding and chat by integrating structured workflows:
-*   **Registered operator profiles**: An approved extension supplies instructions and an MCP surface while Loom enforces its supported provider routes and tool restrictions. Domain extensions implement their own transitions and approvals outside core.
+*   **Registered operator profiles**: An approved extension supplies instructions and an MCP surface while Loom enforces its supported provider routes and tool restrictions. External operator extensions implement their own domain transitions and approvals outside core.
 *   **Background Jobs & Cron**: You can schedule automated scans, cron checks, or code audits. The Loom handles running these scripts asynchronously, compiling digests, and logging results directly to the admin interface.
 *   **External Service Control**: The [admin panel](../../admin_server.py) manages model servers and registered extensions. ComfyUI uses the [generic service manifest](../../extensions/comfyui/README.md); its installation and configuration belong to the ComfyUI workspace. Registry controls act only on processes whose ownership they verify.
 

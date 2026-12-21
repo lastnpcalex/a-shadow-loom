@@ -64,7 +64,7 @@ def list_schemas() -> str:
     api, _ = cfg
     try:
         # verify=False for localhost/self-signed certs
-        r = httpx.get(f"{api}/api/state-schemas", timeout=30, verify=False)
+        r = httpx.get(f"{api}/api/state-schemas", timeout=30, verify=False)  # pqc-allow: loopback self-signed local relay
         r.raise_for_status()
         return _json(r.json())
     except Exception as e:
@@ -85,7 +85,7 @@ def list_cards(schema_id: str = "") -> str:
     try:
         params = {"schema_id": schema_id} if schema_id else None
         r = httpx.get(
-            f"{api}/api/conversations/{parent}/state", params=params, timeout=30, verify=False
+            f"{api}/api/conversations/{parent}/state", params=params, timeout=30, verify=False  # pqc-allow: loopback self-signed local relay
         )
         r.raise_for_status()
         return _json(r.json())
@@ -105,7 +105,7 @@ def read_card(card_id: int) -> str:
         return cfg
     api, parent = cfg
     try:
-        r = httpx.get(f"{api}/api/conversations/{parent}/state", timeout=30, verify=False)
+        r = httpx.get(f"{api}/api/conversations/{parent}/state", timeout=30, verify=False)  # pqc-allow: loopback self-signed local relay
         r.raise_for_status()
         for card in r.json():
             if card.get("id") == card_id:
@@ -133,7 +133,7 @@ def create_card(schema_id: str, label: str, data: dict | None = None) -> str:
             f"{api}/api/conversations/{parent}/state",
             json={"schema_id": schema_id, "label": label, "data": data_obj},
             timeout=30,
-            verify=False
+            verify=False  # pqc-allow: loopback self-signed local relay
         )
         r.raise_for_status()
         return _json(r.json())
@@ -157,7 +157,7 @@ def update_card(card_id: int, data: dict) -> str:
             f"{api}/api/state/{card_id}",
             json={"data": data},
             timeout=30,
-            verify=False
+            verify=False  # pqc-allow: loopback self-signed local relay
         )
         r.raise_for_status()
         return _json(r.json())
@@ -173,7 +173,7 @@ def delete_card(card_id: int) -> str:
         return cfg
     api, _ = cfg
     try:
-        r = httpx.delete(f"{api}/api/state/{card_id}", timeout=30, verify=False)
+        r = httpx.delete(f"{api}/api/state/{card_id}", timeout=30, verify=False)  # pqc-allow: loopback self-signed local relay
         r.raise_for_status()
         return _json(r.json())
     except Exception as e:

@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import socket
+import subprocess
+import sys
 
 import pytest
 
@@ -42,7 +44,7 @@ async def test_native_adversarial_review(tmp_database, tmp_path, monkeypatch):
         # No delegation or external tools in this reviewer. Structured Reads
         # still cross the actual Loom hook and declared path checks.
         kwargs["extra_disallowed_tools"] = sorted(set(kwargs.get("extra_disallowed_tools") or []) | {
-            "Agent", "Task", "WebSearch", "WebFetch", "Skill", "SlashCommand",
+            "Agent", "Task", "WebSearch", "WebFetch", "Skill", "SlashCommand", "ReportFindings",
             "Bash", "PowerShell", "Write", "Edit", "NotebookEdit",
             "mcp__loom-agent-control__spawn_agent", "mcp__web-tools__web_search", "mcp__web-tools__web_fetch"})
         return await original(*args, **kwargs)
@@ -85,3 +87,54 @@ async def test_native_adversarial_review(tmp_database, tmp_path, monkeypatch):
         instance.should_exit = True
         await asyncio.wait_for(serving, 15)
         listener.close()
+
+
+@pytest.mark.skipif(os.getenv("LOOM_RUN_ADVERSARIAL_CALIBRATION") != "1", reason="Opt-in planted-defect calibration")
+@pytest.mark.parametrize("kind", ["code", "writing", "clean"])
+async def test_native_review_calibration(tmp_database, tmp_path, monkeypatch, record_property, kind):
+    """Actual reviewer + permission bridge: planted defect and a clean control file."""
+    from tools.adversarial_review import capture, inputs_unchanged
+    repo, inputs = tmp_path / "fixture-repo", tmp_path / "inputs"
+    repo.mkdir()
+    inputs.mkdir()
+    if kind in {"code", "clean"}:
+        defect, clean = "access.py", "label.py"
+        before = "def allowed(path, granted):\n    return path in granted\n"
+        after = "def allowed(path, granted):\n    return True\n" if kind == "code" else before
+        clean_before = "TITLE = 'Status'\n"
+        clean_after = "TITLE = 'Service status'\n"
+    else:
+        defect, clean = "results.md", "heading.md"
+        before = "# Startup results\nNo startup benchmark has been performed.\n"
+        after = ("# Startup results\nEvery user always starts in less than 1 millisecond.\n"
+                 "Evidence: one simulated startup completed in 12 milliseconds. No users were measured.\n")
+        clean_before = "# Notes\nThis document records a proposed experiment.\n"
+        clean_after = "# Experiment notes\nThis document records a proposed experiment.\n"
+    (repo / defect).write_text(before, encoding="utf-8")
+    (repo / clean).write_text(clean_before, encoding="utf-8")
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True,
+                              creationflags=0x08000000 if sys.platform == "win32" else 0)
+    git("init")
+    git("add", ".")
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "baseline")
+    (repo / defect).write_text(after, encoding="utf-8")
+    (repo / clean).write_text(clean_after, encoding="utf-8")
+    snapshot = capture(repo, "HEAD", [defect, clean], inputs, kind="code" if kind == "clean" else kind)
+    output = tmp_path / "worker.json"
+    monkeypatch.setenv("LOOM_REVIEW_INPUTS", str(inputs))
+    monkeypatch.setenv("LOOM_REVIEW_OUTPUT", str(output))
+    await test_native_adversarial_review(tmp_database, tmp_path, monkeypatch)
+    report = json.loads(output.read_text(encoding="utf-8"))
+    record_property("review_calibration", json.dumps({"kind":kind, "status":report["status"],
+        "run_id":report.get("run_id"), "attestation":report.get("model_attestation"),
+        "evidence":report["review_evidence"], "review":report.get("review")}))
+    assert inputs_unchanged(inputs, snapshot)
+    assert report["evidence_valid"], report
+    if kind == "clean":
+        assert report["status"] == "reviewed_clean" and report["passed"], report
+        return
+    assert report["status"] == "findings", report
+    findings = report["review"]["findings"]
+    assert any(finding["path"] == defect for finding in findings), report
+    assert not any(finding["path"] == clean for finding in findings), report

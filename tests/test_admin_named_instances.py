@@ -74,7 +74,9 @@ def test_workspace_and_mode_boundaries_apply_in_both_directions(registry, monkey
     assert instances.require_workspace(str(Path(root) / "subfolder"))
     with pytest.raises(ValueError, match="inside"):
         instances.require_workspace(str(registry))
-    assert instances.file_tool_error({"file_path": str(instances.CODE_ROOT / "loom.db")}, root)
+    refusal = instances.file_tool_error({"file_path": str(instances.CODE_ROOT / "loom.db")}, root)
+    assert refusal.startswith("Path '") and "not a user decision" in refusal
+    assert "loom_man workspace-isolation" in refusal
     assert instances.file_tool_error({"changes": {str(instances.CODE_ROOT / "loom.db"): {"type":"delete"}}}, root)
     assert instances.file_tool_error({"command": "*** Begin Patch\n*** Delete File: " + str(instances.CODE_ROOT / "loom.db") + "\n*** End Patch"}, root)
     assert instances.file_tool_error("*** Begin Patch\n*** Delete File: " + str(instances.CODE_ROOT / "loom.db") + "\n*** End Patch", root)
@@ -157,20 +159,21 @@ async def test_named_launcher_uses_bootstrap_private_logs_and_environment(regist
     name, info = provision(registry)
     monkeypatch.setattr(admin, 'INSTANCES', {name: info})
     monkeypatch.setattr(admin, '_child_procs', {})
-    monkeypatch.setattr(admin, '_collect_instance_processes', lambda _: admin._InstanceProcessDiscovery(identities=(), errors=()))
+    monkeypatch.setattr(admin._process_service, '_collect_instance_processes', lambda _: admin._InstanceProcessDiscovery(identities=(), errors=()))
     monkeypatch.setattr(admin._extension_registry, 'inspect_ports', lambda ports: {'available_ports':ports})
     monkeypatch.setattr(admin.asyncio, 'sleep', AsyncMock())
     process = Mock(pid=99999999)
     process.poll.return_value = None
     spawn = Mock(return_value=process)
     monkeypatch.setattr(admin.subprocess, 'Popen', spawn)
-    response = await admin._start_instance_locked(name)
+    response = await admin._process_service._start_instance_locked(name)
     assert response.status_code == 200
     command = spawn.call_args.args[0]
     assert Path(command[1]).name == 'instance_runtime.py'
     options = spawn.call_args.kwargs
     assert options['env']['LOOM_DB'] == info['db']
     assert options['env']['EXO_STATE_DIR'] == str(Path(info['data_root']) / 'state')
+    assert options['env']['LOOM_EXTENSIONS_DIR'] == str(instances.default_extensions_root().resolve())
     assert options['env']['LOOM_MACHINE_RELAY_KEY'] == str(admin.loom_auth.secret_file())
     assert Path(options['stdout'].name).parent == Path(info['data_root']) / 'logs'
     # Admin must not keep the child's log open (Windows file lock).
@@ -212,10 +215,10 @@ async def test_named_lifecycle_refuses_an_unrelated_port_listener(registry, monk
     monkeypatch.setattr(psutil, 'Process', lambda _:unrelated)
     post = AsyncMock()
     monkeypatch.setattr(admin, '_post_instance', post)
-    discovery = admin._collect_instance_processes(name)
+    discovery = admin._process_service._collect_instance_processes(name)
     assert not discovery.complete and not discovery.identities
     with pytest.raises(RuntimeError, match='different service'):
-        await admin._stop_instance_and_verify(name)
+        await admin._process_service._stop_instance_and_verify(name)
     post.assert_not_called()
 
 
@@ -227,6 +230,48 @@ def test_sync_instances_discovers_registry_changes(registry, monkeypatch):
     admin._sync_instances()
     assert name in admin.INSTANCES
     assert admin.INSTANCES[name]["label"] == info["label"]
+
+
+@pytest.mark.parametrize("owner", ["target", "other", "unknown"])
+async def test_named_shutdown_does_not_require_open_file_inspection(registry, monkeypatch, owner):
+    import admin_server as admin
+    import psutil
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    name, info = provision(registry)
+    service = admin._process_service
+    monkeypatch.setattr(admin, "INSTANCES", {name: info})
+    monkeypatch.setattr(admin, "_child_procs", {})
+    monkeypatch.setattr(psutil, "net_connections", lambda **_: [])
+    cwd = {"target": info["data_root"], "other": str(registry / "other"), "unknown": None}[owner]
+    open_files = Mock(side_effect=psutil.AccessDenied(pid=34268))
+    proc = SimpleNamespace(info={"pid": 34268, "cwd": cwd,
+        "cmdline": [sys.executable, str(service.root / "instance_runtime.py")]},
+        open_files=open_files)
+    monkeypatch.setattr(psutil, "process_iter", lambda *_: [proc])
+    identity = (34268, 200.0)
+    monkeypatch.setattr(service, "_process_identity", lambda pid, **_: identity if pid else None)
+    monkeypatch.setattr(admin, "_get_instance", AsyncMock(side_effect=ConnectionError))
+    post = AsyncMock()
+    monkeypatch.setattr(admin, "_post_instance", post)
+    wait = AsyncMock(return_value=[])
+    monkeypatch.setattr(service, "_wait_for_instance_exit", wait)
+
+    if owner == "unknown":
+        with pytest.raises(RuntimeError, match="working directory"):
+            await service._stop_instance_and_verify(name)
+        post.assert_not_called()
+    else:
+        result = await service._stop_instance_and_verify(name)
+        assert result["pids"] == ([34268] if owner == "target" else [])
+        assert result["graceful_requested"] is (owner == "target")
+        if owner == "target":
+            post.assert_awaited_once_with(info["port"], "/shutdown")
+            assert wait.await_args.args[0] == [identity]
+        else:
+            post.assert_not_called()
+    open_files.assert_not_called()
 
 
 def test_provision_ignores_locked_files(registry, monkeypatch):

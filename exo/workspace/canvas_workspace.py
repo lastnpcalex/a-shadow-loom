@@ -42,7 +42,7 @@ def ensure_canvas_workspace(project_dir: str, instructions: str) -> Path:
 def add_canvas_notice(prompt: str, conv: dict) -> str:
     if not conv.get("canvas_enabled") or not conv.get("project_dir"):
         return prompt
-    if conv.get('mode') == 'backstage':
+    if conv.get("nrol_operator") or conv.get("mode") == "backstage":
         return prompt
     root = canvas_root(conv["project_dir"])
     notice = (

@@ -29,6 +29,7 @@ MODEL_PREFIX = "openrouter:"
 DEFAULT_MODELS = model_registry.openrouter_models()
 _SECRET_NAMES = {
     "OPENROUTER_API_KEY",
+    "OPENROUTER_MEDIA_API_KEY",
     "OPENROUTER_MANAGEMENT_KEY",
 }
 _KEY_STATUS_CACHE_TTL_SEC = 60.0
@@ -120,6 +121,7 @@ def secret_status() -> dict[str, Any]:
     status: dict[str, Any] = {"dotenv_path": str(_dotenv_path())}
     for public_name, env_name in (
         ("api_key", "OPENROUTER_API_KEY"),
+        ("media_api_key", "OPENROUTER_MEDIA_API_KEY"),
         ("management_key", "OPENROUTER_MANAGEMENT_KEY"),
     ):
         value = _read_secret(env_name)
@@ -204,18 +206,23 @@ def api_key() -> str:
     return _read_secret("OPENROUTER_API_KEY")
 
 
+def media_api_key() -> str:
+    return _read_secret("OPENROUTER_MEDIA_API_KEY")
+
+
 def management_key() -> str:
     return _read_secret("OPENROUTER_MANAGEMENT_KEY")
 
 
 def request_headers(key: str | None = None) -> dict[str, str]:
-    token = (key or api_key()).strip()
+    token = (api_key() if key is None else key).strip()
     headers = {
-        "Authorization": f"Bearer {token}",
         "Content-Type": "application/json",
         "HTTP-Referer": "https://localhost:3000",
         "X-Title": "EX umbra Omnia",
     }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     return headers
 
 
@@ -237,6 +244,14 @@ def _limit(name: str, default: float) -> float:
 
 
 def budget_limits() -> dict[str, float]:
+    """The machine-wide OpenRouter guardrail, read from the current config.
+
+    Admin saves these values into each Loom's own config.json. Re-reading a
+    changed file here means a running Loom enforces what Admin shows without
+    waiting for a restart, even when Admin had to write the file directly
+    because the instance's settings API did not answer.
+    """
+    config.refresh()
     return {
         "weekly_limit_usd": _limit("openrouter_weekly_limit_usd", 12.5),
         "monthly_limit_usd": _limit("openrouter_monthly_limit_usd", 50.0),
@@ -247,6 +262,33 @@ def budget_limits() -> dict[str, float]:
             "openrouter_max_completion_price_per_mtok", 4.0
         ),
     }
+
+
+def media_budget_limits() -> dict[str, float]:
+    """Machine-wide OpenRouter budget guardrail for OPENROUTER_MEDIA_API_KEY."""
+    config.refresh()
+    return {
+        "weekly_limit_usd": _limit("openrouter_media_weekly_limit_usd", 12.5),
+        "monthly_limit_usd": _limit("openrouter_media_monthly_limit_usd", 50.0),
+    }
+
+
+def align_weekly_to_month(status: dict[str, Any]) -> dict[str, Any]:
+    """Restart EXO's weekly window when the month restarts.
+
+    OpenRouter's weekly counter runs from Monday 00:00 UTC and its monthly
+    counter from the 1st, independently, so a week that spans the 1st keeps
+    last month's spend. Spend since the later of the two starts is the
+    smaller counter: the narrower window can never have spent more.
+    """
+    aligned = dict(status)
+    for weekly_field, monthly_field in (("usage_weekly", "usage_monthly"),
+                                        ("byok_usage_weekly", "byok_usage_monthly")):
+        weekly, monthly = aligned.get(weekly_field), aligned.get(monthly_field)
+        if all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+               for v in (weekly, monthly)):
+            aligned[weekly_field] = min(weekly, monthly)
+    return aligned
 
 
 def estimate_request_cost(
@@ -336,18 +378,24 @@ async def account_credits(key: str | None = None) -> dict[str, Any]:
 
 async def usage_snapshot() -> dict[str, Any]:
     key_configured = bool(api_key())
+    media_key = media_api_key()
+    media_configured = bool(media_key)
     mgmt_configured = bool(management_key())
     payload: dict[str, Any] = {
         "api_key_configured": key_configured,
+        "media_key_configured": media_configured,
         "management_key_configured": mgmt_configured,
         "secrets": secret_status(),
         "base_url": base_url(),
         "limits": budget_limits(),
+        "media_limits": media_budget_limits(),
         "models": public_models(),
     }
     tasks = []
     if key_configured:
         tasks.append(("current_key", current_key_status()))
+    if media_configured:
+        tasks.append(("media_key", current_key_status(key=media_key)))
     if mgmt_configured:
         tasks.append(("account", account_credits()))
     if tasks:
@@ -358,6 +406,8 @@ async def usage_snapshot() -> dict[str, Any]:
         for (name, _), result in zip(tasks, results):
             if isinstance(result, Exception):
                 payload[f"{name}_error"] = str(result)
+            elif name in {"current_key", "media_key"}:
+                payload[name] = align_weekly_to_month(result)
             else:
                 payload[name] = result
     return payload
@@ -386,7 +436,9 @@ async def ensure_budget_available(
     weekly_limit = limits["weekly_limit_usd"]
     monthly_limit = limits["monthly_limit_usd"]
     weekly = required_amount("usage_weekly") if weekly_limit > 0 else 0
-    monthly = required_amount("usage_monthly") if monthly_limit > 0 else 0
+    monthly = required_amount("usage_monthly") if monthly_limit > 0 or weekly_limit > 0 else 0
+    # The weekly window restarts on the 1st as well as on Monday.
+    weekly = min(weekly, monthly)
     if status.get("is_management_key") or status.get("disabled"):
         raise OpenRouterBudgetError("OpenRouter key is not enabled for inference")
     if status.get("limit") is not None:

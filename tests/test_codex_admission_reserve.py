@@ -36,3 +36,12 @@ def test_project_docs_are_capped_like_codex(tmp_path, monkeypatch):
     (tmp_path / ".git").mkdir()
     (tmp_path / "AGENTS.md").write_text("x" * 100_000, encoding="utf-8")
     assert len(codex_client._codex_project_doc_text(tmp_path)) == codex_client._CODEX_PROJECT_DOC_MAX_BYTES
+
+
+def test_app_user_input_sends_images_as_local_image_items():
+    text_item = {"type": "text", "text": "look at this"}
+    assert codex_client._app_user_input("look at this") == [text_item]
+    assert codex_client._app_user_input("look at this", ["/abs/photo.png"]) == [
+        text_item,
+        {"type": "localImage", "path": "/abs/photo.png"},
+    ]

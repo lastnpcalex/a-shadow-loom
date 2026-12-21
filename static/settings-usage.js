@@ -4,12 +4,14 @@
     let lastAttempt = 0;
     const status = document.getElementById('settings-openrouter-status');
     const money = value => typeof value === 'number' && Number.isFinite(value) ? `$${value.toFixed(2)}` : 'Unavailable';
-    // OpenRouter windows reset at 00:00 UTC: daily each day, weekly on Monday, monthly on the 1st.
+    // Windows reset at 00:00 UTC: daily each day, monthly on the 1st, and EXO's
+    // weekly window on Monday or the 1st, whichever comes first.
     function resetText(period) {
         const now = new Date(), y = now.getUTCFullYear(), m = now.getUTCMonth(), d = now.getUTCDate();
-        const next = period === 'daily' ? new Date(Date.UTC(y, m, d + 1))
-            : period === 'weekly' ? new Date(Date.UTC(y, m, d + (8 - (now.getUTCDay() || 7))))
-            : new Date(Date.UTC(y, m + 1, 1));
+        const month = Date.UTC(y, m + 1, 1);
+        const next = new Date(period === 'daily' ? Date.UTC(y, m, d + 1)
+            : period === 'weekly' ? Math.min(month, Date.UTC(y, m, d + (8 - (now.getUTCDay() || 7))))
+            : month);
         let minutes = Math.max(1, Math.ceil((next - now) / 60000));
         const days = Math.floor(minutes / 1440), hours = Math.floor(minutes % 1440 / 60);
         minutes %= 60;
@@ -19,6 +21,7 @@
     setInterval(() => {
         if (document.hidden) return;
         document.querySelectorAll('#settings-openrouter-periods .openrouter-reset').forEach(el => { el.textContent = resetText(el.dataset.resetPeriod); });
+        window.quotaBurnOverlay?.tick();
     }, 60000);
     async function refresh(force = false) {
         if (loading || (!force && Date.now() - lastAttempt < 60000)) return;
@@ -32,6 +35,7 @@
             if (!response.ok) throw new Error('Usage unavailable');
             const data = await response.json();
             if (typeof data.api_key_configured !== 'boolean') throw new Error('Usage unavailable');
+            window.renderMediaUsage(data);
             const key = data.current_key || {};
             const periods = document.getElementById('settings-openrouter-periods');
             periods.replaceChildren();
@@ -40,7 +44,7 @@
                 const heading = document.createElement('h3'); heading.textContent = label;
                 heading.title = period === 'daily'
                     ? 'Resets daily at 00:00 UTC (5:00 PM PDT / 4:00 PM PST)'
-                    : period === 'weekly' ? 'Resets weekly at 00:00 UTC' : 'Resets monthly at 00:00 UTC';
+                    : period === 'weekly' ? 'Resets Mondays and on the 1st at 00:00 UTC' : 'Resets monthly at 00:00 UTC';
                 const spend = document.createElement('p'); spend.textContent = `${money(key[`usage_${period}`])} used`;
                 const providerCap = key.limit_reset === period && typeof key.limit === 'number';
                 const budget = data.limits?.[`${period}_limit_usd`];
@@ -71,7 +75,18 @@
                     bar.max = 100; bar.value = percent;
                     bar.setAttribute('aria-label', `OpenRouter ${label} budget usage`);
                     bar.setAttribute('aria-valuetext', `${percent.toFixed(1)}% used, ${(100 - percent).toFixed(1)}% remaining`);
+                    if (period !== 'daily') {
+                        bar.classList.add('quota-segmented');
+                        bar.style.setProperty('--quota-segments', period === 'weekly' ? '7' : '4');
+                        bar.title = period === 'weekly'
+                            ? 'One segment is one day’s share of the weekly budget (about 14.3%).'
+                            : 'One segment is a weekly pacing target of 25% of the monthly budget.';
+                    }
                     card.appendChild(bar);
+                    const segments = period === 'weekly' ? 7 : period === 'monthly' ? 4 : 0;
+                    const periodWin = window.quotaBurnOverlay?.periodWindow(period, !useKeyCap);
+                    const overlay = window.quotaBurnOverlay?.element(percent, periodWin?.elapsed, segments, {period, clipToMonth: !useKeyCap});
+                    if (overlay) card.appendChild(overlay);
                 }
                 if (typeof key[`byok_usage_${period}`] === 'number' && key[`byok_usage_${period}`] > 0) {
                     const byok = document.createElement('small'); byok.textContent = `BYOK: ${money(key[`byok_usage_${period}`])} (separate)`;
@@ -85,6 +100,7 @@
             document.getElementById('settings-openrouter-account').textContent = typeof account.total_credits === 'number' && typeof account.total_usage === 'number'
                 ? `Account credits remaining: ${money(account.total_credits - account.total_usage)}` : '';
         } catch (_) {
+            window.renderMediaUsage(null);
             status.textContent = 'OpenRouter usage unavailable; previous observations retained. Refresh to retry.';
         } finally { clearTimeout(timer); loading = false; button.disabled = false; }
     }

@@ -44,6 +44,69 @@ async def test_local_inference_serializes_while_cloud_scopes_run_in_parallel(tmp
         await supervisor.stop()
 
 
+async def test_run_preparer_waits_for_admission_and_persists_project_dir(tmp_database, monkeypatch):
+    monkeypatch.setenv("LOOM_AGENT_MAX_CONCURRENT", "1")
+    conv = await db.create_conversation("Deferred preparation", mode="claude")
+    prepared = []
+    launched = []
+    release_first = asyncio.Event()
+
+    async def prepare(run):
+        assert (await db.get_agent_run(run["run_id"]))["status"] == "running"
+        prepared.append(run["task"])
+        run["project_dir"] = f"C:/prepared/{run['task']}"
+
+    async def launch(run, _emit):
+        launched.append((run["task"], run["project_dir"]))
+        if run["task"] == "first":
+            await release_first.wait()
+        return {"text": run["task"]}
+
+    supervisor = AgentSupervisor(launcher=launch, run_preparer=prepare)
+    await supervisor.start()
+    try:
+        first = await supervisor.spawn(conv["id"], "first", harness="gemini", project_dir="C:/original/first")
+        second = await supervisor.spawn(conv["id"], "second", harness="gemini", project_dir="C:/original/second")
+        for _ in range(100):
+            if launched:
+                break
+            await asyncio.sleep(.02)
+        assert launched == [("first", "C:/prepared/first")]
+        assert prepared == ["first"]
+        assert (await db.get_agent_run(second["run_id"]))["status"] == "queued"
+
+        release_first.set()
+        for _ in range(100):
+            current = await db.get_agent_run(second["run_id"])
+            if current["status"] == "completed":
+                break
+            await asyncio.sleep(.02)
+        assert current["status"] == "completed"
+        assert launched == [("first", "C:/prepared/first"), ("second", "C:/prepared/second")]
+        assert prepared == ["first", "second"]
+        assert current["project_dir"] == "C:/prepared/second"
+    finally:
+        release_first.set()
+        await supervisor.stop()
+
+
+def test_concurrency_refresh_preserves_explicit_override_until_config_changes(monkeypatch):
+    from exo.runtime.agent_supervisor import resolve_concurrency_limits
+
+    monkeypatch.setenv("LOOM_AGENT_MAX_CONCURRENT", "8")
+    monkeypatch.setenv("LOOM_AGENT_MAX_LOCAL_CONCURRENT", "1")
+    supervisor = AgentSupervisor()
+    supervisor.max_concurrent = 2
+    supervisor.max_local_concurrent = 3
+    supervisor._refresh_concurrency_limits()
+    assert (supervisor.max_concurrent, supervisor.max_local_concurrent) == (2, 3)
+
+    monkeypatch.setenv("LOOM_AGENT_MAX_CONCURRENT", "12")
+    supervisor._refresh_concurrency_limits()
+    assert supervisor.max_concurrent == resolve_concurrency_limits()["max_concurrent"] == 12
+    assert supervisor.max_local_concurrent == 1
+
+
 async def test_nested_local_work_preserves_delegation_without_deadlocking(tmp_database):
     conv = await db.create_conversation('Nested local', mode='local')
     release = asyncio.Event()
@@ -70,6 +133,51 @@ async def test_nested_local_work_preserves_delegation_without_deadlocking(tmp_da
     finally:
         release.set()
         await supervisor.stop()
+
+
+@pytest.mark.parametrize("body, expected", [
+    (b'{"detail":"access.read escapes workspace"}', "access.read escapes workspace"),
+    (b'{"detail":null}', "No server detail available"),
+    (b'not json', "No server detail available"),
+    (b'[]', "No server detail available"),
+])
+def test_spawn_reports_server_rejection_without_replaying(monkeypatch, body, expected):
+    import httpx
+    from exo.mcp import mcp_loom_agents as control
+
+    requests = []
+    real_client = httpx.Client
+    def transport(request):
+        requests.append(request)
+        if request.method == "GET":
+            return httpx.Response(200, json={})
+        return httpx.Response(400, content=body)
+    monkeypatch.setenv("LOOM_CONV_ID", "42")
+    monkeypatch.setattr(control, "_protocols", {})
+    monkeypatch.setattr(control.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(transport)))
+
+    result = control.spawn_agent("inspect this")
+    assert "400" in result and expected in result
+    assert [request.method for request in requests] == ["GET", "POST"]
+
+
+def test_spawn_transport_failure_remains_unconfirmed_and_is_not_replayed(monkeypatch):
+    import httpx
+    from exo.mcp import mcp_loom_agents as control
+
+    requests = []
+    real_client = httpx.Client
+    def transport(request):
+        requests.append(request)
+        if request.method == "GET":
+            return httpx.Response(200, json={})
+        raise httpx.ReadTimeout("lost response", request=request)
+    monkeypatch.setenv("LOOM_CONV_ID", "42")
+    monkeypatch.setattr(control, "_protocols", {})
+    monkeypatch.setattr(control.httpx, "Client", lambda **kwargs: real_client(transport=httpx.MockTransport(transport)))
+
+    assert "outcome is unconfirmed" in control.spawn_agent("inspect this")
+    assert [request.method for request in requests] == ["GET", "POST"]
 
 
 def test_spawn_agent_inherits_harness_instead_of_silently_forcing_local(monkeypatch):

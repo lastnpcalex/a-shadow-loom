@@ -6,6 +6,7 @@ one-second durable-queue scheduler, and delayed provider teardown.
 """
 
 from __future__ import annotations
+from exo.workspace import turn_preparation
 
 import asyncio
 import contextlib
@@ -851,8 +852,9 @@ async def test_real_browser_can_cancel_visible_prelaunch_without_losing_prompt(
     server._generation_snapshots.clear()
     server._active_websockets.clear()
     monkeypatch.setattr(server, "_event_router", SubscriptionRouter())
-    monkeypatch.setattr(server, "capture_workspace_snapshot", blocking_capture)
-    monkeypatch.setattr(server, "default_recovery_root", lambda: tmp_path / "recovery")
+    monkeypatch.setattr(server.config, "turn_start_snapshot", True)
+    monkeypatch.setattr(turn_preparation, "capture_workspace_snapshot", blocking_capture)
+    monkeypatch.setattr(turn_preparation, "default_recovery_root", lambda: tmp_path / "recovery")
     monkeypatch.setattr(server, "_handle_generation", should_not_launch)
     original_agent_supervisor = server._agent_supervisor
     child_supervisor = AgentSupervisor(
@@ -944,7 +946,8 @@ async def test_real_browser_can_cancel_visible_prelaunch_without_losing_prompt(
                     const bounds = panel.getBoundingClientRect();
                     const taskStyle = getComputedStyle(task);
                     return {
-                        inAgentPane: anchor.parentElement?.id === 'cc-inline-controls',
+                        inAgentPane: anchor.parentElement?.id === 'workspace-controls-right'
+                            && panel.closest('#workspace-agents-pane') !== null,
                         width: bounds.width,
                         viewportWidth: innerWidth,
                         taskIsTruncated: taskStyle.overflow === 'hidden'
@@ -1308,7 +1311,7 @@ async def _native_queue_lifecycle(tmp_path, monkeypatch, stop_action, continuity
     import psutil
 
     pass
-    monkeypatch.setattr(server, "default_recovery_root", lambda: tmp_path / "recovery")
+    monkeypatch.setattr(turn_preparation, "default_recovery_root", lambda: tmp_path / "recovery")
 
     server._active_generations.clear()
     server._generation_snapshots.clear()
@@ -1651,7 +1654,10 @@ async def _native_queue_lifecycle(tmp_path, monkeypatch, stop_action, continuity
                 latest_badge = page.locator(
                     ".model-attestation-verified summary, .model-attestation-configured summary"
                 ).last
-                expected_label = "native fork" if stop_action == "interrupt" else "history rebuild"
+                # Cancel leaves only a transparent no-work placeholder, so the
+                # retry has no session to rebuild: it starts a new one. Only a
+                # real rebuild (failed, foreign, or missing session) says so.
+                expected_label = "native fork" if stop_action == "interrupt" else "new session"
                 assert expected_label in await latest_badge.inner_text()
 
                 # The process-backed lane itself never contains two live

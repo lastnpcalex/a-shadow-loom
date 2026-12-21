@@ -359,7 +359,7 @@ async def test_local_child_actual_cli_configuration_retains_tools_and_control(tm
         return guard
 
     monkeypatch.setattr(local_context_guard, "LocalContextGuard", context_guard)
-    pass
+    monkeypatch.setenv("NROL_AO_AUTO_MCP", "0")
     monkeypatch.setattr(server.claude_client, "_configure_permission_hook", lambda cwd: hook_calls.append(cwd))
     monkeypatch.setattr(server.config, "llama_host_url", lambda: "http://127.0.0.1:19999")
 
@@ -397,11 +397,14 @@ async def test_local_child_actual_cli_configuration_retains_tools_and_control(tm
     assert control_env["LOOM_CONV_ID"] == str(conv["id"])
     assert control_env["LOOM_CLIENT_INSTANCE_ID"] == "fixture-window"
     assert servers["loom-workspace"]["env"]["LOOM_PERMISSION_SCOPE"] == "agent:local-cli-fixture"
-    # The ~21K contract is passed by file so the command line stays under the
+    # The contract core is passed by file so the command line stays under the
     # Windows CreateProcess limit (WinError 206 otherwise).
     assert "--append-system-prompt" not in args
     contract = Path(args[args.index("--append-system-prompt-file") + 1]).read_text(encoding="utf-8")
-    assert "Nested children inherit or narrow" in contract
+    # Nested-children rules are on a page: the core must point at it, and the page must carry them.
+    from exo.workspace.loom_agent_prompt import load_loom_man_pages
+    assert "`subagents-lifecycle`" in contract
+    assert "Nested children inherit or narrow" in load_loom_man_pages()["subagents-lifecycle"]
     assert server.claude_client._command_line_length(list(args)) < 32_767
     env = kwargs["env"]
     assert guards[0].upstream == "http://127.0.0.1:19999"

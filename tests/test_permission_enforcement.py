@@ -98,6 +98,45 @@ async def test_all_bridges_use_same_live_balanced_decision(tmp_path, harness, na
     assert str(tmp_path) not in json.dumps(audits)
 
 
+@pytest.mark.parametrize("name", ["mcp__loom-agent-control__loom_man", "loom-agent-control.loom_man"])
+def test_loom_man_page_reads_are_reads_so_they_do_not_prompt(tmp_path, name):
+    action = normalize(tmp_path, name, {"topic": "permissions"})
+    assert action.effect is policy.ActionEffect.READ
+    assert action.boundary is policy.ActionBoundary.WORKSPACE
+    for profile in (policy.PermissionProfile.BALANCED, policy.PermissionProfile.STRICT):
+        assert policy.decide(profile, action) is policy.PolicyDecision.AUTO_ALLOW
+
+
+async def test_repeated_isolation_refusal_is_answered_from_memory_within_one_run(tmp_path, monkeypatch):
+    from exo.web import loom_instances
+
+    conv = await db.create_conversation("Refusal repeat fixture", mode="claude", project_dir=str(tmp_path))
+    calls = []
+
+    def refuse(arguments, workspace):
+        calls.append(arguments)
+        return "Path 'x' refused: Choose a workspace inside this Loom's workspace folder."
+
+    monkeypatch.setattr(loom_instances, "file_tool_error", refuse)
+    payload = {"loom_conv_id": conv["id"], "permission_scope": "gen:8845", "tool_name": "Read",
+               "tool_input": {"file_path": str(tmp_path.parent / "elsewhere.txt")}}
+    first = await server.handle_cc_permission(dict(payload))
+    repeat = await server.handle_cc_permission(dict(payload))
+    other_run = await server.handle_cc_permission({**payload, "permission_scope": "gen:8846"})
+
+    assert first["allow"] is False and "Choose a workspace" in first["message"]
+    assert repeat["allow"] is False and repeat["message"].startswith("Refused earlier in this run")
+    assert "Choose a workspace" in other_run["message"]
+    assert len(calls) == 2
+    manual = {**payload, "permission_scope": "manual"}
+    await server.handle_cc_permission(dict(manual))
+    await server.handle_cc_permission(dict(manual))
+    assert len(calls) == 4  # the manual fallback is not a run, so nothing is remembered
+    audits = await db.get_permission_policy_audits(conv["id"])
+    assert sorted(row["policy_decision"] for row in audits) == [
+        "refused_isolation"] * 4 + ["refused_repeat"]
+
+
 async def wait_pending(task):
     for _ in range(100):
         if task.done():

@@ -1,4 +1,5 @@
 """Canvas is workspace infrastructure, not a Claude-only launch side effect."""
+from exo.workspace import turn_preparation
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -46,7 +47,7 @@ async def test_legacy_canvas_bootstrap_precedes_shared_launch(mode, tmp_path, mo
     conv = await db.create_conversation('Legacy Canvas', mode=mode, project_dir=str(tmp_path))
     await db.update_conversation_fields(conv['id'], canvas_enabled=1)
     monkeypatch.setattr(server, '_ws_send', AsyncMock())
-    monkeypatch.setattr(server, 'capture_workspace_snapshot', lambda *a, **k: None)
+    monkeypatch.setattr(turn_preparation, 'capture_workspace_snapshot', lambda *a, **k: None)
     launched = []
 
     async def launch(*args):
@@ -132,7 +133,7 @@ async def test_child_notice_keeps_parent_canvas_and_restricted_scope(tmp_path, m
 
 def test_notice_disabled_and_operator_paths_are_unchanged(tmp_path):
     assert add_canvas_notice('task', {'project_dir': str(tmp_path)}) == 'task'
-    pass
+    assert add_canvas_notice('task', {'project_dir': str(tmp_path), 'canvas_enabled': 1, 'nrol_operator': 1}) == 'task'
 
 
 async def test_canvas_file_boundary_rejects_sibling_prefix_and_revalidates(client, tmp_path):
@@ -178,3 +179,65 @@ def test_canvas_instruction_examples_preserve_existing_work(tmp_path):
     assert 'preserve the existing entry point, tools, data, and navigation' in instructions
     assert 'For a new, empty Canvas' in guide
     assert 'preserving the entry point and existing tools' in guide
+
+
+async def test_canvas_static_serving_blocks_dotfiles_and_key_files_while_serving_assets(client, tmp_path):
+    conv = await db.create_conversation('Canvas dotfile guard', mode='goose', project_dir=str(tmp_path))
+    root = ensure_canvas_workspace(str(tmp_path), 'fixture guide')
+
+    # Normal Canvas prototype assets stay servable.
+    (root / 'style.css').write_text('body{color:#fff}', encoding='utf-8')
+    (root / 'app.js').write_text('console.log("ok")', encoding='utf-8')
+    (root / 'data.json').write_text('{"ok":true}', encoding='utf-8')
+    (root / 'icon.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"></svg>', encoding='utf-8')
+    (root / 'pixel.png').write_bytes(b'\x89PNG\r\n\x1a\n')
+    (root / 'triggers').mkdir()
+    (root / 'triggers' / 'analyze.md').write_text('Analyze {{filename}}', encoding='utf-8')
+
+    # Dotfiles and sensitive key/cert material must be blocked.
+    (root / '.env').write_text('API_KEY=secret', encoding='utf-8')
+    (root / '.env.local').write_text('API_KEY=local', encoding='utf-8')
+    (root / '.git').mkdir()
+    (root / '.git' / 'config').write_text('[core]', encoding='utf-8')
+    (root / 'nested' / '.ssh').mkdir(parents=True)
+    (root / 'nested' / '.ssh' / 'id_rsa').write_text('PRIVATE', encoding='utf-8')
+    (root / 'cert.pem').write_text('-----BEGIN PRIVATE KEY-----', encoding='utf-8')
+    (root / 'nested' / 'private.key').write_text('PRIVATE KEY', encoding='utf-8')
+    (root / 'UPPER.KEY').write_text('PRIVATE KEY', encoding='utf-8')
+    (root / 'client.p12').write_bytes(b'p12')
+    (root / 'cert.pfx').write_bytes(b'pfx')
+    (root / 'vault.kdbx').write_bytes(b'kdbx')
+
+    for allowed in ('index.html', 'style.css', 'app.js', 'data.json', 'icon.svg', 'pixel.png', 'triggers/analyze.md'):
+        response = await client.get(f'/api/canvas/{conv["id"]}/{allowed}')
+        assert response.status_code == 200, f'Expected 200 for {allowed}, got {response.status_code}'
+
+    blocked_paths = (
+        '.env',
+        '.env.local',
+        '.gitignore',
+        '.git/config',
+        'nested/.ssh/id_rsa',
+        'cert.pem',
+        'nested/private.key',
+        'UPPER.KEY',
+        'client.p12',
+        'cert.pfx',
+        'vault.kdbx',
+        'cert.pem.',
+        'cert.pem ',
+        'cert.pem::$DATA',
+        '.missing-dotfile',
+        'missing.key',
+    )
+    for blocked in blocked_paths:
+        http_resp = await client.get(f'/api/canvas/{conv["id"]}/{blocked}')
+        assert http_resp.status_code == 403, f'Expected 403 via HTTP for {blocked}, got {http_resp.status_code}'
+        direct_resp = await server.serve_canvas_file(conv['id'], blocked)
+        assert direct_resp.status_code == 403, f'Expected 403 directly for {blocked}, got {direct_resp.status_code}'
+
+    listed = await client.get(f'/api/canvas/{conv["id"]}')
+    assert listed.status_code == 200
+    listed_files = set(listed.json()['files'])
+    assert {'index.html', 'style.css', 'app.js', 'data.json', 'icon.svg', 'pixel.png'}.issubset(listed_files)
+    assert listed_files.isdisjoint({'.env', '.env.local', '.gitignore', 'cert.pem', 'UPPER.KEY', 'client.p12', 'cert.pfx', 'vault.kdbx'})

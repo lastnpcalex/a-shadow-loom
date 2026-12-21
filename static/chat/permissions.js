@@ -41,6 +41,8 @@ function showPermissionPrompt(data) {
 
     const toolName = escapeHtml(data.tool_name || 'Unknown');
     const isPlan = data.tool_name === 'ExitPlanMode' || data.tool_name === 'exit_plan_mode';
+    const isPush = data.approval_method === 'loom_file_push' || data.tool_name === 'PushFiles';
+    let selectedGrantDir = '';
 
     if (isPlan) {
         prompt.className = 'permission-prompt plan-prompt';
@@ -63,6 +65,97 @@ function showPermissionPrompt(data) {
             '<button class="btn-permission allow plan-approve" data-perm-action="allow" data-request-id="' + data.request_id + '">Approve Plan</button>' +
             '<button class="btn-permission deny plan-revise" data-perm-action="deny" data-request-id="' + data.request_id + '">Revise</button>' +
             '</div>';
+    } else if (isPush) {
+        const formatPushBytes = bytes => {
+            const n = Number(bytes);
+            if (!Number.isFinite(n) || n < 0) return '';
+            if (n < 1024) return `${n} B`;
+            if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+            if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+            return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+        };
+        const isDestructive = data.risk_level === 'destructive';
+        prompt.className = 'permission-prompt push-prompt' + (isDestructive ? ' destructive-permission' : '');
+        const pushReq = data.push_request || data.tool_input?.push_request || {};
+        const files = Array.isArray(pushReq.files) ? pushReq.files : [];
+        const scopeOptions = Array.isArray(pushReq.grant_scope_options) ? pushReq.grant_scope_options : [];
+        selectedGrantDir = pushReq.default_grant_dir || scopeOptions[0] || '';
+        const riskReason = escapeHtml(data.risk_reason || '');
+        const canAlways = data.supports_allow_all !== false && scopeOptions.length > 0;
+        const rowsHtml = files.map(f => {
+            const sizeText = formatPushBytes(f.bytes);
+            const badges = [
+                f.will_overwrite
+                    ? '<span class="push-file-badge is-overwrite">OVERWRITE</span>'
+                    : '<span class="push-file-badge is-new">NEW</span>',
+                f.will_create_dir ? '<span class="push-file-badge is-folder">+FOLDER</span>' : '',
+            ].filter(Boolean).join(' ');
+            return '<div class="push-file-row">' +
+                '<div class="push-file-src"><code>' + escapeHtml(f.source_rel || '') + '</code>' +
+                (sizeText ? '<span class="push-file-size">' + escapeHtml(sizeText) + '</span>' : '') +
+                '<span class="push-file-badges">' + badges + '</span></div>' +
+                '<div class="push-file-dst">&rarr; <code>' + escapeHtml(f.destination || '') + '</code></div>' +
+                '</div>';
+        }).join('');
+        // Grant folders are untrusted path text. The pills are built with DOM
+        // properties below; only static markup and escaped text use innerHTML.
+        const pillsHtml = canAlways
+            ? '<div class="push-scope-picker">' +
+              '<div class="push-scope-label">Folder saved if you click Allow always:</div>' +
+              '<div class="push-scope-pills"></div>' +
+              '<div class="push-scope-hint">Saves <code></code> (and subfolders) for this workspace across restarts.</div>' +
+              '</div>'
+            : (data.rule_preview ? '<div class="permission-tool">' + escapeHtml(data.rule_preview) + '</div>' : '');
+        const allowAlwaysBtn = canAlways
+            ? '<button type="button" class="btn-permission allow-all" data-perm-action="allow-all">Allow always</button>'
+            : '';
+        prompt.innerHTML = '<div class="permission-header">' +
+            '<span class="permission-icon">' + (isDestructive ? '&#x26A0;' : '&#x1F4E4;') + '</span>' +
+            '<span class="permission-title">' + (isDestructive ? 'File Push Request — Warning' : 'File Push Request') + '</span>' +
+            '</div>' +
+            '<div class="permission-body">' +
+            (riskReason ? '<div class="permission-risk">' + riskReason + '</div>' : '') +
+            '<div class="push-file-list">' + (rowsHtml || '<pre>' + escapeHtml(data.input_summary || '') + '</pre>') + '</div>' +
+            pillsHtml +
+            '</div>' +
+            '<input class="permission-feedback-input" type="text" maxlength="4000" placeholder="Optional note to the agent">' +
+            '<div class="permission-actions">' +
+            '<button type="button" class="btn-permission allow" data-perm-action="allow">Allow once</button>' +
+            allowAlwaysBtn +
+            '<button type="button" class="btn-permission deny" data-perm-action="deny">Deny</button>' +
+            '</div>';
+        prompt.querySelectorAll('.btn-permission').forEach(btn => {
+            btn.dataset.requestId = String(data.request_id ?? '');
+        });
+        const pillsHost = prompt.querySelector('.push-scope-pills');
+        if (pillsHost) {
+            scopeOptions.forEach((rawOpt, idx) => {
+                const opt = String(rawOpt ?? '');
+                const active = opt === selectedGrantDir || (!selectedGrantDir && idx === 0);
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'push-scope-pill' + (active ? ' active' : '');
+                btn.dataset.grantDir = opt;
+                btn.title = opt;
+                btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+                btn.textContent = opt;
+                pillsHost.appendChild(btn);
+            });
+        }
+        const initialHintCode = prompt.querySelector('.push-scope-hint code');
+        if (initialHintCode) initialHintCode.textContent = selectedGrantDir;
+        prompt.querySelectorAll('.push-scope-pill').forEach(pill => {
+            pill.addEventListener('click', () => {
+                selectedGrantDir = pill.dataset.grantDir || '';
+                prompt.querySelectorAll('.push-scope-pill').forEach(other => {
+                    const isActive = other === pill;
+                    other.classList.toggle('active', isActive);
+                    other.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+                });
+                const hintCode = prompt.querySelector('.push-scope-hint code');
+                if (hintCode) hintCode.textContent = selectedGrantDir;
+            });
+        });
     } else {
         const isDestructive = data.risk_level === 'destructive';
         prompt.className = 'permission-prompt' + (isDestructive ? ' destructive-permission' : '');
@@ -100,42 +193,35 @@ function showPermissionPrompt(data) {
             const always = action === 'allow-all';
             const feedback = (prompt.querySelector('.permission-feedback-input')?.value || '').trim();
 
-            if (State.ws && State.ws.readyState === WebSocket.OPEN) {
-                State.ws.send(JSON.stringify({
-                    action: 'permission_response',
-                    request_id: requestId,
-                    allow: allow,
-                    always: always,
-                    feedback: feedback,
-                }));
+            if (!State.ws || State.ws.readyState !== WebSocket.OPEN) {
+                showToast('Reconnect before responding to this request.', 'error');
+                return;
             }
-
-            // Disable buttons while waiting
-            prompt.querySelectorAll('.btn-permission').forEach(b => b.disabled = true);
-            const feedbackInput = prompt.querySelector('.permission-feedback-input');
-            if (feedbackInput) feedbackInput.disabled = true;
-            prompt.querySelector('.permission-title').textContent =
-                allow ? 'Allowed' + (always ? ' (branch)' : '') : 'Denied';
-            prompt.classList.add(allow ? 'resolved-allow' : 'resolved-deny');
-
-            // Also clear the notification bell
+            const wsPayload = {
+                action: 'permission_response',
+                request_id: requestId,
+                allow, always, feedback,
+            };
+            if (isPush && always && selectedGrantDir) {
+                wsPayload.grant_dir = selectedGrantDir;
+            }
+            State.ws.send(JSON.stringify(wsPayload));
+            window._lastPermissionUiDismissAt = Date.now();
+            resolvePermissionPrompt(requestId, allow);
             resolvePermissionNotification(requestId, allow, feedback);
-
-            // If this was a plan approval, flip dropdown back to Act
-            if (prompt.classList.contains('plan-prompt') && allow) {
-                const permSel = document.getElementById('cc-permission-mode-inline');
-                if (permSel) permSel.value = 'default';
-            }
         });
     });
 
-    contentEl.appendChild(prompt);
+    // Show newest pending requests first.
+    contentEl.insertBefore(prompt, contentEl.firstChild);
     scrollToBottom();
 }
 
 function _permissionPromptHost(data) {
-    // During an active stream, permission prompts belong in the draft assistant
-    // message. Outside an active stream, render a standalone prompt message
+    // During an active stream, anchor permission prompts in a dedicated dock
+    // directly above .stream-thinking-footer ("Looming...") so subsequent tool
+    // calls or streaming output in .message-content never bury pending prompts.
+    // Outside an active stream, reuse a bottom-anchored standalone prompt card
     // without creating/changing streamingDiv; a fake streamingDiv leaks state
     // and can make later turns look split or stuck.
     if (streamingDiv && !streamingDiv.isConnected) {
@@ -150,41 +236,47 @@ function _permissionPromptHost(data) {
                 data.draft_msg_id || draft?.id,
             );
         }
-        return streamingDiv?.querySelector('.message-content') || null;
+        if (!streamingDiv) return null;
+        let dock = streamingDiv.querySelector(':scope > .permission-prompt-dock');
+        if (!dock) {
+            dock = document.createElement('div');
+            dock.className = 'permission-prompt-dock';
+        }
+        const footer = streamingDiv.querySelector(':scope > .stream-thinking-footer, :scope > .message-footer');
+        streamingDiv.insertBefore(dock, footer || null);
+        return dock;
     }
 
     const container = document.getElementById('messages');
     if (!container) return null;
-    const host = document.createElement('div');
-    host.className = 'message assistant permission-message';
-    host.innerHTML = '<div class="message-header">' +
-        '<span class="message-role">Loom</span>' +
-        '</div>' +
-        '<div class="message-content"></div>';
-    container.appendChild(host);
-    return host.querySelector('.message-content');
+    let host = container.querySelector(':scope > .message.permission-message');
+    if (!host) {
+        host = document.createElement('div');
+        host.className = 'message assistant permission-message';
+        host.innerHTML = '<div class="message-header">' +
+            '<span class="message-role">Loom</span>' +
+            '</div>' +
+            '<div class="message-content permission-prompt-dock"></div>';
+    }
+    const planBar = container.querySelector(':scope > #plan-bar');
+    container.insertBefore(host, planBar || null);
+    return host.querySelector('.permission-prompt-dock') || host.querySelector('.message-content');
 }
 
-function resolvePermissionPrompt(requestId, allowed, feedback = '', decisionSource = '') {
-    // Update the prompt if it hasn't been updated yet (e.g., from timeout)
-    const prompt = document.querySelector(`.permission-prompt[data-request-id="${requestId}"]`);
-    if (prompt && !prompt.classList.contains('resolved-allow') && !prompt.classList.contains('resolved-deny')) {
-        prompt.querySelectorAll('.btn-permission').forEach(b => b.disabled = true);
-        const feedbackInput = prompt.querySelector('.permission-feedback-input');
-        if (feedbackInput) {
-            if (feedback && !feedbackInput.value) feedbackInput.value = feedback;
-            feedbackInput.disabled = true;
-        }
-        prompt.querySelector('.permission-title').textContent =
-            allowed ? 'Allowed' : (decisionSource === 'loom_timeout' ? 'Expired' : 'Denied');
-        prompt.classList.add(allowed ? 'resolved-allow' : 'resolved-deny');
-
-        // If this was a plan approval, flip dropdown back to Act
-        if (prompt.classList.contains('plan-prompt') && allowed) {
-            const permSel = document.getElementById('cc-permission-mode-inline');
-            if (permSel) permSel.value = 'default';
-        }
+function resolvePermissionPrompt(requestId, allowed) {
+    // A decision can arrive while the stream card is still being rebuilt.
+    if (State._pendingPermPrompts?.length) {
+        State._pendingPermPrompts = State._pendingPermPrompts.filter(p => p.request_id !== requestId);
     }
+    const prompt = document.querySelector(`.permission-prompt[data-request-id="${requestId}"]`);
+    if (!prompt) return;
+    if (prompt.classList.contains('plan-prompt') && allowed) {
+        const permSel = document.getElementById('cc-permission-mode-inline');
+        if (permSel) permSel.value = 'default';
+    }
+    const host = prompt.closest('.permission-message');
+    prompt.remove();
+    if (host && !host.querySelector('.permission-prompt')) host.remove();
 }
 
 // ── AskUserQuestion / ExitPlanMode Rendering ──

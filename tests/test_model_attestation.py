@@ -6,6 +6,134 @@ from pathlib import Path
 import pytest
 
 
+@pytest.mark.parametrize("model,adapter,harness", [
+    ("sonnet", "claude_client", "Claude Code"),
+    ("gpt-6-astra", "codex_client", "Codex app-server"),
+    ("gemini:gemini-3.7-flash-high", "gemini_client", "Antigravity (agy)"),
+    ("openrouter:z-ai/glm-5.3-flash", "claude_client", "Claude Code"),
+    ("umans-coder", "claude_client", "Claude Code"),
+    ("fixture.gguf", "claude_client", "Claude Code"),
+    ("dream:fixture", "claude_client", "Claude Code"),
+])
+async def test_launch_failure_preserves_requested_turn_identity(
+    tmp_database, tmp_path, monkeypatch, model, adapter, harness,
+):
+    import asyncio
+    import server
+    from exo.core import database as db
+
+    sent = []
+    async def send(_conv_id, payload):
+        sent.append(payload)
+
+    async def reject(*args, **kwargs):
+        # Inspect durable identity at the actual launch boundary, before any
+        # adapter has returned evidence (missing executable/auth/budget).
+        leaf = await db.get_active_leaf(conv["id"])
+        att = json.loads(leaf["model_attestation"])
+        assert att["requested_model"] == model
+        assert att["harness"] == harness
+        assert att["status"] == "requested"
+        assert not att.get("effective_model")
+        snapshot = server._generation_snapshots[(conv["id"], parent["id"], 1234)]
+        assert snapshot["model_attestation"] == att
+        raise RuntimeError("synthetic startup failure")
+
+    monkeypatch.setattr(server, "_ws_send", send)
+    monkeypatch.setattr(server, "_generation_snapshots", {})
+    async def shim_ready():
+        return True, "isolated shim fixture"
+    monkeypatch.setattr(server, "_ensure_dream_shim_running", shim_ready)
+    method = {"claude_client": "run_claude", "codex_client": "run_codex",
+              "gemini_client": "run_gemini"}[adapter]
+    monkeypatch.setattr(getattr(server, adapter), method, reject)
+    conv = await db.create_conversation("Identity before launch", mode="claude", project_dir=str(tmp_path))
+    await db.update_conversation_fields(conv["id"], cc_model=model, parallel_agents_enabled=1)
+    conv = await db.get_conversation(conv["id"])
+    parent = await db.add_message(conv["id"], "user", "hello")
+    async def run():
+        asyncio.current_task()._gen_key = (conv["id"], parent["id"], 1234)
+        await server._handle_claude_generation(None, conv["id"], conv,
+            {"action": "generate", "parent_id": parent["id"], "cc_model": model})
+    await asyncio.create_task(run())
+    leaf = await db.get_active_leaf(conv["id"])
+    assert "synthetic startup failure" in leaf["content"]
+    # A later selection cannot rewrite this failed turn.
+    await db.update_conversation_fields(conv["id"], mode="goose", cc_model="goose:other")
+    saved = await db.get_message(leaf["id"])
+    att = json.loads(saved["model_attestation"])
+    assert (att["harness"], att["requested_model"], att["status"]) == (harness, model, "requested")
+    start = next(event for event in sent if event["type"] == "stream_start")
+    assert start["model_attestation"] == att
+
+
+async def test_requested_identity_yields_to_runtime_evidence_without_downgrading(tmp_database):
+    from exo.core import database as db
+    from exo.runtime.model_routing import (
+        requested_turn_model_attestation, _record_turn_model_attestation,
+    )
+    conv = await db.create_conversation("Identity evidence progression")
+    for harness in ("Claude Code", "Codex app-server", "Antigravity (agy)", "Goose ACP",
+                    "Llama Server", "OpenRouter API", "Dream"):
+        draft = await db.add_message(conv["id"], "assistant", "fixture")
+        requested = requested_turn_model_attestation("selected", harness)
+        async def record(att):
+            return await _record_turn_model_attestation(conv["id"], draft["id"], None, att)
+        assert (await record(requested))["verification_level"] == "selection"
+        runtime = dict(status="verified", harness=harness, requested_model="selected",
+                       effective_model="actual", source="fixture_runtime", verification_level="provider_response")
+        assert await record(runtime) == runtime
+        assert await record(requested) == runtime
+        mismatch = {**runtime, "status": "mismatch"}
+        assert await record(mismatch) == mismatch
+        assert await record(requested) == mismatch
+
+
+@pytest.mark.parametrize("ooda", [False, True])
+@pytest.mark.parametrize("model,harness", [
+    ("fixture.gguf", "Llama Server"),
+    ("openrouter:z-ai/glm-5.3-flash", "OpenRouter API"),
+    ("diffusiongemma-test", "Dream Engine"),
+])
+async def test_completion_identity_precedes_transport_failure(tmp_database, monkeypatch, ooda, model, harness):
+    from unittest.mock import AsyncMock
+    from exo.core import database as db
+    import server
+
+    monkeypatch.setattr(server.config, "dream_model", "diffusiongemma-test")
+
+    conv = await db.create_conversation("Completion identity", mode="weave")
+    await db.update_conversation_fields(conv["id"], system_only=1, system_prompt="Fixture",
+                                       local_model=model)
+    conv = await db.get_conversation(conv["id"])
+    parent = await db.add_message(conv["id"], "user", "fixture")
+    sent = []
+    async def send(_cid, payload):
+        sent.append(payload)
+    async def reject(*args, **kwargs):
+        evidence = next(e["attestation"] for e in sent if e["type"] == "model_attestation")
+        assert evidence["harness"] == harness
+        assert evidence["requested_model"] == model
+        assert evidence["status"] == "configured"
+        assert not evidence.get("effective_model")
+        raise RuntimeError("synthetic completion failure")
+    async def stream(*args, **kwargs):
+        await reject()
+        yield "unreachable"
+    monkeypatch.setattr(server, "_ws_send", send)
+    monkeypatch.setattr(server, "stream_chat", stream)
+    monkeypatch.setattr('exo.context.context_manager.update_rolling_summary', AsyncMock())
+    if ooda:
+        monkeypatch.setattr(server, "sync_chat", reject)
+        handler = server._handle_ooda_generation
+    else:
+        from tests.test_api import _mock_weave_writer
+        _mock_weave_writer(monkeypatch, stream)
+        handler = server._handle_weave_generation
+    await handler(None, conv["id"], conv, {"action": "generate", "parent_id": parent["id"]})
+    assert any(e["type"] == "error" and "synthetic completion failure" in e["error"] for e in sent)
+
+
 def test_claude_code_records_harness_then_provider_model_evidence():
     from exo.providers import claude_client
 
@@ -273,7 +401,7 @@ def test_legacy_codex_attestation_recovers_harness_from_evidence_source():
 
     source = read_frontend_source(Path(__file__).resolve().parent.parent / 'static' / 'chat.js')
     assert "codex_app_server_thread_response: ['Codex app-server', 'harness']" in source
-    assert "sourceDefaults?.[0] || _harnessLabelForModel(model)" in source
+    assert "att.harness = sourceDefaults?.[0] || recoveryHarness" in source
 
 
 def test_gpt6_is_recognized_as_codex_across_backend_and_frontend():
@@ -298,16 +426,27 @@ def test_streaming_draft_and_attestation_survive_live_repaints():
     assert "['Session continuity', continuityLabel]" in source
     assert "continuityReason === 'provider_boundary' ? 'harness handoff'" in source
     assert "continuityReason === 'model_boundary' ? 'model handoff'" in source
+    # A branch with no prior assistant turn starts a session; it is not a rebuild.
+    assert "continuityReason === 'no_prior_session' ? 'new session'" in source
+    assert "continuityReason === 'no_assistant_session' ? 'new session'" in source
 
 
 def test_all_generation_families_persist_model_attestations():
-    source = (Path(__file__).resolve().parent.parent / "server.py").read_text(
-        encoding="utf-8"
-    )
-
+    import importlib
     import inspect
+    import re
+
     import server
-    # Check each remaining implementation, not a count inflated by retired handlers.
+
+    # Follow a wrapper to whichever module owns the body, so this guard survives
+    # each extraction instead of silently reading a stub.
     for name in ("_handle_claude_generation", "_handle_goose_generation",
                  "_handle_ooda_generation", "_handle_weave_generation"):
-        assert "_record_turn_model_attestation(" in inspect.getsource(getattr(server, name)), name
+        wrapper = inspect.getsource(getattr(server, name))
+        moved = re.search(r"await (\w+)\.run_(\w+)\(\s*websocket", wrapper)
+        body = wrapper
+        if moved:
+            module = importlib.import_module(f"exo.generation.{moved.group(1)}")
+            body = inspect.getsource(getattr(module, f"run_{moved.group(2)}"))
+        assert re.search(r"record_(turn_model_)?attestation\s*=", wrapper) or \
+            re.search(r"record_(turn_model_)?attestation\b", body), name

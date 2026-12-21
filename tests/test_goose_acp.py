@@ -6,6 +6,8 @@ from contextlib import closing
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures('shipped_model_registry')
+
 
 @pytest.fixture(autouse=True)
 def offline_openrouter_budget_status(monkeypatch):
@@ -19,14 +21,14 @@ def offline_openrouter_budget_status(monkeypatch):
 async def drain_adapter_background_tasks(tmp_database):
     """Finish this fixture's idle/queue callbacks before its database closes."""
     import server
-    existing = set(server._background_tasks)
+    existing = set(server._application_tasks.tasks)
     try:
         yield
     finally:
         # Completed generation tasks enqueue their idle/queue callbacks on the
         # next loop tick, after an adapter test's awaited task has returned.
         await asyncio.sleep(0)
-        pending = [task for task in server._background_tasks - existing if not task.done()]
+        pending = [task for task in server._application_tasks.tasks - existing if not task.done()]
         if pending:
             await asyncio.wait_for(asyncio.gather(*pending), timeout=10)
 
@@ -36,6 +38,85 @@ async def _create_goose_adapter_test_conversation(db, title, **kwargs):
     conv = await db.create_conversation(title, **kwargs)
     await db.update_conversation_fields(conv["id"], parallel_agents_enabled=1)
     return await db.get_conversation(conv["id"])
+
+
+
+def test_goose_reports_the_session_model_it_actually_holds():
+    """Goose returns its model as an ACP config option, not models.currentModelId.
+
+    Reading only the latter left every Goose turn attested as launch
+    configuration, and left a model switch unproven.
+    """
+    from exo.providers import goose_client
+
+    result = {"configOptions": [
+        {"id": "provider", "currentValue": "openrouter"},
+        {"id": "model", "currentValue": "z-ai/glm-5.3-flash"},
+    ]}
+    assert goose_client._goose_config_option(result, "model") == "z-ai/glm-5.3-flash"
+    assert goose_client._goose_config_option(result, "thinking_effort") == ""
+
+    verified = goose_client._goose_model_attestation(
+        "goose:openrouter:z-ai/glm-5.3-flash", "openrouter:z-ai/glm-5.3-flash",
+    )
+    assert verified["status"] == "verified"
+    assert verified["source"] == "goose_acp_session_model_state"
+    assert verified["verification_level"] == "harness"
+
+    mismatch = goose_client._goose_model_attestation(
+        "goose:openrouter:z-ai/glm-5.3-flash", "llama:z-ai/glm-5.3-flash",
+    )
+    assert mismatch["status"] == "mismatch"
+
+
+async def test_goose_model_switch_requires_the_reported_model(monkeypatch):
+    """An unproven switch must fail so the turn rebuilds instead of mislabelling."""
+    from exo.providers import goose_client
+
+    calls = []
+
+    async def reporting(rpc, method, params, proc, state, timeout=60.0):
+        calls.append((method, params))
+        return {"configOptions": [{"id": "model", "currentValue": "z-ai/glm-5.2"}]}
+
+    monkeypatch.setattr(goose_client, "_rpc_request_via_reader", reporting)
+    reported = await goose_client._switch_goose_session_model(
+        None, "session-1", "goose:openrouter:z-ai/glm-5.2", None, {},
+    )
+    assert reported == "z-ai/glm-5.2"
+    assert calls == [("session/set_config_option", {
+        "sessionId": "session-1", "configId": "model", "value": "z-ai/glm-5.2",
+    })]
+
+    async def stale(rpc, method, params, proc, state, timeout=60.0):
+        return {"configOptions": [{"id": "model", "currentValue": "z-ai/glm-5.3-flash"}]}
+
+    monkeypatch.setattr(goose_client, "_rpc_request_via_reader", stale)
+    with pytest.raises(RuntimeError, match="model switch rejected"):
+        await goose_client._switch_goose_session_model(
+            None, "session-1", "goose:openrouter:z-ai/glm-5.2", None, {},
+        )
+
+    async def silent(rpc, method, params, proc, state, timeout=60.0):
+        return {}
+
+    monkeypatch.setattr(goose_client, "_rpc_request_via_reader", silent)
+    with pytest.raises(RuntimeError, match="model switch rejected"):
+        await goose_client._switch_goose_session_model(
+            None, "session-1", "goose:openrouter:z-ai/glm-5.2", None, {},
+        )
+
+    # A timeout is a rejection too: the turn layer only recognizes this phrase,
+    # so an unwrapped transport error would abort instead of rebuilding.
+    async def timed_out(rpc, method, params, proc, state, timeout=60.0):
+        raise asyncio.TimeoutError("goose session/set_config_option timed out")
+
+    monkeypatch.setattr(goose_client, "_rpc_request_via_reader", timed_out)
+    with pytest.raises(RuntimeError) as refusal:
+        await goose_client._switch_goose_session_model(
+            None, "session-1", "goose:openrouter:z-ai/glm-5.2", None, {},
+        )
+    assert "goose model switch rejected" in str(refusal.value).casefold()
 
 
 async def test_goose_launch_inherits_page_and_scope_from_generation_task(monkeypatch, tmp_path):
@@ -562,7 +643,7 @@ async def test_goose_rpc_timeout_names_method():
 def test_server_goose_models_are_in_main_picker():
     import server
 
-    groups = {group["group"]: group["models"] for group in server.CC_MODELS}
+    groups = {group["group"]: group["models"] for group in server._model_catalog.groups}
     assert "Goose ACP" in groups
     values = {m["value"] for m in groups["Goose ACP"]}
     assert "goose:openrouter:z-ai/glm-5.3-flash" in values
@@ -1231,12 +1312,16 @@ async def test_goose_finalizes_content_and_usage_tokens(monkeypatch, tmp_databas
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("provider_diagnostic", [None, "matching", "other_session", "stale"])
 async def test_goose_ams_error_footer_persists_partial_failure_without_replay(
-    monkeypatch, tmp_database, tmp_path
+    monkeypatch, tmp_database, tmp_path, provider_diagnostic
 ):
+    from datetime import datetime, timedelta, timezone
+
     from exo.core import database as db
     import server
 
+    monkeypatch.setenv("APPDATA", str(tmp_path))
     conv = await _create_goose_adapter_test_conversation(
         db, "Goose AMS Failure", mode="goose", project_dir=str(tmp_path)
     )
@@ -1257,8 +1342,38 @@ async def test_goose_ams_error_footer_persists_partial_failure_without_replay(
     )
     calls = []
 
+    error_detail = (
+        "Rate limit exceeded: Provider returned error" if provider_diagnostic
+        else "Server error: Upstream idle timeout exceeded."
+    )
+
     async def fake_run_goose(prompt, **kwargs):
         calls.append(kwargs)
+        if provider_diagnostic:
+            now = datetime.now(timezone.utc)
+            log_dir = tmp_path / "Block" / "Goose" / "data" / "logs" / "cli" / now.astimezone().date().isoformat()
+            log_dir.mkdir(parents=True)
+            stamp = now - timedelta(minutes=1) if provider_diagnostic == "stale" else now
+            session = "a-different-session" if provider_diagnostic == "other_session" else "goose-ams-fork"
+            def entry(target, message, offset):
+                return json.dumps({
+                    "timestamp": (stamp + timedelta(seconds=offset)).isoformat(),
+                    "target": target, "fields": {"message": message},
+                    "span": {"session.id": session},
+                })
+
+            (log_dir / "goose.log").write_text("\n".join([
+                entry("goose_providers::http_status", (
+                    'Provider request failed with status: 429 Too Many Requests. '
+                    'Payload: Some(Object {"metadata": Object {"raw": String("RESOURCE_EXHAUSTED: '
+                    'Your project is temporarily rate-limited to prevent exceeding its monthly spending cap. '
+                    'Private provider payload must stay private."), "provider_name": String("Google AI Studio"), '
+                    '"is_byok": Bool(true), "limit_source": String("upstream_provider_account")}}). '
+                    'Returning error: RateLimitExceeded'
+                ), 0),
+                entry("goose::agents::agent", "Error: " + error_detail, 0),
+                "",
+            ]), encoding="utf-8")
 
         class Proc:
             pid = 4491
@@ -1282,7 +1397,7 @@ async def test_goose_ams_error_footer_persists_partial_failure_without_replay(
             yield {
                 "type": "text_delta",
                 "text": (
-                    "Ran into this error: Server error: Upstream idle timeout exceeded.\n\n"
+                    f"Ran into this error: {error_detail}\n\n"
                     "Please retry if you think this is a transient or recoverable error."
                 ),
             }
@@ -1315,6 +1430,8 @@ async def test_goose_ams_error_footer_persists_partial_failure_without_replay(
     assert "Goose turn failed" in leaf["content"]
     assert "Please retry if you think" not in leaf["content"]
     assert "write completed" in leaf["content_blocks"]
+    assert ("monthly spending cap" in leaf["content"]) is (provider_diagnostic == "matching")
+    assert "Private provider payload" not in leaf["content"]
 
 
 @pytest.mark.asyncio
@@ -1589,6 +1706,39 @@ async def test_goose_generation_does_not_persist_blank_exception(monkeypatch, tm
 
     leaf = await db.get_active_leaf(conv["id"])
     assert leaf["content"] == "[Error: Goose operation timed out]"
+
+
+@pytest.mark.asyncio
+async def test_goose_budget_rejection_keeps_selected_identity_without_claude_fallback(
+        monkeypatch, tmp_database, tmp_path):
+    from unittest.mock import AsyncMock
+    from exo.core import database as db
+    import server
+
+    model = 'goose:openrouter:z-ai/glm-5.2'
+    conv = await _create_goose_adapter_test_conversation(
+        db, 'Goose budget error', mode='goose', project_dir=str(tmp_path))
+    await db.update_conversation_fields(conv['id'], cc_model=model)
+    user = await db.add_message(conv['id'], 'user', 'Fixture request')
+    error = 'OpenRouter monthly budget reached: $40.58 used, $40.00 limit'
+
+    async def reject(*args, **kwargs):
+        raise ValueError(error)
+
+    claude = AsyncMock(side_effect=AssertionError('Goose must not fall back to Claude'))
+    monkeypatch.setattr(server.goose_client, 'run_goose', reject)
+    monkeypatch.setattr(server.claude_client, 'run_claude', claude)
+    await server._handle_goose_generation(None, conv['id'], await db.get_conversation(conv['id']),
+        {'action': 'generate', 'parent_id': user['id']})
+    leaf = await db.get_active_leaf(conv['id'])
+    assert leaf['content'] == f'[Error: {error}]'
+    assert leaf['cc_model_used'] == model and leaf['cc_session_mode'] == 'goose'
+    att = json.loads(leaf['model_attestation'])
+    assert att['harness'] == 'Goose ACP'
+    assert att['requested_model'] == model
+    assert att['status'] == 'requested'
+    assert not att.get('effective_model')
+    claude.assert_not_called()
 
 
 @pytest.mark.asyncio

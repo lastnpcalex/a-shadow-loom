@@ -88,16 +88,16 @@ attached_*.webp
 # Cloudflare development cache and local Worker state
 .wrangler/
 
-# User config (persisted settings from UI; per-bot variants like config-sync-conflict.json)
+# User config (persisted settings from UI; per-bot variants like config-alt-host.json)
 config.json
 config-*.json
 # Admin-managed OpenRouter model slugs (overrides model_catalog.json; see model_registry.py)
 model_overrides.json
 
-# OneDrive sync conflicts / per-bot duplicate copies (e.g. admin-sync-conflict.js,
-# app-sync-conflict.js, index-sync-conflict.html). These are OneDrive-generated
-# duplicates, not source — never track anything with the sync-conflict suffix.
-*sync-conflict*
+# OneDrive sync conflicts / per-bot duplicate copies (e.g. admin-alt-host.js,
+# app-alt-host.js, index-alt-host.html). These are OneDrive-generated
+# duplicates, not source — never track anything with the alt-host suffix.
+*alt-host*
 
 # Screenshots
 Screenshot*.png
@@ -146,6 +146,7 @@ _test_*.py
 # Standalone extension sources and regression tests are also product files.
 !extensions/nrol-ao/tests/test_*.py
 !extensions/nrol-ao/bin/
+!extensions/pareto-frontier/tests/test_*.py
 
 # Temporary / backup files
 temp_*
@@ -194,6 +195,7 @@ haikus.md
 pytest-tmp-*/
 # Workspace-local pytest basetemps and scratch probes
 /.tmp_*
+/tmp/
 /$null
 /artifacts/
 /pareto_frontier*.png

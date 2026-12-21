@@ -107,6 +107,42 @@ async def test_reopened_page_without_remembered_run_shows_status_and_lands_final
     assert await page.locator('#chat-connection-status').count() == 0
 
 
+async def test_tab_return_restores_landed_row_lost_by_stream_teardown(mobile_browser):
+    """A landed row retired with a stream shell returns on the next resync.
+
+    Reconnect rebuilds can bind a live shell to a landed draft's id and retire
+    its saved row; tearing the shell down then left the reply missing, and the
+    unchanged message list made every later resync skip repainting it.
+    """
+    page, conv, user, assistant, _ = mobile_browser
+    await open_conversation(page, conv, assistant)
+    await page.evaluate('''async ({conv,assistant}) => {
+        await selectServerLoomCursor(conv.id, assistant.id);
+        await loadMessages(conv.id, {preserveView:true});
+        switchView('chat');
+    }''', {'conv': conv, 'assistant': assistant})
+    await page.wait_for_load_state('networkidle')
+    await page.wait_for_function('!refreshTree._pending && !State.ws._needsSync')
+    row = f'.message[data-msg-id="{assistant["id"]}"]'
+    await expect(page.locator(row)).to_have_count(1)
+    await page.evaluate('''assistant => {
+        document.querySelector(`.message[data-msg-id="${assistant.id}"]`).remove();
+        appendStreamingMessage(null, null, assistant.id);
+        removeStreamingMessage();
+        _clearTerminalStreamState({clearParallel:true});
+    }''', assistant)
+    await expect(page.locator(row)).to_have_count(0)
+    await page.evaluate("_probeWSOnResume('visibilitychange')")
+    await expect(page.locator(row)).to_have_count(1, timeout=8000)
+    assert 'Saved paragraph 59' in await page.locator(row).inner_text()
+    ordered = await page.evaluate('''({user,assistant}) => {
+        const u = document.querySelector(`.message[data-msg-id="${user.id}"]`);
+        const a = document.querySelector(`.message[data-msg-id="${assistant.id}"]`);
+        return !!(u.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING);
+    }''', {'user': user, 'assistant': assistant})
+    assert ordered
+
+
 async def test_snapshot_and_direct_tree_calls_do_not_build_hidden_mobile_tree(mobile_browser):
     page, conv, user, assistant, _ = mobile_browser
     await open_conversation(page, conv, assistant)

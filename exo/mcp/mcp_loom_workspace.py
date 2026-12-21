@@ -61,12 +61,12 @@ def _post_json(port: str, endpoint: str, payload: dict, timeout: float | None = 
     protocols = ("http", "https")
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    ctx.verify_mode = ssl.CERT_NONE  # pqc-allow: loopback self-signed local relay
     last_error = ""
     for proto in protocols:
         url = f"{proto}://127.0.0.1:{port}{endpoint}"
         try:
-            with httpx.Client(verify=False, timeout=timeout) as client:
+            with httpx.Client(verify=False, timeout=timeout) as client:  # pqc-allow: loopback self-signed local relay
                 response = client.post(url, json=payload)
                 response.raise_for_status()
                 return response.json() if response.content else {}
@@ -252,6 +252,7 @@ def apply_unified_patch(patch: str) -> str:
                 text=True,
                 capture_output=True,
                 timeout=30,
+                creationflags=0x08000000 if sys.platform == "win32" else 0,
             )
         finally:
             Path(patch_path).unlink(missing_ok=True)
@@ -317,6 +318,7 @@ def run_command(command: str, cwd: str = ".", timeout_sec: int = 60, max_output_
             errors="replace",
             capture_output=True,
             timeout=timeout,
+            creationflags=0x08000000 if sys.platform == "win32" else 0,
         )
     except subprocess.TimeoutExpired as e:
         stdout = e.stdout or ""
@@ -335,11 +337,12 @@ def run_command(command: str, cwd: str = ".", timeout_sec: int = 60, max_output_
 
 
 @mcp.tool()
-def read_text_file(file_path: str, max_chars: int = _DEFAULT_OUTPUT_CHARS) -> str:
+def read_text_file(file_path: str, max_chars: int = _DEFAULT_OUTPUT_CHARS, offset_chars: int = 0) -> str:
     """Read a UTF-8 text file after explicit Loom approval.
 
     Use this only when normal read tools are blocked or the file is sensitive.
-    The path must stay inside LOOM_WORKSPACE_ROOT.
+    The path must stay inside LOOM_WORKSPACE_ROOT. offset_chars skips that many
+    Unicode characters for paging; max_chars bounds the returned excerpt.
     """
     cfg = _cfg()
     if isinstance(cfg, str):
@@ -349,19 +352,20 @@ def read_text_file(file_path: str, max_chars: int = _DEFAULT_OUTPUT_CHARS) -> st
         target = _resolve_inside(root, file_path)
     except Exception as e:
         return f"Error: {e}"
-    if not target.exists() or not target.is_file():
-        return f"Error: not a file: {target}"
-
     denied = _ask_permission("SensitiveRead", {"file_path": str(target)})
     if denied:
         return f"Denied: {denied}"
 
     output_limit = _output_limit(max_chars)
     try:
+        if offset_chars < 0:
+            return "Error: offset_chars must be nonnegative"
+        if not target.exists() or not target.is_file():
+            return f"Error: not a file: {target}"
         text = target.read_text(encoding="utf-8", errors="replace")
     except Exception as e:
         return f"Error reading {target}: {e}"
-    return _limit_text(text, output_limit)
+    return _limit_text(text[offset_chars:], output_limit)
 
 
 @mcp.tool()

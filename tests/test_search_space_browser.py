@@ -71,9 +71,7 @@ async def test_search_space_classification_route_and_cited_result(
             await expect(row).to_have_count(1)
             select_all = page.get_by_role('checkbox', name='Select all', exact=True)
             await expect(select_all).to_be_disabled()
-            finder_box = await page.locator('.search-space-branch-finder').bounding_box()
-            scope_box = await page.locator('#search-space-scope-settings').bounding_box()
-            assert finder_box['y'] + finder_box['height'] <= scope_box['y']
+            await expect(page.locator('#search-space-scope-settings')).to_be_visible()
             sidebar = page.locator('.search-space-sidebar')
             conversation_panel = page.locator('.search-space-conversation')
             sidebar_box = await sidebar.bounding_box()
@@ -84,21 +82,10 @@ async def test_search_space_classification_route_and_cited_result(
             await select_all.check()
             await expect(row.locator('input[type="checkbox"]')).to_be_checked()
             await expect(page.locator("#search-space-route")).to_contain_text("GLM 5.3 Flash")
-            branch_link = page.locator('.search-space-branch-link')
-            await expect(branch_link).to_have_count(1)
-            await expect(branch_link).to_contain_text('Migration checkpoint')
-            await expect(branch_link).to_have_attribute('href', f"/?conversation={conversation['id']}&branch={message['id']}&view=chat")
-            await page.get_by_role('searchbox', name='Find branch', exact=True).fill('unmatched branch')
-            await expect(branch_link).to_have_count(0)
-            await page.get_by_role('searchbox', name='Find branch', exact=True).fill('migration')
-            await expect(branch_link).to_have_count(1)
             await select_all.uncheck()
             await expect(row.locator('input[type="checkbox"]')).not_to_be_checked()
-            await expect(branch_link).to_have_count(0)
-            await expect(page.locator('#search-space-branch-results')).to_contain_text('Select a workspace')
             await row.locator('input[type="checkbox"]').check()
             await expect(select_all).to_be_checked()
-            await expect(branch_link).to_have_count(1)
             await page.locator("#search-space-question").fill("Where did Phoenix land?")
             await page.locator("#btn-search-space-run").click()
             await expect(page.locator('.search-space-pending .search-space-user')).to_have_text('Where did Phoenix land?')
@@ -155,6 +142,62 @@ async def test_search_space_classification_route_and_cited_result(
             await expect(row).to_be_hidden()
             await page.locator('#search-space-scope-settings summary').click()
             await expect(row).to_be_visible()
+            assert not errors, errors
+            await browser.close()
+    finally:
+        fixture.should_exit = True
+        await asyncio.wait_for(task, timeout=10)
+
+
+async def test_search_space_shows_titles_filters_pins_current_and_bulk_toggles(
+    tmp_database, tmp_path, monkeypatch, isolate_model_discovery
+):
+    import server
+
+    isolate_model_discovery()
+    alpha = tmp_path / "alpha-project"
+    beta = tmp_path / "beta-project"
+    alpha.mkdir()
+    beta.mkdir()
+    conv_alpha = await db.create_conversation("Alpha Atlas", mode="codex", project_dir=str(alpha))
+    conv_beta = await db.create_conversation("Beta Beacon", mode="codex", project_dir=str(beta))
+    await db.add_message(conv_alpha["id"], "assistant", "Alpha note")
+    await db.add_message(conv_beta["id"], "assistant", "Beta note")
+    monkeypatch.setattr(server, "_search_index", SearchIndex(tmp_path / "machine-state" / "search.sqlite3", embeddings=FixtureEncoder()))
+    port = _free_port()
+    fixture = uvicorn.Server(uvicorn.Config(server.app, host="127.0.0.1", port=port, lifespan="off", log_level="warning", ws="websockets-sansio"))
+    task = asyncio.create_task(fixture.serve())
+    await _eventually(lambda: fixture.started)
+    try:
+        async with playwright.async_playwright() as pw:
+            browser = await pw.chromium.launch(headless=True)
+            page = await browser.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            await page.route("**/api/local/all-models", lambda route: route.fulfill(json={"models": []}))
+            await page.route("**/api/health", lambda route: route.fulfill(json={"status": "mock"}))
+            await page.goto(f"http://127.0.0.1:{port}/?conversation={conv_alpha['id']}&view=chat", wait_until="domcontentloaded")
+            await expect(page.locator('#header-search-space')).to_be_visible()
+            await page.locator('#header-search-space').click()
+            await expect(page.locator('#search-space-panel')).to_be_visible()
+            rows = page.locator(".search-space-workspace")
+            await expect(rows).to_have_count(2)
+            first = rows.nth(0)
+            await expect(first).to_contain_text("alpha-project")
+            await expect(first).to_contain_text("Alpha Atlas")
+            await expect(first.locator(".search-space-current-badge")).to_have_text("Current")
+
+            filter_input = page.get_by_role("searchbox", name="Filter workspaces", exact=True)
+            await filter_input.fill("Beacon")
+            await expect(page.locator(".search-space-workspace:not(.hidden)")).to_have_count(1)
+            await expect(page.locator(".search-space-workspace:not(.hidden)")).to_contain_text("beta-project")
+
+            await page.locator("#search-space-bulk-policy").select_option("cloud")
+            await page.locator("#btn-search-space-bulk-apply").click()
+            await expect(page.locator(".search-space-workspace:not(.hidden) select")).to_have_value("cloud")
+            await filter_input.fill("")
+            await expect(page.locator(".search-space-workspace:not(.hidden)")).to_have_count(2)
+            await expect(first.locator("select")).to_have_value("excluded")
             assert not errors, errors
             await browser.close()
     finally:

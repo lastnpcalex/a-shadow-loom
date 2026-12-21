@@ -3,7 +3,7 @@
 Two bug classes are pinned here:
 
 1. Cross-file drift — a model slug added to one registry (openrouter_client,
-   server.CC_MODELS, model_context, static/*.js) but missed in another. Cheap,
+   server._model_catalog.groups, model_context, static/*.js) but missed in another. Cheap,
    offline, always runs.
 2. Invented slugs — a slug that looks plausible but does not exist upstream, so
    the model only fails at generation time with "It may not exist or you may not
@@ -49,7 +49,7 @@ def test_registered_slugs_are_recognized_everywhere():
 def test_registered_slugs_appear_in_cc_model_picker():
     import server
 
-    groups = {g["group"]: g["models"] for g in server.CC_MODELS}
+    groups = {g["group"]: g["models"] for g in server._model_catalog.groups}
     assert "OpenRouter" in groups, "OpenRouter group missing from CC_MODELS"
     picker = {m["value"] for m in groups["OpenRouter"]}
 
@@ -242,6 +242,63 @@ async def test_openrouter_monthly_and_provider_caps_and_under_budget(monkeypatch
         await router.ensure_budget_available(status=status)
     status['limit_remaining'] = 10
     assert await router.ensure_budget_available(status=status, projected_cost_usd=.01) == status
+
+
+async def test_openrouter_weekly_budget_restarts_with_the_month(monkeypatch):
+    # Sunday the 1st: OpenRouter's weekly counter still holds last month's
+    # Monday-to-Saturday spend, but the monthly counter has restarted.
+    from exo.providers import openrouter_client as router
+    monkeypatch.setattr(router.config, 'openrouter_weekly_limit_usd', 12.5)
+    monkeypatch.setattr(router.config, 'openrouter_monthly_limit_usd', 50)
+    month_start = {'usage_weekly': 12.4, 'usage_monthly': 0.3}
+    assert await router.ensure_budget_available(status=month_start, projected_cost_usd=1) == month_start
+    with pytest.raises(router.OpenRouterBudgetError, match=r'weekly budget reached: \$12\.30 used'):
+        await router.ensure_budget_available(status={'usage_weekly': 12.3, 'usage_monthly': 12.3},
+                                             projected_cost_usd=.5)
+    # The monthly counter is required evidence for the aligned weekly window.
+    monkeypatch.setattr(router.config, 'openrouter_monthly_limit_usd', 0)
+    with pytest.raises(router.OpenRouterBudgetError, match='usage_monthly unavailable'):
+        await router.ensure_budget_available(status={'usage_weekly': 1})
+
+
+def test_usage_snapshot_aligns_weekly_spend_to_the_month():
+    from exo.providers.openrouter_client import align_weekly_to_month
+    raw = {'usage_daily': 0.3, 'usage_weekly': 12.4, 'usage_monthly': 0.3,
+           'byok_usage_weekly': 4, 'byok_usage_monthly': 1, 'limit': None}
+    assert align_weekly_to_month(raw) == {**raw, 'usage_weekly': 0.3, 'byok_usage_weekly': 1}
+    assert raw['usage_weekly'] == 12.4  # the provider status is not mutated
+    mid_month = {'usage_weekly': 3, 'usage_monthly': 20}
+    assert align_weekly_to_month(mid_month) == mid_month
+    # Missing counters stay missing rather than becoming another figure.
+    assert align_weekly_to_month({'usage_weekly': 3}) == {'usage_weekly': 3}
+    assert align_weekly_to_month({'usage_weekly': None, 'usage_monthly': 2})['usage_weekly'] is None
+
+
+def test_weekly_reset_countdown_stops_at_the_first_of_the_month():
+    import shutil
+    import subprocess
+    from pathlib import Path
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node is required to execute the reset countdown')
+    root = Path(__file__).resolve().parents[1]
+    admin = root.joinpath('static/admin/admin-openrouter.js').read_text(encoding='utf-8')
+    function = 'function openRouterNextReset' + admin.split('function openRouterNextReset', 1)[1].split('\nfunction ', 1)[0]
+    script = function + """
+const assert = require('node:assert/strict');
+const at = (iso, period) => openRouterNextReset(period, new Date(iso)).toISOString();
+// Thursday 29 October: the month ends before Monday 2 November.
+assert.equal(at('2026-10-29T12:00:00Z', 'weekly'), '2026-11-01T00:00:00.000Z');
+assert.equal(at('2026-10-29T12:00:00Z', 'monthly'), '2026-11-01T00:00:00.000Z');
+// Sunday 1 November: the short week ends on Monday.
+assert.equal(at('2026-11-01T12:00:00Z', 'weekly'), '2026-11-02T00:00:00.000Z');
+// Mid-month weeks keep the Monday reset.
+assert.equal(at('2026-11-11T12:00:00Z', 'weekly'), '2026-11-16T00:00:00.000Z');
+assert.equal(at('2026-11-11T12:00:00Z', 'daily'), '2026-11-12T00:00:00.000Z');
+"""
+    subprocess.run([node, '-e', script], check=True, capture_output=True, text=True)
+    settings = root.joinpath('static/settings-usage.js').read_text(encoding='utf-8')
+    assert "Math.min(month, Date.UTC(y, m, d + (8 - (now.getUTCDay() || 7))))" in settings
 
 
 @pytest.mark.skipif(

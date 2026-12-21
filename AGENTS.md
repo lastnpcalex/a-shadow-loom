@@ -42,7 +42,12 @@ moves or removals. Never omit a failing test. Modeled policy, coordination,
 access, search and context changes also require `tools/check.py formal PROJECT`
 and matching Python/JS conformance. `formal/projects.toml` pins proof ownership
 and exact oracle mappings. Run isolated lifecycle/permission preflights when
-changing those production boundaries. Report commands, outcomes, failures,
+changing those production boundaries. Levels 0-3 are not sufficient for a change to a
+user-facing flow: also run a **level-4 exploratory pass** — spawn an exploratory
+subagent, give it the user's goal and the running instance (never the diff), and have it
+drive the real system and report what it observed. See
+[docs/agents/verification.md](docs/agents/verification.md). A check never observed
+failing is not evidence that it passes. Report commands, outcomes, failures,
 unavailable prerequisites and skips; native checks are explicit opt-ins.
 
 ## Runtime and workspace invariants

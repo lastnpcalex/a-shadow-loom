@@ -14,9 +14,8 @@
 #modal-usage .quota-window { padding: 4px 0; }
 #modal-usage .quota-window { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: baseline; }
 #modal-usage .quota-window span { text-align: right; margin: 0; }
-#modal-usage .quota-window progress, #modal-usage .quota-window small { grid-column: 1 / -1; }
-#modal-usage .quota-window progress { margin: 4px 0; }
-#modal-usage .quota-window small { margin-top: 0; }
+#modal-usage .quota-window progress, #modal-usage .quota-window .quota-pace-overlay { grid-column: 1 / -1; grid-row: 2; margin: 4px 0; align-self: start; }
+#modal-usage .quota-window small { grid-column: 1 / -1; grid-row: 3; margin-top: 0; }
 #modal-usage #provider-usage-status.quota-ready { display: none; }
 #modal-usage .quota-details { display: none; }
 #modal-usage .hint { font-size: 12px; margin: 6px 0; color: var(--text-secondary); }

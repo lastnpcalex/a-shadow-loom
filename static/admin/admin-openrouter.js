@@ -12,12 +12,14 @@ function openRouterMoney(value) {
     return n === null ? 'Unavailable' : `$${n.toFixed(2)}`;
 }
 
-// OpenRouter windows reset at 00:00 UTC: daily each day, weekly on Monday, monthly on the 1st.
+// Windows reset at 00:00 UTC: daily each day, monthly on the 1st, and EXO's
+// weekly window on Monday or the 1st, whichever comes first.
 function openRouterNextReset(period, now = new Date()) {
     const y = now.getUTCFullYear(), m = now.getUTCMonth(), d = now.getUTCDate();
     if (period === 'daily') return new Date(Date.UTC(y, m, d + 1));
-    if (period === 'weekly') return new Date(Date.UTC(y, m, d + (8 - (now.getUTCDay() || 7))));
-    return new Date(Date.UTC(y, m + 1, 1));
+    const month = new Date(Date.UTC(y, m + 1, 1));
+    if (period === 'weekly') return new Date(Math.min(month, Date.UTC(y, m, d + (8 - (now.getUTCDay() || 7)))));
+    return month;
 }
 
 function openRouterResetText(period) {
@@ -53,12 +55,20 @@ function renderOpenRouter(snapshot) {
             : `${capLabel}: ${openRouterMoney(limit)}${remaining !== null
                 ? ` · ${remaining < 0 ? openRouterMoney(-remaining) + ' over' : openRouterMoney(remaining) + ' left'}` : ''}`;
         const byok = openRouterNumber(key[`byok_usage_${period}`]);
+        const segmentedClass = period === 'daily' ? '' : ' quota-segmented';
+        const scale = period === 'weekly'
+            ? ' style="--quota-segments: 7" title="One segment is one day’s share of the weekly budget (about 14.3%)."'
+            : period === 'monthly' ? ' style="--quota-segments: 4" title="One segment is a weekly pacing target of 25% of the monthly budget."' : '';
+        const periodWin = percent !== null ? window.quotaBurnOverlay?.periodWindow(period, !dailyKeyCap) : null;
+        const overlayHtml = percent !== null
+            ? (window.quotaBurnOverlay?.html(percent, periodWin?.elapsed, 0, {period, clipToMonth: !dailyKeyCap}) || '')
+            : '';
         return `<div class="openrouter-period${percent >= 100 ? ' exhausted' : percent >= 80 ? ' nearing' : ''}" data-period="${period}">
-            <h3 title="${period === 'daily' ? 'Resets daily at 00:00 UTC (5:00 PM PDT / 4:00 PM PST)' : period === 'weekly' ? 'Resets weekly at 00:00 UTC' : 'Resets monthly at 00:00 UTC'}">${label}</h3><div class="openrouter-spend">${openRouterMoney(used)}</div>
+            <h3 title="${period === 'daily' ? 'Resets daily at 00:00 UTC (5:00 PM PDT / 4:00 PM PST)' : period === 'weekly' ? 'Resets Mondays and on the 1st at 00:00 UTC' : 'Resets monthly at 00:00 UTC'}">${label}</h3><div class="openrouter-spend">${openRouterMoney(used)}</div>
             <div class="openrouter-budget">${esc(budget)}</div>
             <div class="empty-note openrouter-reset" data-reset-period="${period}">${esc(openRouterResetText(period))}</div>
             ${providerCap && localLimit > 0 ? `<div class="empty-note">OpenRouter key cap: ${openRouterMoney(keyLimit)} · ${openRouterMoney(key.limit_remaining)} left</div>` : ''}
-            ${percent !== null ? `<div class="openrouter-meter" role="progressbar" aria-label="${label} ${capLabel}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(1)}"><span style="width:${percent}%"></span></div>` : ''}
+            ${percent !== null ? `<div class="openrouter-meter${segmentedClass}"${scale} role="progressbar" aria-label="${label} ${capLabel}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${percent.toFixed(1)}"><span style="width:${percent}%"></span>${overlayHtml}</div>` : ''}
             ${byok > 0 ? `<div class="empty-note">BYOK: ${openRouterMoney(byok)} (separate)</div>` : ''}
         </div>`;
     }).join('');
@@ -87,8 +97,9 @@ async function loadOpenRouterUsage({ force = false } = {}) {
     openRouterLoading = true;
     openRouterLastAttempt = Date.now();
     const button = document.getElementById('btn-openrouter-refresh');
+    const mediaButton = document.getElementById('btn-media-usage-refresh');
     const status = document.getElementById('openrouter-monitor-status');
-    button.disabled = true;
+    button.disabled = mediaButton.disabled = true;
     status.textContent = 'Checking OpenRouter usage…';
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30000);
@@ -97,6 +108,7 @@ async function loadOpenRouterUsage({ force = false } = {}) {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
         if (typeof data.api_key_configured !== 'boolean') throw new Error('Usage monitor response unavailable.');
+        window.renderMediaUsage(data);
         const failedKey = data.api_key_configured && !data.current_key;
         if (!failedKey || !openRouterLastSnapshot) {
             renderOpenRouter(data);
@@ -108,12 +120,13 @@ async function loadOpenRouterUsage({ force = false } = {}) {
             ? `${warning || 'Key usage unavailable.'} Displayed counters are not current.`
             : `Updated ${new Date(data.fetched_at * 1000).toLocaleTimeString()}${warning ? ' · ' + warning : ''}`;
     } catch (error) {
+        window.renderMediaUsage(null);
         card.classList.add('stale');
         status.textContent = `Usage unavailable: ${error.name === 'AbortError' ? 'request timed out' : error.message}. ${openRouterLastSnapshot ? 'Last known counters retained; not current.' : 'No usage confirmed.'}`;
     } finally {
         clearTimeout(timer);
         openRouterLoading = false;
-        button.disabled = false;
+        button.disabled = mediaButton.disabled = false;
     }
 }
 
@@ -122,6 +135,7 @@ setInterval(() => {
     document.querySelectorAll('.openrouter-reset[data-reset-period]').forEach(el => {
         el.textContent = openRouterResetText(el.dataset.resetPeriod);
     });
+    window.quotaBurnOverlay?.tick();
 }, 60000);
 
 document.addEventListener('visibilitychange', () => {
@@ -145,6 +159,66 @@ function _orKeyValue(secret) {
     return `${base}${secret.source ? ` (${secret.source})` : ''}`;
 }
 
+const _OR_INSTANCE_LABELS = {
+    openrouter_weekly_limit_usd: 'weekly',
+    openrouter_monthly_limit_usd: 'monthly',
+    openrouter_media_weekly_limit_usd: 'media weekly',
+    openrouter_media_monthly_limit_usd: 'media monthly',
+    openrouter_max_prompt_price_per_mtok: 'max prompt $/1M',
+    openrouter_max_completion_price_per_mtok: 'max output $/1M',
+    openrouter_base_url: 'base URL',
+};
+
+function _orValueText(value) {
+    return value === null || value === undefined || value === '' ? 'not set' : String(value);
+}
+
+function _orInstanceStatus(text, isError = false) {
+    const el = document.getElementById('or-instances-status');
+    if (!el) return;
+    el.textContent = text;
+    el.style.color = isError ? 'var(--red, #ff5a5a)' : '';
+}
+
+// Drift means a Loom is enforcing a different guardrail than the one Admin shows.
+function _orInstanceSyncText(instances) {
+    if (!Array.isArray(instances) || !instances.length) return 'No other Looms are registered.';
+    const parts = instances.map(instance => {
+        if (instance.in_sync) return `${instance.label} ✓`;
+        const drift = Object.entries(instance.drift || {}).slice(0, 2)
+            .map(([key, value]) => `${_OR_INSTANCE_LABELS[key] || key} ${_orValueText(value)}`);
+        return `${instance.label}${drift.length ? ` — ${drift.join(', ')}` : ''}`;
+    });
+    return `Other Looms: ${parts.join(' · ')}.`;
+}
+
+function _orApplyResultText(data) {
+    const instances = Array.isArray(data.instances) ? data.instances : [];
+    const applied = instances.filter(instance => instance.status === 'applied')
+        .map(instance => (instance.via === 'config-file' ? `${instance.label} (starts with it)` : instance.label));
+    const failed = instances.filter(instance => instance.status !== 'applied')
+        .map(instance => `${instance.label}: ${instance.error || 'not applied'}`);
+    const parts = [applied.length ? `Applied to ${applied.join(', ')}` : 'No other Loom received it'];
+    if (failed.length) parts.push(`Failed: ${failed.join('; ')}`);
+    if (Array.isArray(data.main_missing) && data.main_missing.length) {
+        parts.push(`Main did not report ${data.main_missing.join(', ')}`);
+    }
+    return `Saved. ${parts.join('. ')}.`;
+}
+
+function _orRenderKeysStatus(sec) {
+    sec = sec || {};
+    const statusText = `Inference key: ${_orKeyValue(sec.api_key)} · Media key: ${_orKeyValue(sec.media_api_key)} · Management key: ${_orKeyValue(sec.management_key)}`;
+    const envNote = sec.media_api_key?.env_overrides_dotenv
+        ? ' (OPENROUTER_MEDIA_API_KEY environment variable overrides .env)'
+        : '';
+    _orSetStatus('or-keys-status', statusText + envNote);
+    const clearBtn = document.getElementById('btn-or-media-key-clear');
+    if (clearBtn) {
+        clearBtn.hidden = !(sec.media_api_key?.configured && sec.media_api_key?.source === '.env');
+    }
+}
+
 async function loadOpenRouterSettings({ force = false } = {}) {
     const status = document.getElementById('or-settings-status');
     try {
@@ -158,13 +232,15 @@ async function loadOpenRouterSettings({ force = false } = {}) {
         };
         set('or-weekly-limit', s.openrouter_weekly_limit_usd);
         set('or-monthly-limit', s.openrouter_monthly_limit_usd);
+        set('or-media-weekly-limit', s.openrouter_media_weekly_limit_usd);
+        set('or-media-monthly-limit', s.openrouter_media_monthly_limit_usd);
         set('or-prompt-price', s.openrouter_max_prompt_price_per_mtok);
         set('or-completion-price', s.openrouter_max_completion_price_per_mtok);
         set('or-base-url', s.openrouter_base_url);
-        const sec = data.secrets || {};
-        _orSetStatus('or-keys-status',
-            `Inference key: ${_orKeyValue(sec.api_key)} · Management key: ${_orKeyValue(sec.management_key)}`);
+        _orRenderKeysStatus(data.secrets);
         if (status) status.textContent = '';
+        const instances = Array.isArray(data.instances) ? data.instances : [];
+        _orInstanceStatus(_orInstanceSyncText(instances), instances.some(item => !item.in_sync || item.error));
     } catch (e) {
         _orSetStatus('or-settings-status', `Load failed: ${e.message || e}`, true);
     }
@@ -180,10 +256,14 @@ async function saveOpenRouterSettings() {
     const payload = {};
     const weekly = num('or-weekly-limit');
     const monthly = num('or-monthly-limit');
+    const mediaWeekly = num('or-media-weekly-limit');
+    const mediaMonthly = num('or-media-monthly-limit');
     const prompt = num('or-prompt-price');
     const completion = num('or-completion-price');
     if (weekly !== null) payload.openrouter_weekly_limit_usd = weekly;
     if (monthly !== null) payload.openrouter_monthly_limit_usd = monthly;
+    if (mediaWeekly !== null) payload.openrouter_media_weekly_limit_usd = mediaWeekly;
+    if (mediaMonthly !== null) payload.openrouter_media_monthly_limit_usd = mediaMonthly;
     if (prompt !== null) payload.openrouter_max_prompt_price_per_mtok = prompt;
     if (completion !== null) payload.openrouter_max_completion_price_per_mtok = completion;
     const baseEl = document.getElementById('or-base-url');
@@ -197,6 +277,10 @@ async function saveOpenRouterSettings() {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
         if (status) status.textContent = 'Saved.';
+        await loadOpenRouterSettings({ force: true });
+        _orInstanceStatus(_orApplyResultText(data),
+            (data.instances || []).some(item => item.status !== 'applied')
+            || (data.main_missing || []).length > 0);
         await loadOpenRouterUsage({ force: true });
     } catch (e) {
         _orSetStatus('or-settings-status', `Save failed: ${e.message || e}`, true);
@@ -207,8 +291,10 @@ async function saveOpenRouterKeys() {
     const status = document.getElementById('or-keys-status');
     const payload = {};
     const apiEl = document.getElementById('or-api-key');
+    const mediaEl = document.getElementById('or-media-api-key');
     const mgmtEl = document.getElementById('or-management-key');
     if (apiEl && apiEl.value.trim()) payload.api_key = apiEl.value.trim();
+    if (mediaEl && mediaEl.value.trim()) payload.media_api_key = mediaEl.value.trim();
     if (mgmtEl && mgmtEl.value.trim()) payload.management_key = mgmtEl.value.trim();
     if (!Object.keys(payload).length) {
         _orSetStatus('or-keys-status', 'Paste at least one key to save.', true);
@@ -223,21 +309,42 @@ async function saveOpenRouterKeys() {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
         if (apiEl) apiEl.value = '';
+        if (mediaEl) mediaEl.value = '';
         if (mgmtEl) mgmtEl.value = '';
-        const sec = data.secrets || {};
-        _orSetStatus('or-keys-status',
-            `Inference key: ${_orKeyValue(sec.api_key)} · Management key: ${_orKeyValue(sec.management_key)}`);
+        _orRenderKeysStatus(data.secrets);
         await loadOpenRouterUsage({ force: true });
     } catch (e) {
         _orSetStatus('or-keys-status', `Save failed: ${e.message || e}`, true);
     }
 }
 
+async function clearOpenRouterMediaKey() {
+    const status = document.getElementById('or-keys-status');
+    const mediaEl = document.getElementById('or-media-api-key');
+    if (status) status.textContent = 'Clearing media key…';
+    try {
+        const response = await fetch('/api/openrouter/secrets', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ clear_media_api_key: true }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        if (mediaEl) mediaEl.value = '';
+        _orRenderKeysStatus(data.secrets);
+        await loadOpenRouterUsage({ force: true });
+    } catch (e) {
+        _orSetStatus('or-keys-status', `Clear failed: ${e.message || e}`, true);
+    }
+}
+
 // ── OpenRouter model slugs editor ──────────────────────────────────────
 // Rows mirror the registry model shape: { backend: 'openrouter', id, label,
 // context_length, handoff_threshold, aliases[], routes[] }. Saving posts the
-// full list; Main validates it against the shared registry rules and
-// hot-reloads the pickers.
+// listed rows plus `hidden`: shipped slugs that were listed or already removed
+// and are no longer listed. Main validates both against the shared registry
+// rules and hot-reloads the pickers.
+let _orShippedLoaded = [];  // shipped entries listed in the editor
+let _orRemoved = [];        // shipped entries Main reports as removed
 
 function _orModelRow(m = {}) {
     const row = document.createElement('div');
@@ -304,6 +411,47 @@ function _collectOpenRouterModels() {
     return { models, errors };
 }
 
+// Shows the server's list: rows, plus the shipped slugs Main reports as removed.
+function _orApplyModelList(data) {
+    const container = document.getElementById('or-models-rows');
+    container.innerHTML = '';
+    for (const m of data.models || []) container.appendChild(_orModelRow(m));
+    _orShippedLoaded = (data.models || []).filter(m => m.shipped);
+    _orRenderRemoved(data.hidden || []);
+}
+
+function _orRenderRemoved(entries) {
+    _orRemoved = entries;
+    const box = document.getElementById('or-models-removed');
+    if (!box) return;
+    box.innerHTML = '';
+    box.hidden = !entries.length;
+    if (!entries.length) return;
+    const label = document.createElement('span');
+    label.className = 'empty-note';
+    label.textContent = 'Removed shipped models:';
+    box.appendChild(label);
+    for (const m of entries) {
+        const chip = document.createElement('span');
+        chip.className = 'or-removed-chip';
+        chip.textContent = m.id;
+        const restore = document.createElement('button');
+        restore.type = 'button';
+        restore.className = 'btn btn-ghost';
+        restore.textContent = 'Restore';
+        restore.addEventListener('click', () => _orRestoreModel(m));
+        chip.appendChild(restore);
+        box.appendChild(chip);
+    }
+}
+
+function _orRestoreModel(entry) {
+    _orRenderRemoved(_orRemoved.filter(m => m.id !== entry.id));
+    _orShippedLoaded.push(entry);
+    document.getElementById('or-models-rows').appendChild(_orModelRow(entry));
+    document.getElementById('or-models-status').textContent = `Restored ${entry.id}. Save Models to apply.`;
+}
+
 async function loadOpenRouterModels({ force = false } = {}) {
     const container = document.getElementById('or-models-rows');
     const status = document.getElementById('or-models-status');
@@ -315,8 +463,7 @@ async function loadOpenRouterModels({ force = false } = {}) {
         const response = await fetch('/api/models/openrouter', { cache: 'no-store' });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-        container.innerHTML = '';
-        for (const m of data.models || []) container.appendChild(_orModelRow(m));
+        _orApplyModelList(data);
         status.textContent = data.overrides_active
             ? 'Local overrides are active (saved rows replace same-ID catalog entries).'
             : 'No local overrides yet — these entries come from the shipped catalog. Saving starts an override set.';
@@ -332,18 +479,22 @@ async function saveOpenRouterModels() {
         status.textContent = errors.join(' ');
         return;
     }
+    // A shipped slug that was listed or already removed, and is not listed now, is removed.
+    const listed = new Set(models.map(m => m.id.toLowerCase()));
+    const candidates = new Map();
+    for (const m of [..._orShippedLoaded, ..._orRemoved]) candidates.set(m.id.toLowerCase(), m.id);
+    const hidden = [...candidates].filter(([key]) => !listed.has(key)).map(([, id]) => id);
     status.textContent = 'Validating and saving…';
     try {
         const response = await fetch('/api/models/openrouter', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ models }),
+            body: JSON.stringify({ models, hidden }),
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
-        const container = document.getElementById('or-models-rows');
-        container.innerHTML = '';
-        for (const m of data.models || []) container.appendChild(_orModelRow(m));
-        status.textContent = `Saved ${models.length} model(s) — pickers reloaded.`;
+        _orApplyModelList(data);
+        const removedNote = data.hidden?.length ? ` · ${data.hidden.length} removed` : '';
+        status.textContent = `Saved ${data.models.length} model(s)${removedNote} — pickers reloaded.`;
         await loadOpenRouterUsage({ force: true });
     } catch (e) {
         status.textContent = `Save failed: ${e.message || e}`;
@@ -352,8 +503,10 @@ async function saveOpenRouterModels() {
 
 // ── OpenRouter tab wiring ──────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('btn-media-usage-refresh').addEventListener('click', () => loadOpenRouterUsage({ force: true }));
     document.getElementById('btn-or-settings-save')?.addEventListener('click', saveOpenRouterSettings);
     document.getElementById('btn-or-keys-save')?.addEventListener('click', saveOpenRouterKeys);
+    document.getElementById('btn-or-media-key-clear')?.addEventListener('click', clearOpenRouterMediaKey);
     document.getElementById('btn-or-settings-reload')?.addEventListener('click', () => loadOpenRouterSettings({ force: true }));
     document.getElementById('btn-or-models-add')?.addEventListener('click', () => {
         const container = document.getElementById('or-models-rows');

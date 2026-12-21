@@ -15,9 +15,16 @@ import stat
 import time
 import uuid
 
+from exo.permissions.shell_policy import shell_command_text
+from exo.workspace.predelete_capture import capture_predelete, tree_fingerprint
 from exo.workspace.workspace_safety import (
     MAX_RECOVERY_FILE_BYTES, MAX_RECOVERY_TOTAL_BYTES, _store_blob,
     _write_json_atomic, default_recovery_root,
+)
+
+PREDELETE_CHANGED = (
+    "Loom workspace changed while approval was pending, so the pre-delete copy no longer matches. "
+    "Ask again so Loom can capture the current files; the old command was not authorized."
 )
 
 
@@ -34,6 +41,7 @@ class Mutation:
 class IntegrityCheck:
     entries: list[dict] = field(default_factory=list)
     review_reason: str = ""
+    delete_review_reason: str = ""
     error: str = ""
     manifest_path: str = ""
 
@@ -213,21 +221,56 @@ def live_version(path: Path) -> tuple[str | None, bytes | None]:
     return hashlib.sha256(data).hexdigest(), data
 
 
+def _recovery_roots(workspace, recovery_root) -> tuple[Path, Path]:
+    root = Path(workspace).resolve()
+    recovery = Path(recovery_root or default_recovery_root()).resolve()
+    if recovery == root or recovery.is_relative_to(root):
+        raise ValueError("Recovery storage must be outside the workspace")
+    return root, recovery
+
+
+def _predelete_check(result: IntegrityCheck, tool_name, tool_input, *, workspace, conversation_id, scope,
+                     recovery_root) -> IntegrityCheck:
+    """Capture what a destructive shell request would remove. Requests without a shell command pass through."""
+    if isinstance(tool_input, str):
+        try:
+            tool_input = json.loads(tool_input)
+        except ValueError:
+            pass
+    command = shell_command_text(tool_name, tool_input)
+    if not command:
+        return result
+    root, recovery = _recovery_roots(workspace, recovery_root)
+    requested = next((tool_input[k] for k in ("cwd", "workdir", "working_directory", "Cwd")
+                      if isinstance(tool_input, dict) and isinstance(tool_input.get(k), str) and tool_input[k]), ".")
+    base = Path(requested) if Path(requested).is_absolute() else root / requested
+    capture = capture_predelete(command, str(base), workspace=root, recovery=recovery,
+                                conversation_id=conversation_id, scope=scope)
+    result.entries.extend(capture.entries)
+    result.manifest_path = capture.manifest_path
+    if capture.reasons:
+        # A review reason forces a one-time prompt that carries the NOT BACKED UP warning.
+        result.review_reason = " ".join(capture.reasons[:4])
+        result.delete_review_reason = result.review_reason
+    return result
+
+
 def prepare_integrity_check(tool_name, tool_input, *, workspace, approval_method="", conversation_id=0, scope="", recovery_root=None) -> IntegrityCheck:
     result = IntegrityCheck()
     try:
         mutations = mutations_for_request(tool_name, tool_input, approval_method)
-        if not mutations or not workspace:
+        if not workspace:
             return result
+        if not mutations:
+            return _predelete_check(result, tool_name, tool_input, workspace=workspace,
+                                    conversation_id=conversation_id, scope=scope, recovery_root=recovery_root)
         if len(mutations) > 128:
             raise ValueError("Too many file targets in one request (maximum 128)")
-        root = Path(workspace).resolve()
-        recovery = Path(recovery_root or default_recovery_root()).resolve()
-        if recovery == root or recovery.is_relative_to(root):
-            raise ValueError("Recovery storage must be outside the workspace")
+        root, recovery = _recovery_roots(workspace, recovery_root)
         cwd = next((tool_input[k] for k in ("cwd", "workdir", "working_directory", "Cwd")
                     if isinstance(tool_input.get(k), str) and tool_input[k]), "") if isinstance(tool_input, dict) else ""
         reasons = []
+        delete_reasons = []
         total = 0
         for mutation in mutations:
             # Outside-workspace approvals keep their existing policy. Do not
@@ -258,7 +301,9 @@ def prepare_integrity_check(tool_name, tool_input, *, workspace, approval_method
             if mutation.kind == "replace" and not unchanged:
                 reasons.append(f"Replace existing file {relative} ({len(data)} bytes). A prior agent read is not verified; review preservation of existing functionality.")
             elif mutation.kind == "delete":
-                reasons.append(f"Delete existing file {relative} ({len(data)} bytes).")
+                msg = f"Delete existing file {relative} ({len(data)} bytes)."
+                reasons.append(msg)
+                delete_reasons.append(msg)
             elif data and mutation.before and mutation.before.encode("utf-8") == data:
                 reasons.append(f"Replace entire contents of {relative} through an Edit operation.")
             elif (data and mutation.removed_lines >= len(data.splitlines())) or mutation.removed_lines >= 25 or (mutation.removed_lines >= 5 and mutation.removed_lines * 2 >= len(data.splitlines())):
@@ -271,6 +316,9 @@ def prepare_integrity_check(tool_name, tool_input, *, workspace, approval_method
         result.review_reason = " ".join(reasons[:4])
         if result.review_reason and result.manifest_path:
             result.review_reason += f" Pre-write recovery: {result.manifest_path}. One-time approval only."
+        result.delete_review_reason = " ".join(delete_reasons[:4])
+        if result.delete_review_reason and result.manifest_path:
+            result.delete_review_reason += f" Pre-write recovery: {result.manifest_path}. One-time approval only."
     except (OSError, ValueError, TypeError) as exc:
         result.error = f"Loom workspace preservation could not verify this mutation: {exc}. No write was authorized."
     return result
@@ -280,8 +328,14 @@ def revalidate_integrity(check: IntegrityCheck) -> str:
     try:
         for entry in check.entries:
             path = checked_path(Path(entry["workspace"]), entry["path"])
+            if entry.get("kind") == "predelete_tree":
+                if tree_fingerprint(path) != (entry["file_count"], entry["total_bytes"]):
+                    return PREDELETE_CHANGED
+                continue
             digest, _ = live_version(path)
             if digest != entry["sha256"]:
+                if str(entry.get("kind", "")).startswith("predelete"):
+                    return PREDELETE_CHANGED
                 return "Loom workspace changed while approval was pending. Read the current file and submit a new scoped edit; the old write was not authorized."
     except (OSError, ValueError) as exc:
         return f"Loom could not revalidate the approved file: {exc}. The write was not authorized."
