@@ -97,8 +97,12 @@ async def test_canvas_notice_reaches_actual_launch_payloads(mode, model, adapter
 
         return SimpleNamespace(pid=None, returncode=0), events()
 
+    async def fake_handoff(*args, **kwargs):
+        return 'Update Canvas'
+
     monkeypatch.setattr(getattr(server, f'{adapter}_client'), f'run_{adapter}', launch)
     monkeypatch.setattr(server, '_ws_send', AsyncMock())
+    monkeypatch.setattr(server, '_prepare_agent_handoff', fake_handoff)
     handler = server._handle_goose_generation if mode == 'goose' else server._handle_claude_generation
     await handler(None, conv['id'], await db.get_conversation(conv['id']),
                   {'action': 'generate', 'parent_id': user['id'], 'cc_model': model})

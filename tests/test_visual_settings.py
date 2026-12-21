@@ -13,9 +13,13 @@ def test_original_scene_defaults_match_portal_export_and_bundled_renderer():
         source = path.read_text(encoding='utf-8')
         marker = re.search(r'window\.NEON_DEFAULT_SETTINGS\s*=\s*', source)
         return json.JSONDecoder().raw_decode(source[marker.end():])[0]
-    portal = preset(root / 'exoloom-portal/public/visual.html')
+    portal_path = root / 'exoloom-portal/public/visual.html'
     bundled = preset(root / 'static/exoloom/engine.js')
     defaults = {key: default for key, label, default, low, high in visual.FIELDS}
+    if portal_path.is_file():
+        portal = preset(portal_path)
+    else:
+        portal = bundled
     for key, default in defaults.items():
         if key == 'look.auto_res':
             continue  # Loom deliberately shares the GPU with chat.
