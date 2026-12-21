@@ -43,7 +43,10 @@ async def test_launch_failure_preserves_requested_turn_identity(
     monkeypatch.setattr(server, "_generation_snapshots", {})
     async def shim_ready():
         return True, "isolated shim fixture"
+    async def fake_handoff(*args, **kwargs):
+        return "hello"
     monkeypatch.setattr(server, "_ensure_dream_shim_running", shim_ready)
+    monkeypatch.setattr(server, "_prepare_agent_handoff", fake_handoff)
     method = {"claude_client": "run_claude", "codex_client": "run_codex",
               "gemini_client": "run_gemini"}[adapter]
     monkeypatch.setattr(getattr(server, adapter), method, reject)
@@ -376,7 +379,7 @@ def test_model_attestation_ui_labels_harness_and_evidence_level():
     assert "configured" in source
     assert "['Harness', att.harness]" in source
     assert "['Verification', att.verification_level]" in source
-    assert "${escapeHtml(harness)} · ${escapeHtml(model)}" in source
+    assert "${escapeHtml(harness)} · ${escapeHtml(displayModel)}" in source
     assert "Goose process configuration" in source
     assert "['Preparation', preparationLabel]" in source
     assert "Preparation ${index + 1}" in source

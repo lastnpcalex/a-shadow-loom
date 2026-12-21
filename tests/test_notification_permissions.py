@@ -120,6 +120,9 @@ def _portal_gateway():
 
 
 async def test_portal_gateway_proof_allows_bell_review_like_tailscale(pending, monkeypatch, tmp_path):
+    from pathlib import Path
+    if not (Path(__file__).parents[1] / 'exoloom-portal' / 'gateway.py').is_file():
+        pytest.skip('exoloom-portal package is excluded from public checkout')
     import json
     import uuid
     key = tmp_path / 'bridge.key'
