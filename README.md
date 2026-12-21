@@ -6,11 +6,9 @@
 
 # EX umbra Omnia
 
-A self-hosted web app that stores AI coding and chat sessions as a **branching tree** instead of a straight line. Start a task on one agent, fork a reply, hand the same branch to a different harness or local model, and keep every attempt.
+A self-hosted browser UI for running coding agents and local models in branching conversations. Fork any message, try a different agent or model on the new branch, and keep the old attempt around.
 
-Browser tabs show `EXO: <workspace title>`. Under the hood, the repo (`a-shadow-loom`), `LOOM_*` environment variables, and API routes keep the project's earlier **Loom** name for compatibility.
-
-**Who it's for:** people already running agent CLIs (`claude`, `codex`, `agy`, `goose`) or local `llama.cpp` models who want one browser UI across all of them. If you just want a hosted chat box, this is overkill.
+If you already use `claude`, `codex`, `agy`, `goose`, or `llama.cpp` and want them in one place, this is built for that. *(Formerly called Loom — browser tabs show `EXO: <workspace title>`, while the repo, API routes, and `LOOM_*` env vars keep the old name for compatibility.)*
 
 ---
 
