@@ -271,7 +271,8 @@ def syntax() -> int:
     return 0
 
 
-def test_suites(names, *, native=False, pytest_args=(), case_timeout=0, timeout=3600):
+def test_suites(names, *, native=False, pytest_args=(), case_timeout=0, timeout=3600,
+                skip_browser=False):
     if case_timeout < 0 or timeout <= 0:
         raise ValueError("Case timeout must be nonnegative and suite timeout positive")
     suites = load_inventory()
@@ -286,6 +287,13 @@ def test_suites(names, *, native=False, pytest_args=(), case_timeout=0, timeout=
         raise ValueError("Native checks require an explicit documented LOOM_RUN_* opt-in flag")
     paths = [path for name in selected for path in suites[name]["files"]]
     py = [path for path in paths if path.endswith(".py")]
+    if skip_browser:
+        browser_markers = ("browser", "mobile", "fullstack")
+        kept = [path for path in py if not any(marker in Path(path).name for marker in browser_markers)]
+        deferred = len(py) - len(kept)
+        if deferred:
+            print(f"Deferring {deferred} browser/mobile/fullstack test file(s) to the full CI tier.", flush=True)
+        py = kept
     js = [path for path in paths if path.endswith(".cjs")]
     # Keep project configuration and run identity out of child test processes.
     sys.path.insert(0, str(ROOT))
@@ -388,6 +396,8 @@ def main(argv=None) -> int:
     tests = sub.add_parser("test", help="Run named suites; default is all offline suites")
     tests.add_argument("--suite", action="append", default=[])
     tests.add_argument("--native", action="store_true")
+    tests.add_argument("--skip-browser", action="store_true",
+                       help="Defer *browser*, *mobile*, and *fullstack* Python files to the full tier")
     tests.add_argument("--case-timeout", type=float, default=0,
                        help="Bound each complete pytest case in seconds (0 disables)")
     tests.add_argument("--timeout", type=float, default=3600,
@@ -423,7 +433,8 @@ def main(argv=None) -> int:
         if args.action == "test":
             extra = args.pytest_args
             return test_suites(args.suite, native=args.native, case_timeout=args.case_timeout,
-                               timeout=args.timeout, pytest_args=extra[1:] if extra[:1] == ["--"] else extra)
+                               timeout=args.timeout, skip_browser=args.skip_browser,
+                               pytest_args=extra[1:] if extra[:1] == ["--"] else extra)
         if args.action == "formal":
             return formal(args.projects)
         if args.action == "acceptance":

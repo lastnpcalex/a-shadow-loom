@@ -2,8 +2,21 @@ name: Repository checks
 
 on:
   push:
+    branches: [braid, main]
   pull_request:
+  schedule:
+    # Weekly full browser + counted acceptance sweep (Monday 03:00 PST / 11:00 UTC).
+    - cron: "0 11 * * 1"
   workflow_dispatch:
+    inputs:
+      full:
+        description: Run full browser and counted acceptance checks
+        type: boolean
+        default: true
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -14,6 +27,7 @@ jobs:
     outputs:
       suites: ${{ steps.matrix.outputs.suites }}
       projects: ${{ steps.matrix.outputs.projects }}
+      full: ${{ steps.tier.outputs.full }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -24,17 +38,25 @@ jobs:
           node-version: "22"
       - run: python tools/check.py audit
       - run: python tools/check.py syntax
+      - run: python tools/check.py pqc
       - id: matrix
         run: |
           $matrix = python tools/check.py matrix | ConvertFrom-Json
           "suites=$($matrix.suites | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
           "projects=$($matrix.projects | ConvertTo-Json -Compress)" >> $env:GITHUB_OUTPUT
+      - id: tier
+        run: |
+          $event = "${{ github.event_name }}"
+          $hasFullLabel = "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}"
+          $dispatchFull = "${{ inputs.full }}"
+          $isFull = ($event -eq "push") -or ($event -eq "schedule") -or ($hasFullLabel -eq "true") -or ($event -eq "workflow_dispatch" -and $dispatchFull -ne "false")
+          "full=$($isFull.ToString().ToLower())" >> $env:GITHUB_OUTPUT
 
   offline-tests:
     needs: inventory-and-syntax
     runs-on: windows-latest
-    # The complete browser suite can take about 47 minutes on Windows;
-    # leave room for dependency/browser installation as well as the checks.
+    # Fast PR tier skips heavy *browser*/*mobile*/*fullstack* suites; full tier
+    # (braid/main pushes, weekly schedule, full-ci label, manual dispatch) runs all.
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -53,7 +75,13 @@ jobs:
           python -m pip install -r requirements-test.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -m playwright install chromium
-      - run: python tools/check.py test --suite ${{ matrix.suite }}
+      - name: Run suite (fast PR tier defers browser/mobile/fullstack files)
+        run: |
+          if ("${{ needs.inventory-and-syntax.outputs.full }}" -eq "true") {
+            python tools/check.py test --suite ${{ matrix.suite }}
+          } else {
+            python tools/check.py test --suite ${{ matrix.suite }} --skip-browser
+          }
 
   proofs:
     needs: inventory-and-syntax
@@ -78,6 +106,7 @@ jobs:
       - run: python tools/check.py formal ${{ matrix.project }}
 
   acceptance:
+    if: needs.inventory-and-syntax.outputs.full == 'true'
     needs: inventory-and-syntax
     runs-on: windows-latest
     timeout-minutes: 40
