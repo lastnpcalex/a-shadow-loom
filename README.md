@@ -6,7 +6,7 @@
 
 # EX umbra Omnia
 
-A self-hosted browser UI for running coding agents and local models in branching conversations. Fork any message, try a different agent or model on the new branch, and keep the old attempt around.
+A self-hosted browser UI for running coding agents and local models in branching conversations, with same-branch hand-offs between harnesses. Fork any message to try another approach, switch models mid-thread without starting over, and keep earlier attempts around.
 
 If you already use `claude`, `codex`, `agy`, `goose`, or `llama.cpp` and want them in one place, this is built for that. *(Formerly called Loom — browser tabs show `EXO: <workspace title>`, while the repo, API routes, and `LOOM_*` env vars keep the old name for compatibility.)*
 
