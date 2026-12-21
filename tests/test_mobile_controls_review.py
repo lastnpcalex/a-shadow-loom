@@ -13,21 +13,26 @@ async def test_mobile_controls_and_notice_dismissal(mobile_browser, tmp_path):
         await page.evaluate('syncWorkspaceLayout()')
         await page.screenshot(path=str(output / f'controls-{width}x{height}.png'))
         geometry = await page.evaluate('''() => Object.fromEntries(
-            ['cc-model-inline','cc-effort-inline','input-area','chat-workspace-toolbar'].map(id=>{
+            ['cc-harness-inline','cc-model-inline','cc-effort-inline','input-area','chat-workspace-toolbar'].map(id=>{
                 const e=document.getElementById(id),r=e.getBoundingClientRect();
                 return [id,{x:r.x,y:r.y,width:r.width,height:r.height,display:getComputedStyle(e).display}];
             }))''')
         print(width, geometry)
         # Approval profiles live in conversation settings, not this composer.
-        for selector in ['cc-model-inline', 'cc-effort-inline']:
+        for selector in ['cc-harness-inline', 'cc-model-inline', 'cc-effort-inline']:
             rect = geometry[selector]
             assert rect['display'] != 'none'
             # Landscape uses the compact wide-layout controls; portrait keeps
             # the larger mobile model/effort sizes.
-            assert rect['width'] >= (55 if width < 768 else 44)
+            assert rect['width'] >= (52 if width < 768 else 44)
             assert rect['x'] >= 0 and rect['x'] + rect['width'] <= width
             assert rect['y'] + rect['height'] <= height
         assert geometry['chat-workspace-toolbar']['height'] <= 56
+        toolbar_mask = await page.evaluate("""() => {
+            const s = getComputedStyle(document.getElementById('chat-workspace-toolbar'));
+            return s.maskImage || s.webkitMaskImage || 'none';
+        }""")
+        assert toolbar_mask in ('none', ''), toolbar_mask
         assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         await page.locator('#cc-effort-inline').select_option('medium')
         await page.wait_for_function("State.currentConv.cc_effort==='medium'")
@@ -35,11 +40,17 @@ async def test_mobile_controls_and_notice_dismissal(mobile_browser, tmp_path):
     # Existing native provider controls must also remain visible and save
     # effort without changing the selected model.
     await page.set_viewport_size({'width':390,'height':844})
-    models = await page.evaluate('''() => [_isAnthropicValue,_isCodexValue,_isOpenRouterValue,_isGooseValue].map(matches =>
-        [...document.getElementById('cc-model-inline').options].find(o=>!o.disabled &&
-            matches(o.value) && _supportsEffortValue(o.value))?.value)''')
-    assert all(models), models
-    for model in models:
+    models = []
+    for harness, matcher in [('claude', '_isAnthropicValue'), ('codex', '_isCodexValue'), ('openrouter', '_isOpenRouterValue'), ('goose', '_isGooseValue')]:
+        await page.locator('#cc-harness-inline').select_option(harness)
+        model = await page.evaluate(f'''() =>
+            [...document.getElementById('cc-model-inline').options].find(o => !o.disabled &&
+                {matcher}(o.value) && _supportsEffortValue(o.value))?.value''')
+        assert model, harness
+        models.append((harness, model))
+    for harness, model in models:
+        if await page.locator('#cc-harness-inline').input_value() != harness:
+            await page.locator('#cc-harness-inline').select_option(harness)
         await page.locator('#cc-model-inline').select_option(model)
         await page.wait_for_function('(model)=>State.currentConv.cc_model===model', arg=model)
         assert await page.locator('#cc-effort-inline').is_visible(), model
@@ -73,6 +84,8 @@ async def test_mobile_controls_and_notice_dismissal(mobile_browser, tmp_path):
 
     await page.evaluate('''() => handleWSMessage({type:'permission_notice',status:'pending',
         request_id:'fixture-orphan-notice',conv_id:999,message_id:888})''')
+    if await page.locator('#app-header.header-collapsed').count():
+        await page.locator('#btn-header-toggle').tap()
     await page.locator('#notif-bell').tap()
     await page.screenshot(path=str(output / 'notifications-390x844.png'))
     await page.get_by_role('button', name='Dismiss notification', exact=True).tap()

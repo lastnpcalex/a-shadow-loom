@@ -12,6 +12,8 @@ import contextlib
 import copy
 import hashlib
 import json
+import ntpath
+import re
 import secrets
 import socket
 
@@ -38,9 +40,68 @@ SUMMARY_NOTICE = (
     "outcomes before repeating actions.]\n"
 )
 
+_IMAGE_TOKEN_RESERVE = 4096
+_AV_MEDIA_TOKEN_RESERVE = 16384
+_MEDIA_BLOCK_TYPES = frozenset({"image_url", "input_audio", "video_url", "image"})
+_DATA_URI_BASE64_RE = re.compile(r"data:([a-zA-Z0-9.+/-]*);base64,[A-Za-z0-9+/=\r\n]{256,}")
+
 
 def _json(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+def _omit_data_uri(url: str) -> str:
+    if url.startswith("data:") and ";base64," in url:
+        mime = url[5:url.index(";base64,")] or "binary"
+        return f"[omitted {mime} base64 payload; original preserved in history]"
+    return url
+
+
+def _sanitize_for_summary(obj):
+    """Replace inline base64 media payloads with compact placeholders without mutating input."""
+    if isinstance(obj, str):
+        return _DATA_URI_BASE64_RE.sub(
+            lambda m: f"[omitted {m.group(1) or 'binary'} base64 payload; original preserved in history]",
+            obj,
+        )
+    if isinstance(obj, list):
+        return [_sanitize_for_summary(item) for item in obj]
+    if isinstance(obj, dict):
+        out = {k: _sanitize_for_summary(v) for k, v in obj.items()}
+        btype = out.get("type")
+        if btype in {"image_url", "video_url"}:
+            media = out.get(btype)
+            if isinstance(media, dict) and isinstance(media.get("url"), str):
+                out[btype] = {**media, "url": _omit_data_uri(media["url"])}
+            elif isinstance(media, str):
+                out[btype] = _omit_data_uri(media)
+        elif btype == "input_audio" and isinstance(out.get("input_audio"), dict):
+            audio = out["input_audio"]
+            if isinstance(audio.get("data"), str):
+                fmt = audio.get("format") or "audio"
+                out["input_audio"] = {
+                    **audio,
+                    "data": f"[omitted {fmt} base64 payload; original preserved in history]",
+                }
+        elif btype in {"image", "document"} and isinstance(out.get("source"), dict):
+            src = out["source"]
+            if src.get("type") == "base64" and isinstance(src.get("data"), str):
+                media_type = src.get("media_type") or btype
+                out["source"] = {
+                    **src,
+                    "data": f"[omitted {media_type} base64 payload; original preserved in history]",
+                }
+        return out
+    return obj
+
+
+def _same_summary_model(requested: str, reported: str) -> bool:
+    if requested == reported:
+        return True
+    # llama-server can report the GGUF path when the harness sends its filename.
+    return requested.lower().endswith(".gguf") and (
+        requested == ntpath.basename(reported) or reported == ntpath.basename(requested)
+    )
 
 
 def _strip_nul_bytes(obj):
@@ -68,11 +129,35 @@ def _real_user(message):
     ))
 
 
+def _is_media_only_user(message) -> bool:
+    if not isinstance(message, dict) or message.get("role") != "user":
+        return False
+    content = message.get("content")
+    if not isinstance(content, list) or not content:
+        return False
+    has_media = False
+    for block in content:
+        if not isinstance(block, dict):
+            return False
+        btype = block.get("type")
+        if btype in _MEDIA_BLOCK_TYPES:
+            has_media = True
+        elif btype == "text" and not str(block.get("text") or "").strip():
+            continue
+        else:
+            return False
+    return has_media
+
+
 def _history_boundary(history):
     """Never split a tool call from its result, including interleaved steering."""
     pending = set()
     boundary = 0
+    after_tool = False
     for i, message in enumerate(history):
+        if _is_media_only_user(message) and after_tool:
+            continue
+        after_tool = message.get("role") == "tool"
         if _real_user(message) and not pending:
             boundary = i
         for call in message.get("tool_calls") or []:
@@ -89,6 +174,22 @@ def _history_boundary(history):
             elif block.get("type") == "tool_result":
                 pending.discard(block.get("tool_use_id"))
     return boundary
+
+
+def _completed_tool_media_messages(history):
+    """Return synthetic tool-media user envelopes followed by later assistant turns."""
+    media_indices = []
+    after_tool = False
+    for i, message in enumerate(history):
+        if _is_media_only_user(message) and after_tool:
+            media_indices.append(i)
+            continue
+        after_tool = message.get("role") == "tool"
+    return [
+        history[i]
+        for i in media_indices
+        if any(m.get("role") == "assistant" for m in history[i + 1:])
+    ]
 
 
 def _is_harness_compaction_request(payload: dict | None) -> bool:
@@ -174,11 +275,20 @@ class LocalContextGuard:
             value = len(tokens) if isinstance(tokens, list) else None
             # apply-template does not expand media embeddings. Keep a separate
             # conservative reserve; server overflow is still never retried.
-            value = value + 16384 * sum(
-                1 for m in payload.get("messages", [])
-                for b in (m.get("content") if isinstance(m.get("content"), list) else [])
-                if isinstance(b, dict) and b.get("type") in {"image_url", "input_audio", "video_url"}
-            ) if value is not None else None
+            media_reserve = 0
+            for m in payload.get("messages", []):
+                content = m.get("content")
+                if not isinstance(content, list):
+                    continue
+                for b in content:
+                    if not isinstance(b, dict):
+                        continue
+                    btype = b.get("type")
+                    if btype == "image_url":
+                        media_reserve += _IMAGE_TOKEN_RESERVE
+                    elif btype in {"input_audio", "video_url"}:
+                        media_reserve += _AV_MEDIA_TOKEN_RESERVE
+            value = value + media_reserve if value is not None else None
         if not isinstance(value, int) or value < 0:
             raise ReplayBudgetExceeded("llama-server did not return a valid token count.")
         return value
@@ -220,7 +330,7 @@ class LocalContextGuard:
             if not isinstance(summary, str) or not summary.strip() or choice.get("finish_reason") != "stop":
                 raise ReplayBudgetExceeded("Local summarization did not finish; original history was preserved.")
             effective = str(result.get("model") or "")
-            if effective and effective != model:
+            if effective and not _same_summary_model(model, effective):
                 raise ReplayBudgetExceeded("Local summarization returned a different model; original history was preserved.")
         if not summary:
             raise ReplayBudgetExceeded("Local summarization produced no summary.")
@@ -273,7 +383,7 @@ class LocalContextGuard:
         # A tool-result 'user' envelope is not a safe boundary in Anthropic.
         boundary = _history_boundary(history)
         if boundary:
-            summary = await self.summarize(_json(history[:boundary]), model, capacity)
+            summary = await self.summarize(_json(_sanitize_for_summary(history[:boundary])), model, capacity)
             history = [{"role": "user", "content": SUMMARY_NOTICE + summary}] + history[boundary:]
             payload["messages"] = fixed + history
         # A fresh Loom replay is one user envelope. Summarize only the explicitly
@@ -292,7 +402,7 @@ class LocalContextGuard:
                     continue
                 if await self.count(payload, anthropic) > limit:
                     inner = self.replay_history.removeprefix("<conversation_history>\n").removesuffix("\n</conversation_history>")
-                    summary = await self.summarize(inner, model, capacity)
+                    summary = await self.summarize(_sanitize_for_summary(inner), model, capacity)
                     block[key] = content.replace(self.replay_history, "<conversation_history>\n" + SUMMARY_NOTICE + summary + "\n</conversation_history>", 1)
         # A single tool loop may exceed the cap before the next human turn.
         # Compress completed result bodies, retaining call IDs and schemas.
@@ -309,8 +419,16 @@ class LocalContextGuard:
             content = result.get("content", "")
             if len(_json(content)) < 2048:
                 continue
-            summary = await self.summarize(_json(content), model, capacity)
+            summary = await self.summarize(_json(_sanitize_for_summary(content)), model, capacity)
             result["content"] = SUMMARY_NOTICE + summary
+        for media_msg in _completed_tool_media_messages(history):
+            if await self.count(payload, anthropic) <= limit:
+                break
+            media_msg["content"] = (
+                SUMMARY_NOTICE
+                + "Earlier tool-returned media omitted from outbound context to fit the local window; "
+                "subsequent assistant reasoning and the original transcript remain preserved."
+            )
         after = await self.count(payload, anthropic)
         if after > limit:
             fitted = await self._fit_output_ceiling(payload, after, reserve, capacity, margin, anthropic)
@@ -322,6 +440,8 @@ class LocalContextGuard:
                 "Current instructions/user input/tool calls were preserved. No inference request was sent."
             )
         if after < before:
+            self.events.put_nowait({"type": "compact_boundary", "harness": "local",
+                                   "trigger": "local_guard"})
             self.status(f"Local context compactified: {before:,} → {after:,} input tokens. Original history preserved.")
         return payload
 
@@ -396,7 +516,7 @@ class LocalContextGuard:
             finally:
                 self._requests.discard(stream_task)
                 await upstream.aclose()
-                if is_compaction and completed_ok:
+                if is_compaction and completed_ok and upstream.is_success:
                     self.status("Conversation context compaction completed; resuming turn...")
         return StreamingResponse(body(), status_code=upstream.status_code,
                                  media_type=upstream.headers.get("content-type", "application/json"))
@@ -462,6 +582,15 @@ class LocalContextGuard:
                     try:
                         event = next_event.result()
                     except StopAsyncIteration:
+                        # The final HTTP request may have queued a boundary at
+                        # the same time the provider closed its event stream.
+                        if next_status.done():
+                            yield next_status.result()
+                        else:
+                            next_status.cancel()
+                            await asyncio.gather(next_status, return_exceptions=True)
+                        while not self.events.empty():
+                            yield self.events.get_nowait()
                         break
                     yield event
                     next_event = asyncio.create_task(anext(stream))

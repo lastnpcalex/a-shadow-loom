@@ -1,5 +1,11 @@
 """The check entry point must fail on missing coverage and stale proof evidence."""
 from pathlib import Path
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
 
 import pytest
 
@@ -59,6 +65,136 @@ def test_repository_test_and_proof_inventory_is_complete():
 
 def test_agent_maps_have_no_missing_local_targets():
     assert check.layout_errors(check.ROOT) == []
+
+
+def test_logged_checks_stream_before_exit_and_decode_split_unicode(tmp_path, capsys):
+    release = tmp_path / "release"
+    log = tmp_path / "output.log"
+    code = ("import pathlib,sys,time; print('ready',flush=True); "
+            "sys.stdout.buffer.write(bytes([226,156]));sys.stdout.buffer.flush(); "
+            f"release=pathlib.Path({str(release)!r}); "
+            "\nwhile not release.exists(): time.sleep(.01)\n"
+            "sys.stdout.buffer.write(bytes([148,13,10]));sys.stdout.buffer.flush()")
+    errors = []
+    def run():
+        try:
+            check.execute([sys.executable, "-c", code], log_path=log, timeout=5)
+        except BaseException as error:
+            errors.append(error)
+    thread = threading.Thread(target=run)
+    thread.start()
+    observed = ""
+    try:
+        deadline = time.monotonic() + 3
+        while "ready\n" not in observed and time.monotonic() < deadline:
+            time.sleep(.02)
+            observed += capsys.readouterr().out
+        assert "ready\n" in observed
+        assert thread.is_alive(), "Progress must arrive before the child exits"
+    finally:
+        release.write_text("go", encoding="utf-8")
+        thread.join(8)
+    assert not thread.is_alive()
+    assert errors == []
+    assert "\u2714\n" in capsys.readouterr().out
+    assert log.read_bytes().endswith(bytes([226, 156, 148, 13, 10]))
+
+
+def test_logged_check_retains_failure_output(tmp_path, capsys):
+    log = tmp_path / "failure.log"
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        check.execute([sys.executable, "-c", "import sys;print('failure evidence',flush=True);sys.exit(7)"],
+                      log_path=log)
+    assert error.value.returncode == 7
+    assert "failure evidence" in log.read_text(encoding="utf-8")
+    assert "failure evidence" in capsys.readouterr().out
+
+
+def test_logged_check_timeout_stops_its_descendants(tmp_path):
+    import psutil
+    log = tmp_path / "timeout.log"
+    child_pid = tmp_path / "child.pid"
+    code = ("import subprocess,sys,time,pathlib; "
+            "p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(60)'],"
+            "creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)); "
+            f"pathlib.Path({str(child_pid)!r}).write_text(str(p.pid)); "
+            "print('before timeout',flush=True);time.sleep(60)")
+    with pytest.raises(subprocess.TimeoutExpired):
+        check.execute([sys.executable, "-c", code], log_path=log, timeout=2)
+    assert "before timeout" in log.read_text(encoding="utf-8")
+    pid = int(child_pid.read_text())
+    deadline = time.monotonic() + 2
+    while psutil.pid_exists(pid) and time.monotonic() < deadline:
+        if psutil.Process(pid).status() == psutil.STATUS_ZOMBIE:
+            return
+        time.sleep(.02)
+    assert not psutil.pid_exists(pid), "The timed-out check left a running descendant"
+
+
+def test_case_deadline_records_actual_pytest_phase_and_fails(tmp_path):
+    case = tmp_path / "test_stalled.py"
+    case.write_text("import time\ndef test_stalled():\n    time.sleep(60)\n", encoding="utf-8")
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    env = {**os.environ, "LOOM_CHECK_EVIDENCE": str(evidence), "PYTHONUNBUFFERED": "1"}
+    with pytest.raises(TimeoutError, match=r"test_stalled.*phase=call"):
+        check.execute([sys.executable, "-m", "pytest", str(case), "-p", "tools.pytest_diagnostics",
+                       "-p", "no:cacheprovider", f"--confcutdir={tmp_path}", "-q"],
+                      env=env, timeout=15, case_timeout=.5,
+                      log_path=evidence / "output.log", progress_path=evidence / "cases.jsonl")
+    events = [json.loads(line) for line in (evidence / "cases.jsonl").read_text().splitlines()]
+    assert events[0]["event"] == "start"
+    assert any(event["phase"] == "call" for event in events)
+    assert not any(event["event"] == "finish" for event in events)
+
+
+def test_case_deadline_checks_completed_events_even_when_observed_together(tmp_path):
+    events = tmp_path / "cases.jsonl"
+    now = time.monotonic()
+    events.write_text("\n".join(json.dumps(event) for event in [
+        {"event": "start", "nodeid": "completed-too-slowly", "phase": "setup", "monotonic": now - 4},
+        {"event": "finish", "nodeid": "completed-too-slowly", "phase": "finished", "monotonic": now - 1},
+    ]) + "\n", encoding="utf-8")
+    with pytest.raises(TimeoutError, match="completed-too-slowly.*phase=finished"):
+        check.execute([sys.executable, "-c", "pass"], case_timeout=2,
+                      log_path=tmp_path / "output.log", progress_path=events)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows tree cleanup fallback")
+def test_taskkill_failure_reaps_direct_child_and_preserves_original_deadline(monkeypatch, tmp_path, capsys):
+    real_popen = subprocess.Popen
+    processes = []
+    def popen(*args, **kwargs):
+        process = real_popen(*args, **kwargs)
+        processes.append(process)
+        return process
+    def fail_taskkill(*args, **kwargs):
+        raise subprocess.TimeoutExpired("taskkill", 10)
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(subprocess, "run", fail_taskkill)
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        check.execute([sys.executable, "-c", "import time;time.sleep(60)"],
+                      timeout=.1, log_path=tmp_path / "output.log")
+    assert caught.value.timeout == .1, "Cleanup must not replace the original deadline"
+    assert processes[0].poll() is not None
+    assert "cleanup was not fully confirmed" in capsys.readouterr().err
+
+
+def test_case_deadline_drains_finish_written_at_process_exit(monkeypatch, tmp_path):
+    events = tmp_path / "cases.jsonl"
+    now = time.monotonic()
+    class ExitingProcess:
+        returncode = 0
+        def poll(self):
+            events.write_text("\n".join(json.dumps(event) for event in [
+                {"event": "start", "nodeid": "finish-at-exit", "phase": "setup", "monotonic": now - 4},
+                {"event": "finish", "nodeid": "finish-at-exit", "phase": "finished", "monotonic": now - 1},
+            ]) + "\n", encoding="utf-8")
+            return 0
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: ExitingProcess())
+    with pytest.raises(TimeoutError, match="finish-at-exit.*phase=finished"):
+        check.execute(["controlled-exiting-check"], case_timeout=2,
+                      log_path=tmp_path / "output.log", progress_path=events)
 
 
 def test_agent_map_audit_rejects_missing_and_broken_navigation(tmp_path):

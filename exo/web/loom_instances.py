@@ -16,6 +16,7 @@ import threading
 import uuid
 
 from exo.core.exo_state import state_path
+from exo.extensions.managed_extensions import default_extensions_root
 
 CODE_ROOT = ROOT
 _lock = threading.RLock()
@@ -153,6 +154,7 @@ def launch_environment(name, info, inherited, *, relay_key):
     env.pop("LOOM_PUBLIC_URL", None)  # Main's public origin is not this Loom's origin.
     root = Path(info["data_root"])
     env.update(LOOM_INSTANCE_ID=name, LOOM_INSTANCE_REGISTRY=str(registry_path().resolve()),
+               LOOM_EXTENSIONS_DIR=str(default_extensions_root().resolve()),
                LOOM_DATA_ROOT=str(root), LOOM_PORT=str(info["port"]), LOOM_DB=info["db"],
                EXO_STATE_DIR=str(root / "state"), LOOM_MACHINE_RELAY_KEY=str(relay_key),
                LOOM_WORKSPACE_RECOVERY_DIR=str(root / "state" / "workspace-recovery"),
@@ -196,6 +198,108 @@ def require_mode(mode):
         raise ValueError("This mode is disabled for this Loom")
 
 
+def _managed_swarm_sandbox(workspace) -> Path | None:
+    """Return resolved workspace when it is a swarm folder owned by this Loom."""
+    if not workspace:
+        return None
+    try:
+        ws_resolved = Path(workspace).expanduser().resolve()
+        swarms_root = state_path("swarms").resolve()
+    except OSError:
+        return None
+    return ws_resolved if swarms_root in ws_resolved.parents else None
+
+
+def is_elevated_workspace(workspace) -> bool:
+    """Only Main Loom working inside CODE_ROOT (or Main ExoHome) is elevated."""
+    if current_instance() is not None or not workspace:
+        return False
+    try:
+        resolved = Path(workspace).expanduser().resolve()
+        code_root = CODE_ROOT.resolve()
+    except (OSError, ValueError):
+        return False
+    return resolved == code_root or code_root in resolved.parents
+
+
+def instance_for_path(target_path: Path) -> dict | None:
+    """Return registry instance metadata if target_path overlaps a named Loom."""
+    try:
+        resolved = Path(target_path).expanduser().resolve(strict=False)
+    except (OSError, ValueError):
+        return None
+    for name, info in read_registry().items():
+        data_root = Path(info["data_root"]).expanduser().resolve(strict=False)
+        ws_root = Path(info["workspace_root"]).expanduser().resolve(strict=False)
+        # When workspace_root lives inside data_root/workspace, prefer workspace
+        # for targets inside ws_root; otherwise match data_root before workspace.
+        if (resolved == ws_root or ws_root in resolved.parents) and ws_root != data_root:
+            return {"name": name, "label": info.get("label") or name,
+                    "kind": "workspace_root", "root": str(ws_root)}
+        for key, other in (("data_root", data_root), ("workspace_root", ws_root)):
+            if _overlaps(resolved, other):
+                return {"name": name, "label": info.get("label") or name,
+                        "kind": key, "root": str(other)}
+    return None
+
+
+def push_destination_policy_error(
+    dest_dir: Path,
+    workspace: str,
+    *,
+    filenames: list[str] | None = None,
+) -> tuple[str, str]:
+    """Validate whether dest_dir is an allowed push target.
+
+    Returns ``(error_message, warning_message)``.
+    """
+    try:
+        resolved_dest = Path(dest_dir).expanduser().resolve(strict=False)
+        code_root = CODE_ROOT.resolve()
+    except (OSError, ValueError) as exc:
+        return (f"Invalid push destination: {exc}", "")
+
+    current = current_instance()
+    elevated = is_elevated_workspace(workspace)
+
+    if current:
+        own_data = Path(current["data_root"]).expanduser().resolve(strict=False)
+        if _overlaps(resolved_dest, own_data):
+            return ("Destination overlaps this Loom's internal storage (data_root).", "")
+        if _overlaps(resolved_dest, code_root):
+            return ("Destination overlaps the Loom installation directory.", "")
+        for name, info in read_registry().items():
+            if name == current["name"]:
+                continue
+            for key in ("data_root", "workspace_root"):
+                other = Path(info[key]).expanduser().resolve(strict=False)
+                if _overlaps(resolved_dest, other):
+                    return ("Destination belongs to another Loom instance.", "")
+        return ("", "")
+
+    if not elevated:
+        if _overlaps(resolved_dest, code_root):
+            return ("Destination overlaps the Loom installation directory.", "")
+        for info in read_registry().values():
+            for key in ("data_root", "workspace_root"):
+                other = Path(info[key]).expanduser().resolve(strict=False)
+                if _overlaps(resolved_dest, other):
+                    return ("Destination belongs to another Loom instance.", "")
+        return ("", "")
+
+    warnings: list[str] = []
+    hit = instance_for_path(resolved_dest)
+    if hit:
+        if hit["kind"] == "data_root":
+            warnings.append(f"Targets Loom instance '{hit['label']}' internal storage.")
+        else:
+            warnings.append(f"Targets Loom instance '{hit['label']}' workspace.")
+    db_suffixes = (".db", ".db-wal", ".db-shm", ".sqlite", ".sqlite3")
+    if any(str(name or "").lower().endswith(db_suffixes) for name in (filenames or [])):
+        warnings.append("Overwriting a live SQLite database file can corrupt the running instance.")
+    return ("", " ".join(warnings))
+
+
 def file_tool_error(arguments, workspace):
     """Check explicit structured paths. Shell effects still need OS isolation."""
     if isinstance(arguments, str):
@@ -209,6 +313,16 @@ def file_tool_error(arguments, workspace):
             arguments = decoded if isinstance(decoded, dict) else {"command": arguments}
     if not isinstance(arguments, dict):
         return ""
+    if is_elevated_workspace(workspace):
+        return ""
+    swarm_sandbox = _managed_swarm_sandbox(workspace)
+
+    def _require_target(target_path: Path) -> None:
+        resolved_target = target_path.expanduser().resolve()
+        if swarm_sandbox is not None and (resolved_target == swarm_sandbox or swarm_sandbox in resolved_target.parents):
+            return
+        require_workspace(str(resolved_target))
+
     try:
         from exo.permissions.permission_policy import request_paths
         from exo.permissions.permission_commands import literal_read_paths
@@ -216,7 +330,7 @@ def file_tool_error(arguments, workspace):
                     if isinstance(arguments.get(k), str) and arguments[k]), None)
         base = (Path(workspace) / (cwd or ".")).resolve()
         if current_instance() or cwd:
-            require_workspace(str(base))
+            _require_target(base)
         candidates = request_paths(arguments)
         command = next((arguments[k] for k in ("command", "cmd", "shell_command")
                         if isinstance(arguments.get(k), str)), None)
@@ -232,7 +346,17 @@ def file_tool_error(arguments, workspace):
                     prefix = prefix.split(char, 1)[0]
                 candidates.append(prefix)
         for value in candidates:
-            require_workspace(str(base / value))
+            try:
+                _require_target(base / value)
+            except ValueError as exc:
+                return _isolation_refusal(value, exc)
     except ValueError as exc:
-        return str(exc)
+        return _isolation_refusal("the requested path", exc)
     return ""
+
+
+def _isolation_refusal(path, reason) -> str:
+    """Agent-facing refusal: the path, the reason, the next step and the page with detail."""
+    return (f"Path '{path}' refused: {reason}. This is workspace isolation, not a user decision: "
+            "do not retry this path with file tools; tell the user the exact path. "
+            "Details: loom_man workspace-isolation.")

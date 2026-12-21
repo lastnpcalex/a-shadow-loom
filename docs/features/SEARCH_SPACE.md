@@ -55,6 +55,7 @@ Ordinary agents receive those same three history tools through
 assigned work folder, local/cloud route and owning task. It expires when the
 task finishes or is cancelled. Agents cannot supply a different folder to
 widen the search. Live assignment and disclosure policy are checked before
+and after retrieval. Backstage and NROL operators retain their separate roles.
 
 The shared configuration covers Claude Code, Codex, Antigravity and Goose ACP,
 including the local, Dream, OpenRouter and Umans routes. Goose new/load/fork

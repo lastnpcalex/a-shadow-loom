@@ -1,8 +1,31 @@
 """Isolated A/B measurements; no physical-device or whole-machine CPU claims."""
 import asyncio
 
+from playwright.async_api import async_playwright
+
 from tests.lifecycle_metrics import browser_delta, browser_sample, observe
 from tests.test_lifecycle_handoff_browser import lifecycle_browser
+
+
+async def test_test_pages_default_to_reduced_motion():
+    """The maintained browser tests must not animate the default scene.
+
+    Headless Chromium software-renders the animated ExoLoom scene, so several
+    open test pages can pin every core and starve the live Loom host. conftest
+    defaults every Playwright context/page to reduced motion; an explicit
+    preference still wins for a test that needs motion.
+    """
+    async with async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=True)
+        try:
+            default_page = await browser.new_page()
+            assert await default_page.evaluate(
+                "matchMedia('(prefers-reduced-motion: reduce)').matches") is True
+            motion_page = await browser.new_page(reduced_motion='no-preference')
+            assert await motion_page.evaluate(
+                "matchMedia('(prefers-reduced-motion: reduce)').matches") is False
+        finally:
+            await browser.close()
 
 
 async def test_idle_raytracer_cost_and_visibility_signal(lifecycle_browser, record_property):

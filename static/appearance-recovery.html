@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Appearance recovery</title>
+<style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101216; color: #f0f3f6; }
+    body { max-width: 64rem; margin: 2rem auto; padding: 0 1rem; }
+    h1 { font-size: 1.6rem; }
+    section { border: 1px solid #414752; border-radius: .5rem; padding: 1rem; margin: 1rem 0; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; }
+    button { padding: .6rem 1rem; cursor: pointer; }
+    #origin { overflow-wrap: anywhere; }
+</style>
+<h1>Appearance recovery</h1>
+<p>This page reads appearance copies saved in this browser for <strong id="origin"></strong>.
+    It does not change browser storage or the Loom's saved settings. It does not load the normal appearance scripts.</p>
+<p>Open it in the browser and at the exact address where you configured your look. Main and Work use different ports,
+    so inspect this page on each. A stored Studio copy may predate the current appearance; its age cannot be verified here.</p>
+<button id="download" type="button">Download recovery copies</button>
+<p id="status" role="status"></p>
+<main id="copies"></main>
+<script>
+(() => {
+    'use strict';
+    document.getElementById('origin').textContent = location.origin;
+    const keys = [
+        ['exo-appearance-v1', 'Current browser appearance'],
+        ['exo-studio-v1', 'Last browser Studio appearance'],
+        ['exo-studio-states-v1', 'Named Studio states'],
+    ];
+    const copies = {};
+    const host = document.getElementById('copies');
+    for (const [key, label] of keys) {
+        const section = document.createElement('section');
+        const heading = document.createElement('h2');
+        heading.textContent = label;
+        const content = document.createElement('pre');
+        try {
+            const raw = localStorage.getItem(key);
+            copies[key] = raw;
+            if (raw === null) content.textContent = 'No copy found.';
+            else {
+                try { content.textContent = JSON.stringify(JSON.parse(raw), null, 2); }
+                catch { content.textContent = raw; }
+            }
+        } catch {
+            content.textContent = 'Browser storage could not be read.';
+            document.getElementById('status').textContent = 'Some copies are unavailable; nothing has been changed.';
+        }
+        section.append(heading, content);
+        host.append(section);
+    }
+    document.getElementById('download').addEventListener('click', () => {
+        const data = {format: 'exo-appearance-recovery', version: 1, origin: location.origin,
+            capturedAt: new Date().toISOString(), copies};
+        const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'}));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `appearance-recovery-${location.port || 'default'}.json`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        document.getElementById('status').textContent = 'Recovery download prepared. Saved settings have not changed.';
+    });
+})();
+</script>
+</html>

@@ -14,7 +14,7 @@ async def test_studio_composer_and_goals_stay_flush(activity_browser):
         renderCodexGoalRow();
         workspaceSetOpen('left', false, false);
         workspaceSetOpen('right', false, false);
-        setWorkspaceCanvasOpen(false);
+        _closeAgentManager();
         syncWorkspaceLayout();
     }''')
     async def geometry():
@@ -31,20 +31,22 @@ async def test_studio_composer_and_goals_stay_flush(activity_browser):
     await page.locator('#workspace-goals').click()
     await page.wait_for_function("!document.getElementById('workspace-agent-pane').hidden")
     after = await geometry()
-    assert abs(after['bottom'] - after['bodyBottom']) <= 1, after
+    # Desktop composer is a floating card with margin-bottom: 14px (commits adc1e73 / 6e232d8).
+    assert abs((after['bodyBottom'] - after['bottom']) - 14) <= 1, after
     assert abs(before['bottom'] - after['bottom']) <= 1, (before, after)
     assert abs(before['height'] - after['height']) <= 1, (before, after)
-    assert abs(after['toolbarBottom'] - after['bottom']) <= 1, after
+    # The flanking group bar now sits at the top rail above the workspace body.
+    assert after['toolbarBottom'] < after['bottom'], after
     assert after['inputBackground'] == 'rgba(0, 0, 0, 0)', after
     assert after['sharedBackground'] != 'rgba(5, 5, 15, 0.9)', after
     await page.locator('#workspace-goals-close').click()
     for button in ['workspace-toggle-left', 'workspace-projects', 'workspace-toggle-pins',
-                   'workspace-toggle-canvas', 'workspace-toggle-right']:
+                   'btn-agent-manager', 'workspace-toggle-right']:
         await page.locator('#' + button).click()
         assert abs((await geometry())['bottom'] - after['bottom']) <= 1, (button, await geometry())
         await page.evaluate('''() => {
             workspaceSetOpen('left', false, false); workspaceSetOpen('right', false, false);
-            window.closeWorkspaceLeaves?.(); setWorkspaceCanvasOpen(false); syncWorkspaceLayout();
+            window.closeWorkspaceLeaves?.(); _closeAgentManager(); syncWorkspaceLayout();
         }''')
     await page.locator('#btn-agent-manager').click()
     styles = await page.locator('#agent-manager-panel').evaluate('''el => ({

@@ -70,12 +70,19 @@ async def test_send_and_followup_land_with_no_working_socket(lifecycle_browser, 
     prompt=await db.get_message(second.parent_id)
     assert prompt['parent_id'] == first.draft_id
     second.release.set()
-    await page.wait_for_function('!State.isStreaming && !document.querySelector(".message.streaming")', timeout=15000)
+    # With no socket, idle flags can still describe the previous reply until
+    # HTTP recovery arrives. Wait for the actual submitted reply, within the
+    # same deadline; checking flags alone races the first recovery paint.
+    await page.wait_for_function('''id => !State.isStreaming &&
+        !document.querySelector('.message.streaming') &&
+        !!document.querySelector(`.message[data-msg-id="${id}"]`)''',
+        arg=second.draft_id, timeout=15000)
     assert await page.locator(f'.message[data-msg-id="{second.draft_id}"]').count() == 1
     assert len(controller.runs) == 2
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("shipped_model_registry")
 async def test_rerun_keeps_clicked_goose_model_when_cursor_repaints_picker(lifecycle_browser, monkeypatch):
     page, conv, client, workspace = lifecycle_browser
     prompt = await db.add_message(conv['id'], 'user', 'Saved prompt')
@@ -84,7 +91,8 @@ async def test_rerun_keeps_clicked_goose_model_when_cursor_repaints_picker(lifec
     await page.goto(f"{str(client.base_url)}?conversation={conv['id']}&view=chat&branch={answer['id']}")
     await page.wait_for_function('State.ws?.readyState === WebSocket.OPEN && !State._restoringView')
     model = 'goose:openrouter:z-ai/glm-5.3-flash'
-    async with page.expect_response(lambda r: r.request.method == 'PUT' and r.url.endswith(f"/api/conversations/{conv['id']}")):
+    async with page.expect_response(lambda r: r.request.method == 'PUT' and r.url.endswith(f"/api/conversations/{conv['id']}") and (r.request.post_data_json or {}).get('cc_model') == model):
+        await page.locator('#cc-harness-inline').select_option('goose')
         await page.locator('#cc-model-inline').select_option(model)
     controller = _ControlledProvider()
     calls = []
@@ -99,7 +107,7 @@ async def test_rerun_keeps_clicked_goose_model_when_cursor_repaints_picker(lifec
         const select = selectServerLoomCursor;
         selectServerLoomCursor = async (...args) => {
             const result = await select(...args);
-            document.querySelector('#cc-model-inline').value = 'sonnet';
+            selectCascadeModel('cc-model-inline', 'sonnet');
             return result;
         };
     }''')

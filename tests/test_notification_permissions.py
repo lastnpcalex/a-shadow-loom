@@ -107,3 +107,51 @@ async def test_bell_review_and_decision_without_moving_chat(activity_browser, pe
     assert pending['response']['feedback'] == 'Bell feedback'
     assert before == await page.evaluate('JSON.stringify(State.loomCursor)')
     assert conv['id'] == await page.evaluate('State.currentConvId')
+
+
+
+def _portal_gateway():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location('exo_gateway_fixture', Path(__file__).parents[1] / 'exoloom-portal' / 'gateway.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.Gateway('fixture-only-' + 'p' * 64, None)
+
+
+async def test_portal_gateway_proof_allows_bell_review_like_tailscale(pending, monkeypatch, tmp_path):
+    from pathlib import Path
+    if not (Path(__file__).parents[1] / 'exoloom-portal' / 'gateway.py').is_file():
+        pytest.skip('exoloom-portal package is excluded from public checkout')
+    import json
+    import uuid
+    key = tmp_path / 'bridge.key'
+    key.write_text('fixture-only-' + 'p' * 64, encoding='utf-8')
+    monkeypatch.setenv('LOOM_PORTAL_BRIDGE_KEY', str(key))
+    monkeypatch.setattr(loom_auth, 'credential', lambda scope: None)
+    monkeypatch.setattr(admin_auth.store, 'session', lambda token: None)
+    gateway = _portal_gateway()
+    path = '/api/notification-permissions/bell-test'
+    portal = {'host': loom_auth.PORTAL_HOST, 'x-forwarded-host': loom_auth.PORTAL_HOST}
+
+    def proven(method, body=b'', **patch):
+        return {**portal, **gateway.approval_headers(method, path, str(uuid.uuid4()), body), **patch}
+
+    async with client() as http:
+        review = await http.get(path, headers=proven('GET'))
+        assert review.status_code == 200 and review.json()['tool_input'] == pending['tool_input']
+        replay = proven('GET')
+        assert (await http.get(path, headers=replay)).status_code == 200
+        assert (await http.get(path, headers=replay)).status_code == 403  # single-use
+        assert (await http.get(path, headers=portal)).status_code == 403  # proxy headers alone
+        assert (await http.get(path, headers=proven('GET', host='localhost'))).status_code == 403
+        assert (await http.get(path, headers=proven('POST'))).status_code == 403  # method bound
+        body = json.dumps({'allow': True, 'conv_id': pending['conv_id'], 'run_id': 'gen:777'}).encode()
+        tampered = json.dumps({'allow': True, 'always': True, 'conv_id': pending['conv_id'], 'run_id': 'gen:777'}).encode()
+        sent = {**proven('POST', body), 'content-type': 'application/json'}
+        assert (await http.post(path, content=tampered, headers=sent)).status_code == 403  # body bound
+        assert pending['response'] is None
+        answer = await http.post(path, content=body, headers={**proven('POST', body), 'content-type': 'application/json'})
+        assert answer.status_code == 200 and pending['response']['allow'] is True
+    monkeypatch.setenv('LOOM_PORTAL_BRIDGE_KEY', str(tmp_path / 'missing.key'))
+    assert not loom_auth.portal_approval({'client': ('127.0.0.1', 1), 'headers': [], 'path': path}, b'')

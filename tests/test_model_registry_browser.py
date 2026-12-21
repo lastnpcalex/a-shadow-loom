@@ -34,29 +34,41 @@ async def test_picker_registry_and_preserved_selections(tmp_database, canary_reg
                 await page.route("**/api/model-registry.js", lambda r: r.fulfill(status=404, body="Not found"))
                 legacy = [{"group": g["group"], "models": [{"value": m["value"], "label": m["label"]} for m in g["models"]]} for g in server._visible_cc_models()]
                 await page.route("**/api/cc-models", lambda r: r.fulfill(json=legacy))
+                # A host from before curation has no picker preference route.
+                await page.route("**/api/model-picker", lambda r: r.fulfill(status=404, json={"detail": "Not Found"}))
             await page.goto(f"http://127.0.0.1:{port}", wait_until="domcontentloaded")
             await page.wait_for_function("!document.body.classList.contains('app-booting')")
             selector = "openrouter:" + CANARY["id"]
-            await page.wait_for_function("selector => [...document.querySelectorAll('#cc-model option')].some(o => o.value === selector)", arg=selector)
+            await page.wait_for_function(
+                "selector => (_cascadeBucketsBySlot.get('cc-model') || []).some(b => b.models.some(e => e.value === selector))",
+                arg=selector)
             await page.evaluate("selector => populateCCModelDropdowns(selector)", selector)
-            await page.wait_for_function("[...document.querySelector('#cc-model').options].some(o => o.value === 'Fixture.gguf')")
+            await page.wait_for_function(
+                "(_cascadeBucketsBySlot.get('cc-model') || []).some(b => b.id === 'claude' && b.models.some(e => e.value === 'Fixture.gguf'))")
             chosen = await page.evaluate("""() => ['cc-model-inline','cc-model','cfg-cc-model'].map(id => {
                 const s = document.getElementById(id);
-                return {value:s.value, options:[...s.options].map(o=>o.value)};
+                const buckets = _cascadeBucketsBySlot.get(id) || [];
+                return {value: s.value, buckets};
             })""")
             for select in chosen:
                 assert select["value"] == selector
-                assert "goose:openrouter:" + CANARY["id"] in select["options"]
-                assert "goose:auto:openrouter:" + CANARY["id"] in select["options"]
-                assert "Fixture.gguf" in select["options"]
+                goose_bucket = next(b for b in select["buckets"] if b["id"] == "goose")
+                assert any(
+                    e.get("standardValue") == "goose:openrouter:" + CANARY["id"]
+                    and e.get("smartValue") == "goose:auto:openrouter:" + CANARY["id"]
+                    for e in goose_bucket["models"]
+                )
+                claude_bucket = next(b for b in select["buckets"] if b["id"] == "claude")
+                assert any(e["value"] == "Fixture.gguf" for e in claude_bucket["models"])
             assert await page.evaluate("_agentKindForModel('fixture-vendor/registry-canary', {mode:'goose'})") == "openrouter"
             # Discovery failure must never silently select a different model.
             await page.route("**/api/cc-models", lambda r: r.fulfill(status=503, json={"error": "temporary fixture failure"}))
+            await page.route("**/api/model-picker", lambda r: r.fulfill(status=503, json={"error": "temporary fixture failure"}))
             await page.evaluate("() => populateCCModelDropdowns('openrouter:missing/saved-selection')")
             assert await page.eval_on_selector("#cc-model", "s => s.value") == "openrouter:missing/saved-selection"
             assert await page.eval_on_selector("#cc-model-inline", "s => s.value") == "openrouter:missing/saved-selection"
             assert await page.eval_on_selector("#cc-model", "s => s.selectedOptions[0].textContent") == "openrouter:missing/saved-selection (not in discovered list)"
-            assert await page.eval_on_selector("#cc-model", "s => s.selectedOptions[0].parentElement.label") == "Saved selection"
+            assert await page.eval_on_selector("#cc-harness", "s => s.selectedOptions[0].textContent") == "Saved selection"
             assert not errors, errors
             await browser.close()
     finally:
@@ -97,7 +109,7 @@ async def test_branch_picker_uses_recorded_model_and_keeps_explicit_choice(tmp_d
             await page.route("**/api/health", lambda r: r.fulfill(json={"status": "mock"}))
             # Reproduce the refreshed Anthropic order that previously made Opus
             # the browser's incidental first option before conversation loading.
-            await page.route("**/api/cc-models", lambda r: r.fulfill(json=[
+            refreshed_order = [
                 {"group": "Anthropic — Auto", "models": [
                     {"value": "opus", "label": "Opus"},
                     {"value": "sonnet", "label": "Sonnet"},
@@ -105,7 +117,10 @@ async def test_branch_picker_uses_recorded_model_and_keeps_explicit_choice(tmp_d
                 {"group": "ChatGPT Codex", "models": [
                     {"value": "codex-gpt-5.6-sol", "label": "Codex Sol"},
                 ]},
-            ]))
+            ]
+            await page.route("**/api/cc-models", lambda r: r.fulfill(json=refreshed_order))
+            await page.route("**/api/model-picker", lambda r: r.fulfill(json={
+                "catalog": refreshed_order, "groups": refreshed_order}))
             await page.goto(
                 f"http://127.0.0.1:{port}/?conversation={conv['id']}&branch={codex_followup['id']}&view=chat",
                 wait_until="domcontentloaded",
@@ -149,6 +164,7 @@ async def test_branch_picker_uses_recorded_model_and_keeps_explicit_choice(tmp_d
 
             # An intentional change stays selected while the tab refreshes its
             # controls, but navigating to another branch restores that branch.
+            await page.select_option("#cc-harness-inline", "claude")
             await page.select_option("#cc-model-inline", "opus")
             await page.wait_for_function("document.querySelector('#cc-model-inline')?.value === 'opus'")
             await page.evaluate("() => updateInlineCCControls(State.currentConv)")

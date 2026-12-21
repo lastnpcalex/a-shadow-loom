@@ -123,6 +123,17 @@ async def test_mcp_tool_preserves_caller_context_and_queues_explicit_image_reque
 
 async def queued_image(monkeypatch, tmp_path):
     import server
+    from exo.core import model_registry
+    from exo.runtime.model_discovery import ModelCatalog
+
+    groups = [
+        {"group": "Antigravity (agy)", "models": model_registry.REGISTRY.fallback("gemini")}
+        if str(g.get("group") or "").startswith("Antigravity") else g
+        for g in server._model_catalog.groups
+    ]
+    if not any(str(g.get("group") or "").startswith("Antigravity") for g in groups):
+        groups.append({"group": "Antigravity (agy)", "models": model_registry.REGISTRY.fallback("gemini")})
+    monkeypatch.setattr(server, "_model_catalog", ModelCatalog(groups))
     supervisor = AgentSupervisor(server._launch_agent_run)
     monkeypatch.setattr(server, "_agent_supervisor", supervisor)
     conv = await db.create_conversation("Images", mode="codex", project_dir=str(tmp_path))
@@ -267,3 +278,58 @@ async def test_migration_preserves_existing_child_runs(tmp_path):
     created = await db.create_agent_run("new-image", conv["id"], images.image_task(request),
                                        image_request=request)
     assert created["image_request"] == request
+
+
+def test_native_image_evidence_accepts_image_generator_subagent_and_rejects_other_subagents():
+    # Reject general subagents (research / self) even when they succeed.
+    other = images.NativeImageEvidence()
+    other.observe({"type": "tool_start", "name": "invoke_subagent", "tool_id": "s1"})
+    other.observe({"type": "tool_input_delta", "tool_id": "s1", "json": json.dumps({"TypeName": "research", "Prompt": "x"})})
+    other.observe({"type": "tool_result", "tool_id": "s1", "is_error": False})
+    assert not other.succeeded
+
+    # Reject failed image-generator invocation.
+    failed = images.NativeImageEvidence()
+    failed.observe({"type": "tool_start", "name": "invoke_subagent", "tool_id": "s2"})
+    failed.observe({"type": "tool_input_delta", "tool_id": "s2", "json": json.dumps({"TypeName": "image-generator", "Prompt": "moon"})})
+    failed.observe({"type": "tool_result", "tool_id": "s2", "is_error": True})
+    assert not failed.succeeded
+
+    # Accept chunked tool_input_delta + successful result for image-generator.
+    chunked = images.NativeImageEvidence()
+    chunked.observe({"type": "tool_start", "name": "invoke_subagent", "tool_id": "s3"})
+    raw = json.dumps({"TypeName": "image-generator", "Role": "Artist", "Prompt": "moon"})
+    chunked.observe({"type": "tool_input_delta", "tool_id": "s3", "json": raw[:18]})
+    chunked.observe({"type": "tool_input_delta", "tool_id": "s3", "json": raw[18:]})
+    chunked.observe({"type": "tool_result", "tool_id": "s3", "is_error": False})
+    assert chunked.succeeded
+    assert chunked.native_tool == "invoke_subagent:image-generator"
+
+
+async def test_image_job_completion_via_image_generator_subagent(monkeypatch, tmp_path):
+    import server
+    supervisor, conv, run = await queued_image(monkeypatch, tmp_path)
+
+    async def launch(prompt, cwd, **kwargs):
+        assert "image-generator" in prompt
+
+        async def stream():
+            yield {"type": "tool_start", "name": "invoke_subagent", "tool_id": "sub-1"}
+            yield {
+                "type": "tool_input_delta",
+                "tool_id": "sub-1",
+                "json": json.dumps({"TypeName": "image-generator", "Role": "Image", "Prompt": "aurora"}),
+            }
+            yield {"type": "tool_result", "tool_id": "sub-1", "is_error": False}
+            write_image(tmp_path / "art/new.png")
+            yield {"type": "result", "text": "Done", "is_error": False}
+
+        return SimpleNamespace(pid=None, returncode=0), stream()
+
+    monkeypatch.setattr(server.gemini_client, "run_gemini", launch)
+    await supervisor._run_one(run)
+    saved = await db.get_agent_run(run["run_id"])
+    assert saved["status"] == "completed", saved["error"]
+    artifact = saved["result"]["artifacts"][0]
+    assert artifact["path"] == "art/new.png"
+    assert artifact["native_tool"] == "invoke_subagent:image-generator"

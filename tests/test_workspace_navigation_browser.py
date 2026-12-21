@@ -7,7 +7,8 @@ async def test_mobile_navigation_headers_and_leaves(mobile_browser, tmp_path):
     page, conv, user, assistant, _ = mobile_browser
     await open_conversation(page, conv, assistant)
     assert await page.locator('#workspace-controls-left button').all_text_contents() == ['Forest', 'Trees', 'Branches', 'Leaves']
-    assert await page.locator('#workspace-controls-right button').all_text_contents() == ['Canvas', 'Workspace', 'Tree View', 'Goals']
+    assert await page.locator('#workspace-controls-right > button').all_text_contents() == ['Mycelium', 'Workspace', 'Tree View', 'Goals']
+    assert 'Agents' in await page.locator('#workspace-controls-right #btn-agent-manager').inner_text()
     await page.evaluate("State.currentConv.mode = 'codex'; syncWorkspaceLayout()")
     tools = await page.locator('#workspace-tree').bounding_box()
     goals = await page.locator('#workspace-goals').bounding_box()
@@ -59,10 +60,12 @@ async def test_desktop_panels_follow_control_sides(activity_browser):
     chat = await page.locator('#workspace-chat-column').bounding_box()
     navigation = await page.locator('#workspace-left').bounding_box()
     assert navigation['x'] < chat['x'] < tools['x']
-    canvas = await page.locator('#workspace-toggle-canvas').bounding_box()
+    agents = await page.locator('#btn-agent-manager').bounding_box()
+    mycelial = await page.locator('#workspace-mycelial').bounding_box()
     workspace = await page.locator('#workspace-toggle-right').bounding_box()
     tree = await page.locator('#workspace-tree').bounding_box()
-    assert 0 <= workspace['x'] - (canvas['x'] + canvas['width']) <= 10
+    assert 0 <= mycelial['x'] - (agents['x'] + agents['width']) <= 10
+    assert 0 <= workspace['x'] - (mycelial['x'] + mycelial['width']) <= 10
     assert 0 <= tree['x'] - (workspace['x'] + workspace['width']) <= 10
 
 
@@ -74,7 +77,12 @@ async def test_message_path_copy_paste_exact_and_cross_tree(mobile_browser, tmp_
     greek = page.locator(f'#messages .message[data-msg-id="{assistant["id"]}"] .message-branch-label')
     assert 'α' in await greek.inner_text()
     assert await greek.is_visible()
-    assert await page.locator('#breadcrumb-trail').is_visible()
+    # Phones start with .header-collapsed (header-collapse.js), folding away
+    # the breadcrumb and path input until the header toggle is clicked.
+    if await page.locator('#app-header.header-collapsed').count():
+        await page.locator('#btn-header-toggle').click()
+    # Wait past the header expand transition before asserting breadcrumb text.
+    await page.locator('#breadcrumb-trail').get_by_text('root', exact=False).wait_for(state='visible')
     assert 'root' in await page.locator('#breadcrumb-trail').inner_text()
     assert await page.locator('#branch-path-input').input_value() == ''
     await page.evaluate('''() => {

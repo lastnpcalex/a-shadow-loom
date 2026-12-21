@@ -416,7 +416,9 @@ function switchView(view) {
         if (State._skipLoadOnChat) {
             State._skipLoadOnChat = false;
         } else if (State.currentConvId && !State.isStreaming) {
-            loadMessages(State.currentConvId);
+            // Entering chat is an open, not a background refresh: show the leaf
+            // even when the fetched window is taller than the viewport.
+            loadMessages(State.currentConvId, {forceBottom: true});
         }
     } else if (view === 'char-state') {
         sep?.classList.add('hidden');
@@ -434,6 +436,22 @@ function switchView(view) {
 }
 
 // ── Breadcrumb Navigation ──
+
+// State.messages may hold only the newest window of a branch. The tree knows
+// every ancestor, so the root and older fork points come from it.
+function branchPathFromRoot() {
+    const messages = State.messages || [];
+    if (!messages.length || !State.treeData) return messages;
+    const nodeMap = {};
+    for (const node of State.treeData) nodeMap[node.id] = node;
+    const ancestors = [];
+    let walker = nodeMap[messages[0].parent_id];
+    while (walker && ancestors.length < 100000) {
+        ancestors.push(walker);
+        walker = walker.parent_id ? nodeMap[walker.parent_id] : null;
+    }
+    return ancestors.reverse().concat(messages);
+}
 
 function updateBreadcrumbs() {
     const trail = document.getElementById('breadcrumb-trail');
@@ -469,9 +487,11 @@ function updateBreadcrumbs() {
     // Find branch points (forks) in the current path
     const crumbs = [];
 
+    const path = branchPathFromRoot();
+
     // Root
-    if (State.messages.length > 0) {
-        const rootMsg = State.messages[0];
+    if (path.length > 0) {
+        const rootMsg = path[0];
         const rootLabel = State.branchNames[rootMsg.id] || '1';
         crumbs.push({ label: rootLabel, displayLabel: 'root', msgId: rootMsg.id, title: `Navigate to root (${rootLabel})` });
     }
@@ -483,7 +503,7 @@ function updateBreadcrumbs() {
             const pid = n.parent_id;
             if (pid) parentChildCount[pid] = (parentChildCount[pid] || 0) + 1;
         }
-        for (const msg of State.messages) {
+        for (const msg of path) {
             if (msg.parent_id && parentChildCount[msg.parent_id] > 1) {
                 const label = State.branchNames[msg.id] || String(msg.id);
                 crumbs.push({ label: label, msgId: msg.id, title: 'Navigate to this branch point' });
@@ -591,26 +611,61 @@ function updateBreadcrumbs() {
 // ── Loading Overlay ──
 // ── Branch paths and pins: see /static/ui/branch-navigation.js ──
 
+let _loadingBlackholeStop = window._bootBrailleStop || null;
+let _loadingHideTimeout = null;
+
 function showLoading(text) {
+    if (_loadingHideTimeout) {
+        clearTimeout(_loadingHideTimeout);
+        _loadingHideTimeout = null;
+    }
     let overlay = document.getElementById('loading-overlay');
     if (!overlay) {
         overlay = document.createElement('div');
         overlay.id = 'loading-overlay';
         document.body.appendChild(overlay);
     }
-    if (text) {
-        overlay.innerHTML = `<div style="display:flex; flex-direction:column; align-items:center; gap:16px;">
-            <div class="loading-spinner"></div>
-            <div style="color:var(--cyan); font-family:var(--font-mono, monospace); font-size:0.95rem; text-shadow:0 0 8px rgba(0,255,255,0.4); text-align:center;">${escapeHtml(text)}</div>
-        </div>`;
-    } else {
-        overlay.innerHTML = '<div class="loading-spinner"></div>';
+    // index.html ships the splash so it shows before any script runs. Later calls only
+    // change the message, so the art keeps running and the box keeps its size.
+    if (!overlay.querySelector('.loading-splash')) {
+        overlay.innerHTML = `<div class="loading-splash" role="status" aria-live="polite">
+        <canvas class="loading-blackhole" aria-hidden="true"></canvas>
+        <div class="loading-splash-text"></div>
+    </div>`;
     }
+    overlay.querySelector('.loading-splash-text').textContent = text || 'Loading Loom...';
     overlay.classList.remove('hidden');
+    if (!document.body.classList.contains('app-booting')) {
+        window.LoomBlackhole?.pause?.();
+        window.EXOScene?.pause?.();
+    }
+    // One shared braille renderer paints the same art Studio previews, tinted
+    // with the current braille palette instead of the GIF's baked colours.
+    if (!_loadingBlackholeStop) {
+        const art = overlay.querySelector('.loading-blackhole');
+        _loadingBlackholeStop = art instanceof HTMLCanvasElement && window.BrailleLoader
+            ? window.BrailleLoader.attach(art,
+                () => window.EXOAppearance?.snapshot?.() || {})
+            : null;
+    }
+}
+// Resolves after the browser has painted the frame that is current now.
+function nextPaint() {
+    return new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
 }
 function hideLoading() {
     const overlay = document.getElementById('loading-overlay');
     if (overlay) overlay.classList.add('hidden');
+    if (_loadingHideTimeout) clearTimeout(_loadingHideTimeout);
+    _loadingHideTimeout = setTimeout(() => {
+        _loadingHideTimeout = null;
+        if (overlay && overlay.classList.contains('hidden')) {
+            _loadingBlackholeStop?.();
+            _loadingBlackholeStop = null;
+            window.LoomBlackhole?.resume?.();
+            window.EXOScene?.resume?.();
+        }
+    }, 250);
 }
 
 function showToast(message, type = 'info') {
@@ -624,7 +679,10 @@ function showToast(message, type = 'info') {
 
 // ── Modal Helpers ──
 function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
-function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+function closeModal(id) {
+    if (id === 'modal-settings') window.EXOAppearance?.revert();
+    document.getElementById(id).classList.add('hidden');
+}
 
 // ── Init ──
 function applyInstanceSettings(instance) {
@@ -644,24 +702,44 @@ function applyInstanceSettings(instance) {
         }
     }
     try {
-        if (!localStorage.getItem('exo-appearance-v1') && window.EXOAppearance) {
+        if (!document.getElementById('studio-editor')?.open && !localStorage.getItem('exo-appearance-v1') && window.EXOAppearance) {
+            // Do not persist this bootstrap default: the per-Loom server copy
+            // (or the migrating browser copy) wins as soon as it is fetched.
             window.EXOAppearance.apply({...window.EXOAppearance.snapshot(), theme: instance.theme,
                 color: instance.theme === 'studio' ? 'slate' : instance.theme === 'exoloom' ? 'reference' : 'original',
-                ambience: instance.theme === 'studio' ? 'braille' : 'flat', floor: instance.theme === 'exoloom'});
+                ambience: instance.theme === 'studio' ? 'braille' : 'flat', floor: instance.theme === 'exoloom'}, false);
         }
     } catch (_) {}
 }
 
 async function init() {
     initTrueMobileViewport();
+    // Order: the splash paints first, then the Exoloom scene starts, then the data
+    // loads. Each step names what it is loading in the splash text.
+    showLoading('Loading Loom...');
+    await nextPaint();
+    // The data requests run while the scene loads, so only the scene step waits for it.
+    const dataRequests = Promise.all([
+        API.get('/api/characters'),
+        API.get('/api/conversations'),
+        API.get('/api/config'),
+        API.get('/api/personas'),
+        API.get('/api/lore'),
+    ]);
+    dataRequests.catch(() => {}); // Failures surface where the data is awaited below.
+    if (document.documentElement.dataset.loomTheme === 'exoloom' && window.EXOScene) {
+        // The scene's textures and the stall they cause happen under this named step.
+        // The step ends when the scene reports ready, or after 8 seconds.
+        showLoading('Loading the 3D background...');
+        await nextPaint();
+        window.EXOScene.release?.();
+        await window.EXOScene.whenReady?.(8000);
+    } else {
+        window.EXOScene?.release?.();
+    }
+    showLoading('Loading characters, conversations and settings...');
     try {
-        const [chars, convs, cfg, personas, lore] = await Promise.all([
-            API.get('/api/characters'),
-            API.get('/api/conversations'),
-            API.get('/api/config'),
-            API.get('/api/personas'),
-            API.get('/api/lore'),
-        ]);
+        const [chars, convs, cfg, personas, lore] = await dataRequests;
         State.characters = chars;
         State.conversations = convs;
         State.config = cfg;
@@ -686,6 +764,8 @@ async function init() {
         checkHealth();
         return;
     }
+    showLoading('Loading the model picker...');
+    await nextPaint();
     await populateCCModelDropdowns();
     // Paste handler registered in setupEventListeners
     // Restore this window only. Cross-window localStorage made a newly opened
@@ -807,7 +887,7 @@ async function loadConversation(convId, options = {}) {
         && String(State.currentConvId) === String(convId)
         && (!options.isCurrent || options.isCurrent())
     );
-    showLoading();
+    showLoading(options.newThread ? 'Starting a new thread...' : 'Loading conversation...');
     try {
     // Clear compactify banner when switching conversations
     const compBanner = document.getElementById('compactify-banner');
@@ -825,7 +905,7 @@ async function loadConversation(convId, options = {}) {
         API.get(`/api/conversations/${convId}/tree`),
         API.get('/api/bookmarks'),
         API.get(`/api/conversations/${convId}/branch-pins`),
-        API.get(`/api/conversations/${convId}/agent-runs`).catch(() => []),
+        API.get(`/api/conversations/${convId}/agent-runs?paged=1&limit=30&offset=0`).catch(() => []),
     ]);
     if (!loadIsCurrent()) return;
 
@@ -835,7 +915,11 @@ async function loadConversation(convId, options = {}) {
     if (typeof markTreeDataFresh === 'function') markTreeDataFresh(convId);
     State.bookmarks = bookmarks || [];
     State.branchPins = branchPins || [];
-    State.agentRuns = Array.isArray(agentRuns) ? agentRuns : [];
+    if (typeof hydrateAgentRunsSnapshot === 'function') {
+        hydrateAgentRunsSnapshot(agentRuns, { convId });
+    } else {
+        State.agentRuns = Array.isArray(agentRuns) ? agentRuns : (agentRuns?.runs || []);
+    }
     if (typeof _invalidateSkillsCache === 'function') _invalidateSkillsCache();
 
     // Backstage UI: banner when viewing a backstage child, hide the entry
@@ -881,12 +965,36 @@ async function loadConversation(convId, options = {}) {
         : requestedLeaf || cursorLeaf || findLoadableConversationLeaf(treeData, convId);
     const leaf = requestedLeaf && typeof _submittedReplyLeaf === 'function'
         ? _submittedReplyLeaf(treeData, selectedLeaf) : selectedLeaf;
+    // A thread is fetched as a window: about one screen plus a buffer. Older
+    // history is paged in as the reader scrolls (see fetchOlderBranchPage).
+    State.branchHasOlder = false;
+    State.branchTail = VIRTUAL_SCROLL.reloadTail;
     if (leaf) {
+        const pathById = {};
+        for (const node of treeData) pathById[node.id] = node;
+        let depth = 0;
+        let walker = pathById[leaf.id];
+        while (walker && depth < 10000) {
+            depth += 1;
+            walker = walker.parent_id ? pathById[walker.parent_id] : null;
+        }
+        State.branchTotal = depth;
+    } else {
+        State.branchTotal = 0;
+    }
+    if (leaf) {
+        const initialWindow = Math.min(State.branchTotal, VIRTUAL_SCROLL.reloadTail);
+        showLoading(State.branchTotal > initialWindow
+            ? `Loading conversation... newest ${initialWindow} of ${State.branchTotal} messages (older on scroll)`
+            : `Loading conversation... ${State.branchTotal} message${State.branchTotal === 1 ? '' : 's'}`);
+        await nextPaint();
         await selectServerLoomCursor(convId, leaf.id, treeData);
         if (!loadIsCurrent()) return;
-        const branchMessages = await API.get(`/api/conversations/${convId}/branch/${leaf.id}`);
+        const branchPayload = await API.get(
+            `/api/conversations/${convId}/branch/${leaf.id}?tail=${State.branchTail}&meta=1`);
         if (!loadIsCurrent()) return;
-        State.messages = branchMessages;
+        State.messages = branchPayload.messages || [];
+        State.branchHasOlder = !!branchPayload.truncated;
         rememberConversationLeaf(convId, leaf.id);
     } else {
         const reusableEmptyCursor = !options.newThread
@@ -909,21 +1017,21 @@ async function loadConversation(convId, options = {}) {
     if (!loadIsCurrent()) return;
     if (typeof renderCodexGoalRow === 'function') renderCodexGoalRow();
 
-    // If only a linear conversation (no forks), go straight to chat
-    const hasForks = treeData.some(n => {
-        const siblings = treeData.filter(s => s.parent_id === n.parent_id);
-        return siblings.length > 1;
-    });
+    // If only a linear conversation (no forks), go straight to chat (O(N) check for large workspaces)
+    const seenParents = new Set();
+    let hasForks = false;
+    for (const n of treeData) {
+        const key = n.parent_id == null ? '__root__' : n.parent_id;
+        if (seenParents.has(key)) { hasForks = true; break; }
+        seenParents.add(key);
+    }
 
     if (options.newThread || options.view === 'chat') {
         State._skipLoadOnChat = true;
         switchView('chat');
     } else if (hasForks) {
         switchView('tree');
-        // Auto-center the loom after rendering
-        if (typeof centerLoom === 'function') {
-            requestAnimationFrame(() => centerLoom());
-        }
+        if (typeof renderTree === 'function') renderTree();
     } else {
         switchView('chat');
     }
@@ -938,6 +1046,8 @@ async function loadConversation(convId, options = {}) {
 // ── New conversation creation: see /static/ui/new-conversation.js ──
 
 // ── Inline model/effort controls: see /static/ui/model-controls.js ──
+
+// ── Cascading harness/model picker: see /static/ui/model-cascade.js ──
 
 // ── State cards and character state panel: see /static/ui/state-cards.js ──
 
@@ -992,7 +1102,11 @@ async function fetchLocalModels() {
 }
 
 // ── Populate CC Model Dropdowns from Server ──
+// Canonical catalog (every launchable selector) and the user's curated view of
+// it. Pickers render the view; route resolution and saved selections use the
+// catalog, so curation can never reroute or invalidate a choice.
 let _ccModelsCache = null;
+let _ccPickerGroups = null;
 let _ccDropdownPopulateSeq = 0;
 let _ccLocalModelState = {models: [], loaded: null};
 async function populateCCModelDropdowns(selectedValue) {
@@ -1001,9 +1115,37 @@ async function populateCCModelDropdowns(selectedValue) {
     // open across a Loom host reload; a lifetime-only cache otherwise hides newly
     // added provider models until the whole browser tab is hard-refreshed.
     try {
-        const registry = await API.get('/api/cc-models');
+        let picker;
+        try {
+            picker = await API.get('/api/model-picker');
+            // The first browser carrying old local choices can adopt them once.
+            // A revision conflict means another editor won; never overwrite it.
+            if (picker.legacy_order) {
+                const order = localStorage.getItem('exo-picker-order');
+                const providers = localStorage.getItem('exo-picker-benchmark-providers');
+                if (['custom', 'benchmark'].includes(order) || ['true', 'false'].includes(providers)) {
+                    const preferences = {...picker.preferences};
+                    if (['custom', 'benchmark'].includes(order)) preferences.order = order;
+                    if (['true', 'false'].includes(providers)) preferences.benchmark_providers = providers === 'true';
+                    const migrated = await fetch('/api/model-picker', {
+                        method: 'PUT', headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({revision: picker.revision, preferences}),
+                    });
+                    if (migrated.ok) picker = await migrated.json();
+                    else if (migrated.status === 409) picker = await API.get('/api/model-picker');
+                }
+            }
+        } catch (error) {
+            // A host from before curation, or a failing preference read, must
+            // not stop the catalog itself from loading.
+            if (error.status !== 404) console.warn('[Models] Picker preferences unavailable:', error.message);
+            picker = {catalog: await API.get('/api/cc-models'), groups: null};
+        }
         if (populateSeq !== _ccDropdownPopulateSeq) return;
-        _ccModelsCache = registry;
+        _ccModelsCache = picker.catalog;
+        _ccPickerGroups = picker.groups
+            ? {catalog: picker.catalog, groups: picker.groups, preferences: picker.preferences}
+            : null;
     } catch {
         // Keep a previously loaded registry usable during a transient request
         // failure, but fail closed when this tab has never loaded one.
@@ -1028,49 +1170,467 @@ async function populateCCModelDropdowns(selectedValue) {
     }).catch(() => {});
 }
 
-function _renderCCModelDropdowns(selectedValue, llamaModels, loadedModel) {
+/** Picker groups after user curation; the full catalog before it has loaded.
+ * A curated view is valid only for the exact catalog it was projected from:
+ * if anything replaces the catalog, show it uncurated rather than stale. */
+function pickerModelGroups() {
+    if (_ccPickerGroups && _ccPickerGroups.catalog === _ccModelsCache) return _ccPickerGroups.groups;
+    return _ccModelsCache || [];
+}
+
+function _pickerPreferences() {
+    return _ccPickerGroups && _ccPickerGroups.catalog === _ccModelsCache
+        ? _ccPickerGroups.preferences : null;
+}
+
+/** Option text for one projected row: the user's custom label and note win. */
+function _modelOptionText(model) {
+    return model.note ? `${model.label} — ${model.note}` : model.label;
+}
+
+// ── Artificial Analysis order and the Pareto frontier ──
+// The Pareto extension owns the numbers (AA index, traffic-weighted $/M and
+// frontier status per model+effort). Main proxies it at /api/model-benchmarks,
+// so this works over Tailscale and silently keeps the custom order when the
+// extension is stopped. Ordering is opt-in: pruning and grouping stay in
+// Settings → Customize….
+const _BENCHMARK_TTL_MS = 60000;
+const _BENCHMARK_MAX_AGE_MS = 30 * 60000;
+const _BENCHMARK_EFFORT_SUFFIX = /-(minimal|low|medium|high|xhigh|max)$/;
+let _benchmarkCache = null;
+let _benchmarkFetchedAt = 0;
+let _benchmarkPending = null;
+let _ccRenderArgs = null;
+
+function _benchmarkOrderActive() {
+    return _pickerPreferences()?.order === 'benchmark';
+}
+
+/** One key for catalog values and frontier ids: gemini:gemini-4-argon-high and
+ * codex-gpt-6.1-sol must meet gpt-6.1-sol-max and gemini-4-argon-high. */
+function _benchKey(value) {
+    return String(value || '')
+        .toLowerCase()
+        .replace(/\[1m\]/g, '')
+        .split(':').pop()
+        .split('/').pop()
+        .replace(/^codex-/, '')
+        .replace(/[._]/g, '-')
+        .replace(/-+/g, '-')
+        .replace(/^-|-$/g, '');
+}
+
+function _benchmarkIndex() {
+    if (!_benchmarkCache || !_benchmarkCache.available) return null;
+    if (_benchmarkCache.index) return _benchmarkCache.index;
+    const index = {byId: new Map(), byBase: new Map(), byEffort: new Map()};
+    for (const row of _benchmarkCache.rows || []) {
+        const key = _benchKey(row.id);
+        index.byId.set(key, row);
+        const base = _benchKey(row.base || row.id);
+        const effort = row.effort || '';
+        if (effort) index.byEffort.set(`${base}@${effort}`, row);
+        const prior = index.byBase.get(base);
+        // A real row beats a fallback twin; otherwise the stronger score wins.
+        if (!prior
+            || (prior.variant === 'fallback' && row.variant !== 'fallback')
+            || (prior.variant === row.variant && Number(row.aa) > Number(prior.aa))) {
+            index.byBase.set(base, row);
+        }
+    }
+    _benchmarkCache.index = index;
+    return index;
+}
+
+/** The frontier row that measures this catalog entry at the active effort. */
+function _benchmarkFor(model, index, effort) {
+    if (!index || !model) return null;
+    const key = _benchKey(model.value);
+    const direct = index.byId.get(key);
+    const selectedEffort = model.effort || effort;
+    if (selectedEffort && index.byEffort.has(`${key}@${selectedEffort}`)) {
+        return index.byEffort.get(`${key}@${selectedEffort}`);
+    }
+    if (direct) return direct;
+    const base = index.byBase.get(key);
+    return base && (!selectedEffort || !base.effort || base.effort === selectedEffort) ? base : null;
+}
+
+function _pickerEffort(selectId = 'cc-model-inline') {
+    const effortId = {'cc-model-inline': 'cc-effort-inline', 'cc-model': 'cc-effort',
+        'cfg-cc-model': 'cfg-cc-effort'}[selectId];
+    const sel = document.getElementById(effortId || 'cc-effort-inline');
+    return sel ? String(sel.value || '') : '';
+}
+
+function _showBenchmarkProviders() {
+    return _pickerPreferences()?.benchmark_providers !== false;
+}
+
+/** A separate score-ranked list of routable model+effort presets. The regular
+ * list remains in its original order; curation still controls visible routes. */
+function _benchmarkPickerGroups(groups, index) {
+    if (!index) return groups;
+    // Prefer provider labels over the old Pareto showcase's effort-specific labels.
+    const models = new Map();
+    for (const group of [...groups].sort((a, b) => Number(a.group === 'Pareto') - Number(b.group === 'Pareto'))) {
+        for (const model of group.models) if (!models.has(model.value)) models.set(model.value, model);
+    }
+    const entries = new Map();
+    for (const model of models.values()) {
+        const key = _benchKey(model.value);
+        const fixedEffort = key.match(_BENCHMARK_EFFORT_SUFFIX)?.[1];
+        for (const row of index.byId.values()) {
+            const base = _benchKey(row.base || row.id);
+            if (key !== _benchKey(row.id) && key !== base
+                && !(fixedEffort === row.effort && key.replace(_BENCHMARK_EFFORT_SUFFIX, '') === base)) continue;
+            if (row.effort && !fixedEffort) {
+                if (!_supportsEffortValue(model.value)) continue;
+                if (row.effort === 'max' && !_allowsMaxEffortValue(model.value)) continue;
+                if (row.effort === 'xhigh' && !_allowsXhighEffortValue(model.value)) continue;
+            }
+            const entryKey = `${model.value}@${row.effort || ''}`;
+            const prior = entries.get(entryKey);
+            if (prior && (prior.benchmark.variant !== 'fallback' || row.variant === 'fallback')) continue;
+            entries.set(entryKey, {...model, effort: row.effort || model.effort, benchmark: row});
+        }
+    }
+    const ranked = [...entries.values()].sort((a, b) => Number(b.benchmark.aa) - Number(a.benchmark.aa));
+    // Never leave a benchmark-only picker empty when the extension/catalog is unavailable.
+    if (!ranked.length) return groups;
+    const regular = _showBenchmarkProviders() ? groups.filter(group => group.group !== 'Pareto') : [];
+    return [{group: 'Benchmark', models: ranked}, ...regular];
+}
+
+/** "★ Claude Opus 5.5 — xhigh · 58 · $5.68/M" (★ marks the Pareto frontier). */
+function _benchmarkOptionText(model, row) {
+    const base = `${row.status === 'frontier' ? '★ ' : ''}${_modelOptionText(model)}`;
+    const score = Number(row.aa);
+    const cost = Number(row.cost);
+    const marks = [];
+    if (row.effort) marks.push(row.effort);
+    if (Number.isFinite(score)) marks.push(score.toFixed(0));
+    if (Number.isFinite(cost)) marks.push(`$${cost.toFixed(2)}/M`);
+    return marks.length ? `${base} — ${marks.join(' · ')}` : base;
+}
+
+async function _refreshModelBenchmarks() {
+    const now = Date.now();
+    if (_benchmarkCache && now - _benchmarkFetchedAt < _BENCHMARK_TTL_MS) return _benchmarkCache;
+    if (_benchmarkPending) return _benchmarkPending;
+    _benchmarkPending = (async () => {
+        try {
+            const data = await API.get('/api/model-benchmarks');
+            if (data && data.available !== false) {
+                _benchmarkCache = data;
+                _benchmarkFetchedAt = Date.now();
+            } else if (!_benchmarkCache
+                || Date.now() - _benchmarkFetchedAt > _BENCHMARK_MAX_AGE_MS
+                || data?.disabled) {
+                _benchmarkCache = {available: false, disabled: Boolean(data?.disabled), rows: []};
+            }
+            return _benchmarkCache;
+        } catch (error) {
+            if (!_benchmarkCache) _benchmarkCache = {available: false, rows: []};
+            return _benchmarkCache;
+        } finally {
+            _benchmarkPending = null;
+        }
+    })();
+    return _benchmarkPending;
+}
+
+function _syncPickerOrderButton() {
+    const button = document.getElementById('btn-picker-order');
+    if (!button) return;
+    const active = _benchmarkOrderActive();
+    const available = Boolean(_benchmarkCache?.available && _benchmarkCache.rows?.length);
+    const disabled = Boolean(_benchmarkCache?.disabled);
+    button.textContent = !active ? 'Order: custom'
+        : available ? (_benchmarkCache.stale ? 'Order: benchmark (cached)' : 'Order: benchmark')
+        : disabled ? 'Order: Pareto off'
+        : _benchmarkCache ? 'Order: benchmark unavailable' : 'Order: loading benchmarks…';
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    button.title = active
+        ? available ? 'Benchmarked model and effort presets first, highest score first; ★ marks the Pareto frontier'
+            : disabled ? 'Pareto Frontier example extension is disabled in Admin → Extensions.'
+            : 'Benchmark data is unavailable. Your custom order is currently shown; click to use custom order.'
+        : 'Your custom order from Customize… (click for Artificial Analysis order)';
+    const state = document.getElementById('model-picker-order-state');
+    if (state) state.textContent = !active ? 'Keep your section and model order'
+        : available ? (_benchmarkCache.stale ? 'Cached benchmark list first · each entry sets its effort' : 'Benchmark list first · each entry sets its effort')
+        : disabled ? 'Pareto Frontier extension is disabled in Admin → Extensions'
+        : _benchmarkCache ? 'Benchmark data unavailable · using your model order' : 'Loading benchmark scores…';
+}
+
+async function _savePickerOrder(order) {
+    try {
+        const view = await API.get('/api/model-picker');
+        const response = await fetch('/api/model-picker', {
+            method: 'PUT', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({revision: view.revision, preferences: {...view.preferences, order}}),
+        });
+        if (!response.ok) throw new Error(response.status === 409 ? 'Settings changed in another editor; try again.' : `HTTP ${response.status}`);
+        if (order === 'benchmark') {
+            for (const id of Object.keys(MODEL_PICKER_SLOTS || {})) {
+                const el = document.getElementById(id);
+                if (el) {
+                    el.dataset.activeHarness = '';
+                    delete el.dataset.userHarness;
+                    delete el.dataset.activeHarnessConvId;
+                    delete el.dataset.userPicked;
+                }
+            }
+        }
+        await populateCCModelDropdowns();
+        _syncPickerOrderButton();
+    } catch (error) {
+        showToast('Could not save model order: ' + error.message, 'error');
+    }
+}
+
+document.addEventListener('click', event => {
+    const button = event.target && event.target.closest && event.target.closest('#btn-picker-order');
+    if (!button) return;
+    void _savePickerOrder(_benchmarkOrderActive() ? 'custom' : 'benchmark');
+});
+
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void populateCCModelDropdowns();
+});
+
+document.addEventListener('change', event => {
+    // Re-rank when the effort changes: the frontier is scored per effort.
+    if (!_benchmarkOrderActive()) return;
+    if (!/cc-effort/.test((event.target && event.target.id) || '')) return;
+    void populateCCModelDropdowns();
+});
+
+// ── Provider quota on the model pickers ──
+// The 5-hour and weekly caps are temporary: they reset, so a model that is out
+// of quota right now still belongs in the list. These markers decorate the
+// rendered rows only — permanent hiding stays in Settings → Customize….
+const _PROVIDER_USAGE_TTL_MS = 60000;
+// A provider refuses a turn well before a window reads a literal 100%:
+// the reported remaining fraction is rounded, and a fraction of a percent
+// cannot serve a request. Treat that as spent instead of inviting a
+// round trip that comes back 'limit reached'.
+const _PROVIDER_USAGE_FULL_PERCENT = 99.5;
+let _providerUsageCache = null;
+let _providerUsageFetchedAt = 0;
+let _providerUsagePending = null;
+
+function _usageWindowShort(window) {
+    if (window.window_minutes === 300) return '5h';
+    if (window.window_minutes === 10080) return 'week';
+    const label = String(window.label || 'quota').replace(/^[^:]*:\s*/, '').trim();
+    return label.toLowerCase() || 'quota';
+}
+
+function _usageResetText(window) {
+    if (!window.resets_at) return '';
+    const when = new Date(window.resets_at * 1000);
+    if (Number.isNaN(when.getTime())) return '';
+    return window.window_minutes === 10080
+        ? when.toLocaleDateString([], {month: 'short', day: 'numeric'})
+        : when.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+}
+
+// Only subscription-metered harnesses map to quota windows; local, umans, and OpenRouter do not.
+const _QUOTA_PROVIDER_BY_HARNESS = {
+    claude: 'claude',
+    codex: 'codex',
+    gemini: 'antigravity',
+};
+
+/** Quota windows that gate one catalog entry. Local and pay-per-use backends
+ * (llama, umans, OpenRouter credits) have no subscription window, so they get none. */
+function _usageWindowsForModel(model, snapshot) {
+    const harness = model?.harness || '';
+    const value = String(model?.value || '');
+    const provider = _QUOTA_PROVIDER_BY_HARNESS[harness];
+    if (!provider) return [];
+    const entry = (snapshot?.providers || []).find(item => item.provider === provider);
+    if (!entry || entry.status === 'unavailable') return [];
+    const windows = entry.windows || [];
+    if (harness !== 'gemini') return windows;
+    // Antigravity meters the Gemini pools apart from the Claude/GPT pool it proxies.
+    const label = String(model.label || model.catalog_label || value).toLowerCase();
+    const thirdParty = /^gemini:(claude|gpt)/i.test(value);
+    return windows.filter(window => {
+        if (window.pool_label) {
+            const pool = String(window.pool_label).toLowerCase().replace(/\s+models?$/, '');
+            return Boolean(pool) && label.includes(pool);
+        }
+        if (window.pool === 'third_party') return thirdParty;
+        if (window.pool === 'google') return !thirdParty;
+        // Older observations carry no pool identity: treat them as the general
+        // pool so a legacy row cannot gate a different provider's models.
+        return !thirdParty;
+    });
+}
+
+function _applyUsageToOption(option, model, snapshot) {
+    if (option.dataset.usageBase === undefined) option.dataset.usageBase = option.textContent;
+    const base = option.dataset.usageBase;
+    const clear = () => {
+        option.textContent = base;
+        option.disabled = false;
+        option.style.removeProperty('color');
+        delete option.dataset.usage;
+        option.removeAttribute('title');
+    };
+    const windows = _usageWindowsForModel(model, snapshot);
+    if (!windows.length) { clear(); return; }
+    const now = Date.now() / 1000;
+    // An expired window has already reset; a stale observation must not gate it.
+    const live = windows.filter(window => !window.resets_at || window.resets_at > now);
+    const worst = live.reduce((worst, window) =>
+        (window.used_percent > (worst?.used_percent ?? -1) ? window : worst), null);
+    // Only a spent window is marked. The grey row is the whole signal: no percentage
+    // or warning text is written into the list.
+    if (!worst || worst.used_percent < _PROVIDER_USAGE_FULL_PERCENT) { clear(); return; }
+    const short = _usageWindowShort(worst);
+    const reset = _usageResetText(worst);
+    // Keep a saved route reachable: disabling the live selection would wedge
+    // the control while the window runs down.
+    option.disabled = !option.selected;
+    // A stylesheet colour on <option> (e.g. #cc-inline-controls select option) beats
+    // the browser's disabled grey, and the Studio theme forces !important colours,
+    // so the grey is set inline and marked important.
+    option.style.setProperty('color', 'var(--text-muted)', 'important');
+    option.dataset.usage = 'full';
+    option.title = `${short} quota is used up${reset ? `; resets ${reset}` : ''}. Temporary — the model returns when the window resets.`;
+}
+
+/** Re-apply quota markers to the rendered pickers from the cached snapshot. */
+function _decorateModelUsage() {
+    const snapshot = _providerUsageCache;
+    if (!snapshot) return;
+    const index = new Map();
+    for (const group of (_ccModelsCache || [])) {
+        for (const model of (group.models || [])) index.set(model.value, model);
+    }
+    for (const id of ['cc-model-inline', 'cc-model', 'cfg-cc-model', 'workspace-new-model']) {
+        const select = document.getElementById(id);
+        if (!select) continue;
+        for (const option of Array.from(select.options)) {
+            const model = index.get(option.value);
+            if (model) _applyUsageToOption(option, model, snapshot);
+        }
+        if (typeof _decorateHarnessUsage === 'function') _decorateHarnessUsage(id, snapshot);
+    }
+}
+
+async function _refreshProviderUsage() {
+    if (_providerUsagePending) return _providerUsagePending;
+    if (_providerUsageCache && Date.now() - _providerUsageFetchedAt < _PROVIDER_USAGE_TTL_MS) return;
+    _providerUsagePending = API.get('/api/provider-usage')
+        .then(snapshot => {
+            if (!snapshot || !Array.isArray(snapshot.providers)) return;
+            _providerUsageCache = snapshot;
+            _providerUsageFetchedAt = Date.now();
+            _decorateModelUsage();
+        })
+        .catch(() => {})
+        .finally(() => { _providerUsagePending = null; });
+    return _providerUsagePending;
+}
+
+function _populateSelectGroups(sel, groups) {
+    sel.innerHTML = '';
+    for (const group of groups) {
+        const og = document.createElement('optgroup');
+        og.label = group.group || group.label || 'Models';
+        for (const m of group.models || []) {
+            const opt = document.createElement('option');
+            opt.value = m.value;
+            const benchRow = m.benchmark;
+            if (benchRow) opt.dataset.benchmark = benchRow.status;
+            opt.textContent = benchRow
+                ? _benchmarkOptionText(m, benchRow)
+                : _modelOptionText(m);
+            if (m.effort) opt.dataset.effort = m.effort;
+            if (m.catalog_label) opt.title = `Catalog name: ${m.catalog_label}`;
+            og.appendChild(opt);
+        }
+        sel.appendChild(og);
+    }
+}
+
+function _renderCCModelDropdowns(selectedValue, llamaModels = [], loadedModel = null) {
+    // Remembered so an async re-rank (benchmark numbers arriving late)
+    // can repaint with the same local-model context.
+    _ccRenderArgs = {selectedValue, llamaModels, loadedModel};
     const selects = ['cc-model-inline', 'cc-model', 'cfg-cc-model'];
+    const benchIndex = _benchmarkOrderActive() ? _benchmarkIndex() : null;
+    const regularGroups = pickerModelGroups();
+    const groups = _benchmarkPickerGroups(regularGroups, benchIndex);
+    const benchmarkOnly = groups !== regularGroups && !_showBenchmarkProviders();
+    const curated = !!_pickerPreferences()?.curated;
+    const buckets = _buildCascadeBuckets(groups, llamaModels, {benchmarkOnly, curated});
+    const allOptions = buckets.flatMap(b => b.rawEntries.map(e => e.model));
+    const hasSelector = (val) => !!val && buckets.some(b =>
+        b.models.some(entry => _cascadeEntryMatchesSelector(entry, val)));
+
     for (const id of selects) {
         const sel = document.getElementById(id);
         if (!sel) continue;
         let prev = selectedValue || sel.value;
-        sel.innerHTML = '';
-        for (const group of _ccModelsCache) {
-            const og = document.createElement('optgroup');
-            og.label = group.group;
-            for (const m of group.models) {
-                const opt = document.createElement('option');
-                opt.value = m.value;
-                opt.textContent = m.label;
-                if (m.effort) opt.dataset.effort = m.effort;
-                og.appendChild(opt);
-            }
-            sel.appendChild(og);
-        }
+        let fallbackBucket = null;
+
         const isApi = _ccModelsCache.some(group => group.models.some(m => m.value === prev));
-        if (prev && _isUmansValue(prev) && !isApi) {
-            const og = document.createElement('optgroup');
-            og.label = 'Deprecated Umans AI';
-            const opt = document.createElement('option');
-            opt.value = prev;
-            opt.textContent = `${prev} (legacy)`;
-            og.appendChild(opt);
-            sel.appendChild(og);
+        if (prev && _isUmansValue(prev) && !isApi && !hasSelector(prev)) {
+            fallbackBucket = {
+                id: 'fallback:umans',
+                label: 'Deprecated Umans AI',
+                isShowcase: false,
+                order: 99,
+                rawEntries: [],
+                models: [{
+                    kind: 'single',
+                    value: prev,
+                    logicalKey: _logicalModelKey(prev),
+                    subgroup: '',
+                    model: {value: prev, label: `${prev} (legacy)`},
+                }],
+            };
         }
-        // Append local Llama Server models (only show the active loaded model)
-        if (llamaModels.length > 0) {
-            const og = document.createElement('optgroup');
-            og.label = 'Llama Server';
-            for (const name of llamaModels) {
-                const opt = document.createElement('option');
-                opt.value = name;
-                opt.textContent = name;
-                og.appendChild(opt);
+        if (prev && !fallbackBucket) {
+            let isListed = hasSelector(prev);
+            const effortMissing = benchmarkOnly && _supportsEffortValue(prev)
+                && !buckets.some(b => b.id === 'benchmark' && b.models.some(m =>
+                    m.value === prev && (!m.model?.effort || m.model.effort === _pickerEffort(id))));
+            const hiddenCurrent = (!isListed || effortMissing) && _ccModelsCache.flatMap(group => group.models)
+                .find(m => m.value === prev);
+            if (hiddenCurrent) {
+                // Hiding is presentation, not revocation: keep the exact saved
+                // route selected rather than mapping it to a visible sibling.
+                const preferences = _pickerPreferences();
+                const label = preferences?.labels?.[prev];
+                const note = preferences?.notes?.[prev];
+                fallbackBucket = {
+                    id: 'fallback:hidden',
+                    label: effortMissing ? 'Current selection (unbenchmarked effort)' : 'Current selection (hidden)',
+                    isShowcase: false,
+                    order: 99,
+                    rawEntries: [{model: hiddenCurrent, subgroup: ''}],
+                    models: [{
+                        kind: 'single',
+                        value: prev,
+                        logicalKey: _logicalModelKey(prev),
+                        subgroup: '',
+                        model: {
+                            ...hiddenCurrent,
+                            label: label || hiddenCurrent.label,
+                            ...(label ? {catalog_label: hiddenCurrent.label} : {}),
+                            ...(note ? {note} : {}),
+                        },
+                    }],
+                };
+                isListed = true;
             }
-            sel.appendChild(og);
-        }
-        if (prev) {
-            let isListed = Array.from(sel.options).some(opt => opt.value === prev);
             const previousMode = EXOModelRegistry.resolve(prev).mode;
             if (!isListed && previousMode === 'local' && loadedModel
                 && prev.replace(/@llama-server$/i, '').toLowerCase() === loadedModel.toLowerCase()) {
@@ -1079,7 +1639,7 @@ function _renderCCModelDropdowns(selectedValue, llamaModels, loadedModel) {
             }
             if (!isListed && previousMode) {
                 const previousRoute = EXOModelRegistry.resolve(prev);
-                const match = Array.from(sel.options).find(opt => {
+                const match = allOptions.find(opt => {
                     const candidateRoute = EXOModelRegistry.resolve(opt.value);
                     if (candidateRoute.mode !== previousMode
                         || candidateRoute.backend !== previousRoute.backend) return false;
@@ -1114,46 +1674,75 @@ function _renderCCModelDropdowns(selectedValue, llamaModels, loadedModel) {
             if (!isListed) {
                 // Discovery is allowed to be temporarily incomplete. Keep the
                 // persisted selector authoritative instead of changing models.
-                const og = document.createElement('optgroup');
-                og.label = 'Saved selection';
-                const opt = document.createElement('option');
-                opt.value = prev;
-                opt.textContent = `${prev} (not in discovered list)`;
-                og.appendChild(opt);
-                sel.appendChild(og);
-            }
-            const matchingOpts = Array.from(sel.options).filter(opt => opt.value === prev);
-            if (matchingOpts.length > 1) {
-                const currentEffort = (id === 'cfg-cc-model'
-                    ? document.getElementById('cfg-cc-effort')?.value
-                    : (id === 'cc-model'
-                        ? document.getElementById('cc-effort')?.value
-                        : document.getElementById('cc-effort-inline')?.value)) || 'high';
-                const exactMatch = matchingOpts.find(opt => opt.dataset.effort === currentEffort);
-                if (exactMatch) {
-                    sel.selectedIndex = exactMatch.index;
-                } else {
-                    const fallback = matchingOpts.find(opt => !opt.dataset.effort) || matchingOpts[0];
-                    sel.selectedIndex = fallback.index;
-                }
-            } else {
-                sel.value = prev;
+                fallbackBucket = {
+                    id: 'fallback:saved',
+                    label: 'Saved selection',
+                    isShowcase: false,
+                    order: 99,
+                    rawEntries: [],
+                    models: [{
+                        kind: 'single',
+                        value: prev,
+                        logicalKey: _logicalModelKey(prev),
+                        subgroup: '',
+                        model: {value: prev, label: `${prev} (not in discovered list)`},
+                    }],
+                };
             }
         }
+        const convHarnessMismatch = id === 'cc-model-inline'
+            && State.currentConv?.id != null
+            && Boolean(sel.dataset.activeHarnessConvId)
+            && String(State.currentConv.id) !== String(sel.dataset.activeHarnessConvId);
+        const preferredHarness = convHarnessMismatch ? '' : (sel.dataset.userHarness || '');
+        const convHasModel = id === 'cc-model-inline' ? Boolean(State.currentConv?.cc_model) : false;
+        const explicitSelection = Boolean(selectedValue || convHasModel || sel.dataset.userPicked === '1');
+        _syncCascadeSlot(id, {
+            buckets,
+            selectedValue: prev,
+            preferredEffort: _pickerEffort(id) || 'high',
+            preferredHarness,
+            fallbackBucket,
+            preferBenchmark: _benchmarkOrderActive() && groups !== regularGroups,
+            explicitSelection,
+        });
+        // Temporary caps annotate the rows; curation stays in the editor.
+        _decorateModelUsage();
+        void _refreshProviderUsage();
+        if (_benchmarkOrderActive()) {
+            _syncPickerOrderButton();
+            if (!_benchmarkIndex()) {
+                void _refreshModelBenchmarks().then(cache => {
+                    _syncPickerOrderButton();
+                    if (!cache || !cache.available) return;
+                    const args = _ccRenderArgs || {};
+                    const anyUserPicked = ['cc-model-inline', 'cc-model', 'cfg-cc-model']
+                        .some(pid => document.getElementById(pid)?.dataset?.userPicked === '1');
+                    _renderCCModelDropdowns(anyUserPicked ? undefined : args.selectedValue,
+                                            args.llamaModels || [],
+                                            args.loadedModel || null);
+                });
+            }
+        }
+    }
+    if (typeof _syncWorkspaceNewModelOptions === 'function') {
+        _syncWorkspaceNewModelOptions();
     }
 }
 
 // ── Setup Event Listeners ──
+function openFoldersView() {
+    renderConversationList();
+    renderHomeCharacters();
+    renderHomePersonas();
+    renderHomeLore();
+    switchView('home');
+}
+
 function setupEventListeners() {
-    // Home button
-    document.getElementById('btn-home').addEventListener('click', () => openExoHomeChat());
-    document.getElementById('btn-folders').addEventListener('click', () => {
-        renderConversationList();
-        renderHomeCharacters();
-        renderHomePersonas();
-        renderHomeLore();
-        switchView('home');
-    });
+    if (typeof _initModelCascadeControls === 'function') _initModelCascadeControls();
+    // Brand text is non-clickable; diamond opens ExoHome chat while Forest controls open folders.
+    document.getElementById('btn-folders').addEventListener('click', () => openExoHomeChat());
 
     // Rename conversation (double-click title in header)
     document.getElementById('conv-title').addEventListener('dblclick', (e) => {
@@ -1212,7 +1801,7 @@ function setupEventListeners() {
         }
         switchView('tree');
         try {
-            renderTree();
+            if (typeof renderTree === 'function') renderTree();
         } catch (e) {
             console.error('renderTree error:', e);
             document.getElementById('tree-nodes').innerHTML =
@@ -1249,7 +1838,9 @@ function setupEventListeners() {
 
     // New conversation
     document.getElementById('btn-new-conv-home')?.addEventListener('click', openNewConvModal);
-    document.getElementById('btn-create-conv').addEventListener('click', createConversation);
+    document.getElementById('btn-create-conv').addEventListener('click', () => {
+        createConversation().catch(error => showToast(error.detail || error.message || 'Could not create the conversation', 'error'));
+    });
 
     // Backstage: open a child conversation dedicated to editing this conv's state cards
     document.getElementById('btn-backstage')?.addEventListener('click', async () => {
@@ -1350,15 +1941,17 @@ function setupEventListeners() {
     // backends take the knob). "max" is Opus-only; "xhigh" is Opus or Codex.
     document.getElementById('cc-model').addEventListener('change', () => {
         const sel = document.getElementById('cc-model');
+        if (sel) sel.dataset.userPicked = '1';
         const effortSel = document.getElementById('cc-effort');
-        const selectedOpt = sel?.selectedOptions[0];
-        const presetEffort = selectedOpt?.dataset?.effort;
+        const presetEffort = _presetEffortForModel(sel);
         if (presetEffort && effortSel) {
             effortSel.value = presetEffort;
         }
         const model = sel ? sel.value : '';
+        if (typeof _syncCascadeModPills === 'function') _syncCascadeModPills('cc-model');
+        if (typeof _rememberHarnessModel === 'function') _rememberHarnessModel(sel?.dataset?.activeHarness, model);
         const effortGroup = document.getElementById('cc-effort-group');
-        if (!_supportsEffortValue(model)) {
+        if (!_modelHasEffortControl(model, sel)) {
             effortGroup.classList.add('hidden');
         } else {
             effortGroup.classList.remove('hidden');
@@ -1369,7 +1962,18 @@ function setupEventListeners() {
         const sel = document.getElementById('cc-model');
         const effortSel = document.getElementById('cc-effort');
         if (sel && effortSel) {
+            const prevModel = sel.value;
             _syncMatchingModelOption(sel, effortSel.value);
+            if (typeof _syncCascadeModPills === 'function') _syncCascadeModPills('cc-model');
+            if (sel.value !== prevModel) {
+                const effortGroup = document.getElementById('cc-effort-group');
+                if (!_modelHasEffortControl(sel.value, sel)) {
+                    effortGroup?.classList.add('hidden');
+                } else {
+                    effortGroup?.classList.remove('hidden');
+                    _syncEffortOptionsForModel('cc-effort', sel.value);
+                }
+            }
         }
     });
 
@@ -1423,24 +2027,121 @@ function setupEventListeners() {
 
     const permissionsSection = document.getElementById('settings-permissions');
     permissionsSection.appendChild(document.getElementById('cfg-permission-policy-group'));
+    const pushGrantsGroupEl = document.getElementById('cfg-push-grants-group');
+    if (pushGrantsGroupEl) permissionsSection.appendChild(pushGrantsGroupEl);
     permissionsSection.appendChild(document.getElementById('cfg-parallel-agents-group'));
     const profileDescriptions = {
         strict: 'Allow workspace reads. Ask before edits and commands.',
         balanced: 'Allow workspace reads and edits. Ask before commands.',
         trusted: 'Allow workspace reads, edits, and commands. Ask for external paths, sensitive access, network actions, and unknown requests.',
-        trust_review: 'Full Trust allows bridged requests automatically and reviews recognized destructive operations. Unrecognized destructive scripts can pass.',
+        trust_review: 'Full Trust * allows bridged requests, plan mode, and Edit/Write operations automatically while saving pre-write recovery copies silently, and reviews recognized destructive operations and unbacked deletes. Unrecognized destructive scripts can pass.',
     };
     function updateProfileDescription() {
         const select = document.getElementById('cfg-permission-profile');
+        const suffix = select.value === 'trust_review'
+            ? ' Native safeguards and role restrictions still apply.'
+            : ' Native safeguards and role restrictions still apply. File preservation reviews always require a one-time decision.';
         document.getElementById('cfg-permission-profile-hint').textContent =
-            (profileDescriptions[select.value] || profileDescriptions.balanced)
-            + ' Native safeguards and role restrictions still apply. File preservation reviews always require a one-time decision.';
+            (profileDescriptions[select.value] || profileDescriptions.balanced) + suffix;
     }
     document.getElementById('cfg-permission-profile').addEventListener('change', updateProfileDescription);
     const adminSettingsUrl = new URL(location.origin);
     adminSettingsUrl.port = '3002'; adminSettingsUrl.hash = 'settings';
     document.getElementById('settings-admin-link').href = adminSettingsUrl.href;
     document.getElementById('settings-admin-link').hidden = _loomRouteBase === '/app/';
+
+    function _renderPushGrantRow(grantsHost, convId, grant) {
+        const row = document.createElement('div');
+        row.className = 'permission-rule-row push-grant-row';
+        const text = document.createElement('span');
+        text.className = 'permission-rule-description';
+        const labelPart = grant.label ? `${grant.label} · ` : '';
+        text.textContent = `${labelPart}${grant.destination_dir} (incl. subfolders)`;
+        const revoke = document.createElement('button');
+        revoke.type = 'button';
+        revoke.className = 'btn-mini';
+        revoke.textContent = 'Revoke';
+        revoke.addEventListener('click', async () => {
+            revoke.disabled = true;
+            try {
+                await API.del(`/api/conversations/${convId}/push-grants/${encodeURIComponent(grant.id)}`);
+                row.remove();
+                if (!grantsHost.querySelector('.push-grant-row')) {
+                    grantsHost.textContent = 'No persistent push destinations for this workspace.';
+                }
+            } catch (e) {
+                revoke.disabled = false;
+                showToast('Could not revoke push destination: ' + (e.detail || e.message || e), 'error');
+            }
+        });
+        row.append(text, revoke);
+        grantsHost.appendChild(row);
+    }
+
+    function _loadWorkspacePushGrants(conv, settingsSeq) {
+        const grantsHost = document.getElementById('cfg-push-grants');
+        const elevatedBadge = document.getElementById('cfg-push-elevated-badge');
+        if (!grantsHost) return;
+        if (elevatedBadge) elevatedBadge.classList.add('hidden');
+        if (!conv || conv.mode === 'weave') {
+            grantsHost.textContent = '';
+            return;
+        }
+        const convId = conv.id;
+        grantsHost.textContent = 'Loading push destinations…';
+        API.get(`/api/conversations/${convId}/push-grants`).then(result => {
+            if (settingsSeq !== _settingsLoadSeq || String(State.currentConvId) !== String(convId)) return;
+            if (elevatedBadge) elevatedBadge.classList.toggle('hidden', !result.elevated);
+            const grants = Array.isArray(result.grants) ? result.grants : [];
+            grantsHost.textContent = grants.length ? '' : 'No persistent push destinations for this workspace.';
+            for (const grant of grants) {
+                _renderPushGrantRow(grantsHost, convId, grant);
+            }
+        }).catch(() => {
+            if (settingsSeq === _settingsLoadSeq) {
+                grantsHost.textContent = 'Could not load push destinations; existing grants have not changed.';
+            }
+        });
+    }
+
+    const addPushGrantBtn = document.getElementById('btn-add-push-grant');
+    if (addPushGrantBtn) {
+        addPushGrantBtn.addEventListener('click', async () => {
+            const conv = State.currentConv;
+            if (!conv || conv.mode === 'weave') return;
+            const pathInput = document.getElementById('cfg-push-grant-path');
+            const labelInput = document.getElementById('cfg-push-grant-label');
+            const grantsHost = document.getElementById('cfg-push-grants');
+            const destinationDir = (pathInput?.value || '').trim();
+            const label = (labelInput?.value || '').trim();
+            if (!destinationDir) {
+                showToast('Enter an absolute destination folder path.', 'error');
+                return;
+            }
+            addPushGrantBtn.disabled = true;
+            try {
+                const grant = await API.post(`/api/conversations/${conv.id}/push-grants`, {
+                    destination_dir: destinationDir,
+                    label,
+                });
+                if (pathInput) pathInput.value = '';
+                if (labelInput) labelInput.value = '';
+                if (grantsHost) {
+                    if (!grantsHost.querySelector('.push-grant-row')) {
+                        grantsHost.textContent = '';
+                        _renderPushGrantRow(grantsHost, conv.id, grant);
+                    } else {
+                        _loadWorkspacePushGrants(conv, _settingsLoadSeq);
+                    }
+                }
+                showToast('Saved workspace push destination.');
+            } catch (e) {
+                showToast('Could not save push destination: ' + (e.detail || e.message || e), 'error');
+            } finally {
+                addPushGrantBtn.disabled = false;
+            }
+        });
+    }
 
     // Per-render cache so populating 3 model dropdowns from one settings open
     // hits the network once instead of three times.
@@ -1652,6 +2353,9 @@ function setupEventListeners() {
         }
         const weaveMaxTokens = document.getElementById('cfg-weave-max-tokens');
         if (weaveMaxTokens) weaveMaxTokens.value = cfg.weave_max_tokens ?? 2048;
+        const pushGrantsGroup = document.getElementById('cfg-push-grants-group');
+        if (pushGrantsGroup) pushGrantsGroup.classList.toggle('hidden', !conv || conv.mode === 'weave');
+        _loadWorkspacePushGrants(conv, settingsSeq);
         document.getElementById('cfg-cc-effort').value = (conv && conv.cc_effort) || 'high';
         const cfgParallelAgents = document.getElementById('cfg-parallel-agents-enabled');
         if (cfgParallelAgents) cfgParallelAgents.checked = !!(conv && truthySetting(conv.parallel_agents_enabled));
@@ -1670,6 +2374,12 @@ function setupEventListeners() {
                 : truthySetting(conv.minimal_ooda_enabled);
         }
         _setSettingsLoading(true, 'Loading model controls...');
+        const cfgInitSel = document.getElementById('cfg-cc-model');
+        if (cfgInitSel) {
+            cfgInitSel.dataset.activeHarness = '';
+            delete cfgInitSel.dataset.userHarness;
+            delete cfgInitSel.dataset.userPicked;
+        }
         const settingsJobs = await Promise.allSettled([
             conv?.mode === 'weave' && window.WeaveSettings ? window.WeaveSettings.load(conv) : Promise.resolve(),
             _populateWeaveModelDropdown(document.getElementById('cfg-braid-model'), localModel, false, false, true),
@@ -1679,6 +2389,9 @@ function setupEventListeners() {
         if (settingsSeq !== _settingsLoadSeq) return;
         if (_retiredHarnessMode(conv)) {
             // Opening settings is not authorization to migrate a historical session.
+            const hRepl = document.getElementById('cfg-cc-harness');
+            hRepl?.insertAdjacentHTML('afterbegin', '<option value="" disabled>Choose a replacement…</option>');
+            if (hRepl) hRepl.value = '';
             const replacement = document.getElementById('cfg-cc-model');
             replacement?.insertAdjacentHTML('afterbegin', '<option value="" disabled>Choose a replacement harness/model…</option>');
             if (replacement) replacement.value = '';
@@ -1690,7 +2403,10 @@ function setupEventListeners() {
         const cfgModelValue = document.getElementById('cfg-cc-model')?.value || '';
         const cfgModelSelect = document.getElementById('cfg-cc-model');
         if (cfgModelSelect) cfgModelSelect.dataset.initialModel = cfgModelValue;
-        document.getElementById('cfg-cc-effort-group')?.classList.toggle('hidden', !_supportsEffortValue(cfgModelValue));
+        const cfgVariantEffort = _geminiEffortVariants(cfgModelValue, cfgModelSelect)
+            .find(item => item.value === cfgModelValue)?.effort;
+        if (cfgVariantEffort) document.getElementById('cfg-cc-effort').value = cfgVariantEffort;
+        document.getElementById('cfg-cc-effort-group')?.classList.toggle('hidden', !_modelHasEffortControl(cfgModelValue, cfgModelSelect));
         _syncEffortOptionsForModel('cfg-cc-effort', cfgModelValue);
         document.querySelectorAll('#modal-settings input, #modal-settings select, #modal-settings textarea').forEach(el => {
             // WeaveSettings.load has already resolved per-control capability.
@@ -1699,6 +2415,7 @@ function setupEventListeners() {
         document.querySelectorAll('#modal-settings .btn-mini').forEach(el => {
             el.disabled = false;
         });
+        if (typeof _syncCascadeModPills === 'function') _syncCascadeModPills('cfg-cc-model');
 
         // Show the open conversation's controls. Shared machine settings live
         // in Admin; saving this panel only writes applicable chat options.
@@ -1720,7 +2437,7 @@ function setupEventListeners() {
             if (!group) continue;
             group.classList.toggle('hidden', !active);
             group.classList.toggle('overrides-inactive', !active);
-            group.querySelectorAll('select, input, textarea').forEach(c => {
+            group.querySelectorAll('select, input, textarea, button.model-mod-pill').forEach(c => {
                 // WeaveSettings.load owns capability-specific disabled states.
                 if (!active || !c.closest('#weave-controls')) c.disabled = !active;
             });
@@ -1749,6 +2466,9 @@ function setupEventListeners() {
     // subscription token (free, instant, no generation) and rebuilds the
     // Anthropic group's labels with the live version numbers (e.g. "Opus" → "Opus 4.8").
 
+    // Curated picker editor: see /static/ui/model-picker-editor.js
+    document.getElementById('btn-customize-cc-models')?.addEventListener('click', openModelPickerEditor);
+
     const btnRefreshCC = document.getElementById('btn-refresh-cc-models');
     if (btnRefreshCC) btnRefreshCC.addEventListener('click', async () => {
         const orig = btnRefreshCC.textContent;
@@ -1759,30 +2479,10 @@ function setupEventListeners() {
                 ? document.getElementById('cfg-cc-model').value
                 : '';
             const data = await API.post('/api/cc-models/refresh?provider=all', {});
-            _ccModelsCache = data.models || null;
+            // Repopulating reads the refreshed catalog and the curated view together.
             await populateCCModelDropdowns(selected);
 
-            const providerLabels = {
-                anthropic: 'Anthropic',
-                gemini: 'Antigravity',
-                codex: 'Codex'
-            };
-            const parts = [];
-            if (Array.isArray(data.refreshed) && data.refreshed.length > 0) {
-                const refreshedNames = data.refreshed.map(p => providerLabels[p] || p);
-                parts.push(`Refreshed ${refreshedNames.join(', ')}`);
-            }
-            if (data.skipped && Object.keys(data.skipped).length > 0) {
-                const skipItems = Object.entries(data.skipped).map(([p, reason]) => {
-                    const name = providerLabels[p] || p;
-                    const cleanReason = String(reason).includes('credentials.json') || String(reason).includes('not found')
-                        ? 'not logged in'
-                        : reason;
-                    return `${name} (${cleanReason})`;
-                });
-                parts.push(`Skipped: ${skipItems.join(', ')}`);
-            }
-            showToast(parts.join('. ') || 'Models refreshed');
+            showToast(_modelDiscoveryRefreshMessage(data));
         } catch (e) {
             showToast('Refresh failed: ' + (e.detail || e.message || e), 'error');
         } finally {
@@ -1798,9 +2498,16 @@ function setupEventListeners() {
     // cancels the requestAnimationFrame loop and hides the canvas, so it stops
     // costing GPU/CPU. The controller persists its own state in localStorage.
     document.getElementById('cfg-blackhole').addEventListener('change', e => {
-        if (!window.LoomBlackhole) return;
-        if (e.target.checked) window.LoomBlackhole.enable();
-        else window.LoomBlackhole.disable();
+        if (window.EXOAppearance?.snapshot) {
+            window.EXOAppearance.preview({...window.EXOAppearance.snapshot(), blackhole: e.target.checked});
+        }
+    });
+
+    // The per-Loom appearance copy can arrive after this settings page is
+    // built; keep the checkbox honest without another save loop.
+    document.addEventListener('loom-appearance-change', event => {
+        const box = document.getElementById('cfg-blackhole');
+        if (box && event.detail?.settings) box.checked = event.detail.settings.blackhole !== false;
     });
 
     // Stream debug overlay toggle — purely client-side (the overlay lives in
@@ -1814,21 +2521,29 @@ function setupEventListeners() {
     // Settings model change — toggle effort visibility
     document.getElementById('cfg-cc-model').addEventListener('change', () => {
         const sel = document.getElementById('cfg-cc-model');
+        if (sel) sel.dataset.userPicked = '1';
         const effortSel = document.getElementById('cfg-cc-effort');
-        const selectedOpt = sel?.selectedOptions[0];
-        const presetEffort = selectedOpt?.dataset?.effort;
+        const presetEffort = _presetEffortForModel(sel);
         if (presetEffort && effortSel) {
             effortSel.value = presetEffort;
         }
         const v = sel ? sel.value : '';
-        document.getElementById('cfg-cc-effort-group').classList.toggle('hidden', !_supportsEffortValue(v));
+        if (typeof _syncCascadeModPills === 'function') _syncCascadeModPills('cfg-cc-model');
+        if (typeof _rememberHarnessModel === 'function') _rememberHarnessModel(sel?.dataset?.activeHarness, v);
+        document.getElementById('cfg-cc-effort-group').classList.toggle('hidden', !_modelHasEffortControl(v, sel));
         _syncEffortOptionsForModel('cfg-cc-effort', v);
     });
     document.getElementById('cfg-cc-effort')?.addEventListener('change', () => {
         const sel = document.getElementById('cfg-cc-model');
         const effortSel = document.getElementById('cfg-cc-effort');
         if (sel && effortSel) {
+            const prevModel = sel.value;
             _syncMatchingModelOption(sel, effortSel.value);
+            if (typeof _syncCascadeModPills === 'function') _syncCascadeModPills('cfg-cc-model');
+            if (sel.value !== prevModel) {
+                document.getElementById('cfg-cc-effort-group')?.classList.toggle('hidden', !_modelHasEffortControl(sel.value, sel));
+                _syncEffortOptionsForModel('cfg-cc-effort', sel.value);
+            }
         }
     });
 
@@ -1884,8 +2599,15 @@ function setupEventListeners() {
                 Object.assign(conv, updated);
                 if (updates.cc_model) {
                     _rememberExplicitCCModel(conv.id, updates.cc_model);
-                    const s = document.getElementById('cc-model-inline');
-                    if (s) s.value = updates.cc_model;
+                    if (typeof selectCascadeModel === 'function') {
+                        const cfgSel = document.getElementById('cfg-cc-model');
+                        selectCascadeModel('cc-model-inline', updates.cc_model, {
+                            preferredHarness: cfgSel?.dataset?.userHarness || '',
+                        });
+                    } else {
+                        const s = document.getElementById('cc-model-inline');
+                        if (s) s.value = updates.cc_model;
+                    }
                 }
                 if (updates.cc_effort) { const s = document.getElementById('cc-effort-inline'); if (s) s.value = updates.cc_effort; }
                 if (updates.local_model) { const s = document.getElementById('weave-model-inline'); if (s) s.value = updates.local_model; }
@@ -1894,21 +2616,39 @@ function setupEventListeners() {
                 await updateInlineCCControls(conv);
             }
         }
+        if (window.EXOAppearance?.isDirty()) {
+            const appearance = window.EXOAppearance;
+            const draft = appearance.snapshot();
+            await appearance.saveNow(draft);
+            appearance.commit(draft);
+        }
         return true;
     }
 
     document.getElementById('btn-save-settings').addEventListener('click', async () => {
-        const saved = await _saveSettingsFromPanel();
-        if (!saved) return;
-        closeModal('modal-settings');
-        _stopServerLightPolling();
-        showToast('Settings saved');
+        const button = document.getElementById('btn-save-settings');
+        button.disabled = true;
+        try {
+            const saved = await _saveSettingsFromPanel();
+            if (!saved) return;
+            closeModal('modal-settings');
+            _stopServerLightPolling();
+            showToast('Settings saved');
+        } catch (error) {
+            const message = 'Could not save settings: ' + (error.detail || error.message || error);
+            const status = document.getElementById('settings-loading-status');
+            status.textContent = message;
+            status.classList.remove('hidden');
+            showToast(message, 'error');
+        } finally {
+            button.disabled = document.getElementById('modal-settings').dataset.loading === '1';
+        }
     });
     // Close modals
     document.querySelectorAll('[data-close-modal]').forEach(btn => {
         btn.addEventListener('click', () => {
             const m = btn.closest('.modal');
-            m.classList.add('hidden');
+            closeModal(m.id);
             if (m.id === 'modal-settings') _stopServerLightPolling();
         });
     });
@@ -1918,7 +2658,7 @@ function setupEventListeners() {
             if (m && m.id === 'modal-new-conv') {
                 resetNewConversationMinimalFields({ resetModel: true });
             }
-            m.classList.add('hidden');
+            closeModal(m.id);
             if (m.id === 'modal-settings') _stopServerLightPolling();
         });
     });
@@ -1927,17 +2667,12 @@ function setupEventListeners() {
     document.getElementById('btn-send').addEventListener('click', sendMessage);
     if (typeof initCodexGoalControls === 'function') initCodexGoalControls();
 
-    // A device is only considered "mobile" if it lacks a precise pointing device (mouse/trackpad)
-    const isMobile = isMobileDevice();
-
     document.getElementById('user-input').addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-            if (isMobile) return; // mobile: Enter = newline, use send button
-            if (e.shiftKey) {
-                e.preventDefault();
-                sendMessage();
-            }
-            // plain Enter = newline (default textarea behavior)
+        // Shift+Enter sends on every device, including ones classed as mobile: a touch
+        // laptop can still have a keyboard. Plain Enter keeps the default newline.
+        if (e.key === 'Enter' && e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            sendMessage();
         }
     });
 
@@ -1974,6 +2709,10 @@ function setupEventListeners() {
         });
     }
 
+    const treeForest = document.getElementById('btn-tree-forest');
+    if (treeForest) {
+        treeForest.addEventListener('click', () => openFoldersView());
+    }
     const treeLastBranch = document.getElementById('btn-tree-last-branch');
     if (treeLastBranch) {
         treeLastBranch.addEventListener('click', async () => {
@@ -2003,13 +2742,30 @@ function autoResizeTextarea() {
     clone.style.position = 'absolute';
     clone.style.visibility = 'hidden';
     clone.style.height = 'auto';
+    clone.style.maxHeight = 'none';
     clone.style.width = ta.offsetWidth + 'px';
+    clone.value = ta.value;
     ta.parentNode.appendChild(clone);
-    const newH = Math.max(42, Math.min(clone.scrollHeight, 200)) + 'px';
+    // The composer starts at one line and grows to four; longer text scrolls inside it.
+    const cs = getComputedStyle(ta);
+    const lineH = parseFloat(cs.lineHeight) || 21;
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const minH = Math.ceil(lineH + padY);
+    const maxH = Math.ceil(4 * lineH + padY);
+    const contentH = clone.scrollHeight;
+    const newH = Math.max(minH, Math.min(contentH, maxH));
+    const needsScroll = contentH > maxH;
+    const mc = document.getElementById('messages-container');
+    const wasNearBottom = mc && (mc.scrollHeight - mc.scrollTop - mc.clientHeight < 120);
     clone.remove();
-    ta.style.height = newH;
+    ta.style.height = newH + 'px';
+    ta.style.overflowY = needsScroll ? 'auto' : 'hidden';
     delete ta.dataset.resizeWhenVisible;
+    if (wasNearBottom && mc) {
+        mc.scrollTop = mc.scrollHeight;
+    }
 }
+window.autoResizeTextarea = autoResizeTextarea;
 
 // ── Character Grid ──
 function renderCharacterGrid() {
@@ -2065,7 +2821,20 @@ function scrollToBottom(force) {
     // Only auto-scroll if user is near the bottom (within 150px) or forced
     const nearBottom = container.scrollHeight - container.scrollTop - container.clientHeight < 150;
     if (nearBottom || force) {
-        requestAnimationFrame(() => { container.scrollTop = container.scrollHeight; });
+        requestAnimationFrame(() => {
+            if (!force) {
+                container.scrollTop = container.scrollHeight;
+                return;
+            }
+            // A forced jump (open, "jump to latest") must land immediately:
+            // #messages-container uses smooth scrolling, and animating through
+            // a whole long thread both feels wrong and races layout checks.
+            const previous = container.style.scrollBehavior;
+            container.style.scrollBehavior = 'auto';
+            container.scrollTop = container.scrollHeight;
+            void container.offsetHeight;
+            container.style.scrollBehavior = previous;
+        });
     }
 }
 
@@ -2110,5 +2879,5 @@ document.addEventListener('DOMContentLoaded', () => {
 document.addEventListener('DOMContentLoaded', async () => {
     try { await init(); }
     catch (error) { showToast(error.detail || error.message || 'Could not open chat', 'error'); }
-    finally { document.body.classList.remove('app-booting'); }
+    finally { document.body.classList.remove('app-booting'); hideLoading(); }
 });

@@ -27,6 +27,24 @@ async def test_timer_lifecycle(queue_browser):
     assert result == dict(cleared=True, fresh="0:00", restored="0:30", preserved=True, stopped=True)
 
 
+async def test_timer_shifts_into_hours_and_days(queue_browser):
+    page, conv, assistant, queued = queue_browser
+    result = await page.evaluate("""() => {
+        _resetStreamState();
+        appendStreamingMessage();
+        _streamStartTime = Date.now() - 4247000;
+        _startGenTimer();
+        const hours = streamingDiv.querySelector('.gen-timer').textContent;
+        _streamStartTime = Date.now() - 90061000;
+        _startGenTimer();
+        const days = streamingDiv.querySelector('.gen-timer').textContent;
+        _clearTerminalStreamState();
+        removeStreamingMessage();
+        return {hours, days};
+    }""")
+    assert result == dict(hours="1:10:47", days="1d 01:01:01")
+
+
 async def test_preparing_new_run_does_not_inherit_previous_clock(queue_browser):
     page, conv, assistant, queued = queue_browser
     result = await page.evaluate("""() => {

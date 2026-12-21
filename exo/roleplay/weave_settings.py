@@ -65,7 +65,7 @@ def validate(value):
     return result
 
 
-def resolve(conv, request=None):
+def resolve(conv, request=None, *, thinking_supported=False):
     saved = validate(conv.get("weave_settings") or {})
     override = validate(request or {})
     # No semantic name inference: only Qwen3.8 gets its named model preset.
@@ -76,7 +76,14 @@ def resolve(conv, request=None):
               "frequency_penalty": 0.0, "repeat_last_n": 64, "seed": -1,
               "max_tokens": config.weave_max_tokens, "context_tokens": config.max_context_tokens,
               "thinking": "auto", "response_length": "short", "full_mode": "world"}
-    thinking = override.get("thinking", saved.get("thinking", "auto"))
+    explicit = set(saved) | set(override)
+    # Minimal chat should spend its inherited output budget on the answer.
+    # Explicit reasoning controls (including auto) retain the user's choice.
+    minimal = conv.get("system_only") in (True, 1, "1", "true", "True")
+    default_thinking = "off" if minimal and thinking_supported and not explicit.intersection(
+        {"thinking", "reasoning_effort", "reasoning_budget"}) else "auto"
+    thinking = override.get("thinking", saved.get("thinking", default_thinking))
+    result["thinking"] = thinking
     if re.search(r"qwen3[._-]?8", model):
         result.update(temperature=1.0, top_p=0.95, top_k=20, min_p=0.0,
                       presence_penalty=0.0, repeat_penalty=1.0)
@@ -93,16 +100,18 @@ def resolve(conv, request=None):
     return result
 
 
-def writing_contract(settings, character=None, persona=None, minimal=False):
+def writing_contract(settings, character=None, persona=None, minimal=False, explicit=None):
     parts = []
+    explicit = set(settings) if explicit is None else set(explicit)
     target = {"short": "Aim for 100-180 words; brief exchanges may be much shorter.",
               "medium": "Aim for 180-320 words.", "long": "Aim for 320-600 words."}.get(settings["response_length"])
-    if target:
+    if target and (not minimal or "response_length" in explicit):
         parts.append(target + " Follow an explicit length request in the latest turn instead when present.")
-    parts.append("Write one meaningful response beat. Stop before the human-controlled character must decide, "
-                 "speak, feel, or act. Leave their response to the human writer. Do not extend the scene by "
-                 "inventing their reaction. No compulsory question or sensory detail is needed.")
     cast = settings.get("cast", [])
+    if not minimal or ("cast" in explicit and any(c["controller"] == "human" for c in cast)):
+        parts.append("Write one meaningful response beat. Stop before the human-controlled character must decide, "
+                     "speak, feel, or act. Leave their response to the human writer. Do not extend the scene by "
+                     "inventing their reaction. No compulsory question or sensory detail is needed.")
     if not cast and not minimal:
         cast = ([{"id": "assistant", "name": character["name"], "controller": "assistant"}] if character else [])
         if persona:
@@ -113,6 +122,8 @@ def writing_contract(settings, character=None, persona=None, minimal=False):
         parts.append("Viewpoint character id: " + settings["viewpoint"])
     if settings.get("narration"):
         parts.append("Narration preference: " + settings["narration"])
+    if minimal and parts:
+        parts.insert(0, "Optional writing preferences; the system message above takes precedence when they conflict.")
     return "\n".join(parts)
 
 

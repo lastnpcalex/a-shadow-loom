@@ -79,6 +79,7 @@ async def test_r6_ws_send_logs_structured_metadata_without_content_preview(monke
         msg = " ".join(str(a) for a in args)
         captured_logs.append(msg)
 
+    monkeypatch.setattr("exo.web.ws_transport._WS_TRACE", True)
     monkeypatch.setattr("builtins.print", mock_print)
 
     mock_ws = AsyncMock()
@@ -198,7 +199,7 @@ async def test_r11_startup_reap_runs_before_cleanup_stale_drafts(monkeypatch):
     """R11: In server lifespan, orphan reaping must precede stale draft cleanup."""
     # lifespan closes generation admission on exit; restore this process-global
     # flag so later tests start with their own live-server fixture state.
-    monkeypatch.setattr(server, "_shutdown_requested", False)
+    monkeypatch.setattr(server._application_tasks, "stopping", False)
     call_order = []
 
     async def mock_init_db():
@@ -223,7 +224,7 @@ async def test_r11_startup_reap_runs_before_cleanup_stale_drafts(monkeypatch):
         call_order.append("reload_permissions")
 
     monkeypatch.setattr(db, "init_db", mock_init_db)
-    monkeypatch.setattr(server, "_cron_init_db", mock_cron_init_db)
+    monkeypatch.setattr(server._cron_service, "initialize", mock_cron_init_db)
     monkeypatch.setattr(server, "_reap_orphan_generations", mock_reap_orphan_generations)
     monkeypatch.setattr(server, "_cleanup_stale_drafts", mock_cleanup_stale_drafts)
     monkeypatch.setattr(db, "release_stale_generation_leases", mock_release_leases)

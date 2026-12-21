@@ -15,7 +15,7 @@ let _canvasLastRevision = null;
 
 function _visibleCanvasConvId() {
     if (document.hidden || !State.currentConv?.canvas_enabled) return null;
-    const frames = document.querySelectorAll('#canvas-fullview-iframe, .canvas-node-iframe, #workspace-canvas-iframe, #workspace-canvas-pane-iframe');
+    const frames = document.querySelectorAll('#canvas-fullview-iframe');
     return [...frames].some(frame => frame.getClientRects().length
         && frame.src.startsWith(`${location.origin}/api/canvas/${State.currentConvId}/`))
         ? State.currentConvId : null;
@@ -53,18 +53,10 @@ document.addEventListener('visibilitychange', _scheduleCanvasRevision);
 function refreshCanvasIframe() {
     if (!State.currentConvId) return;
     const src = `/api/canvas/${State.currentConvId}/index.html?t=${Date.now()}`;
-    // Refresh whichever canvas iframe is visible
     const fullview = document.getElementById('canvas-fullview-iframe');
     if (fullview && !document.getElementById('canvas-fullview')?.classList.contains('hidden')) {
         fullview.src = src;
     }
-    // Also refresh the tree node thumbnail
-    const thumb = document.querySelector('.canvas-node-iframe');
-    if (thumb) thumb.src = src;
-    const sidebar = document.getElementById('workspace-canvas-iframe');
-    if (sidebar && !sidebar.hidden) sidebar.src = src;
-    const pane = document.getElementById('workspace-canvas-pane-iframe');
-    if (pane && !pane.hidden) pane.src = src;
 }
 
 function openCanvasFullview() {
@@ -129,9 +121,6 @@ function updateCanvasVisibility() {
     btn.classList.toggle('hidden', !showBtn);
     if (btn) btn.classList.toggle('active', !!(hasConv && State.currentConv?.canvas_enabled));
     btn.textContent = State.currentConv?.canvas_enabled ? 'Disable Canvas' : 'Enable Canvas';
-    // Show/hide canvas focus button in tree toolbar
-    const focusBtn = document.getElementById('btn-canvas-focus');
-    if (focusBtn) focusBtn.classList.toggle('hidden', !(showBtn && State.currentConv?.canvas_enabled));
     // Close fullview if canvas was disabled
     if (!State.currentConv?.canvas_enabled) closeCanvasFullview();
     _scheduleCanvasRevision();
@@ -243,7 +232,7 @@ const _canvasRequests = new WeakMap();
 
 function _canvasMessageFrame(e, convId) {
     if (e.origin !== location.origin || !State.currentConv?.canvas_enabled) return null;
-    return [...document.querySelectorAll('#canvas-fullview-iframe, .canvas-node-iframe, #workspace-canvas-iframe, #workspace-canvas-pane-iframe')]
+    return [...document.querySelectorAll('#canvas-fullview-iframe')]
         .find(frame => frame.contentWindow === e.source && frame.isConnected
             && frame.src.startsWith(`${location.origin}/api/canvas/${convId}/`));
 }
@@ -372,6 +361,35 @@ function toggleCodePreview(wrapper, btn) {
     scrollToBottom();
 }
 
+function closePreviewModal() {
+    const modal = document.getElementById('modal-preview');
+    const body = document.getElementById('preview-modal-body');
+    const title = modal?.querySelector('h2');
+    if (modal) modal.classList.add('hidden');
+    if (body) body.innerHTML = '';
+    if (title) {
+        title.textContent = 'Preview';
+        title.removeAttribute('title');
+    }
+}
+
+function openImagePreviewModal(src, label = 'Preview') {
+    const modal = document.getElementById('modal-preview');
+    const title = modal?.querySelector('h2');
+    if (title) {
+        title.textContent = label || 'Preview';
+        if (label) title.title = label;
+        else title.removeAttribute('title');
+    }
+    const body = document.getElementById('preview-modal-body');
+    const img = document.createElement('img');
+    img.src = src;
+    img.alt = label || 'Image preview';
+    body.replaceChildren(img);
+    body.scrollTop = 0;
+    modal.classList.remove('hidden');
+}
+
 function openPreviewModal(wrapper) {
     const codeEl = wrapper.querySelector('pre code');
     if (!codeEl) return;
@@ -379,6 +397,11 @@ function openPreviewModal(wrapper) {
     const isSvg = (codeEl.className || '').includes('language-svg');
 
     const modal = document.getElementById('modal-preview');
+    const title = modal?.querySelector('h2');
+    if (title) {
+        title.textContent = 'Preview';
+        title.removeAttribute('title');
+    }
     const body = document.getElementById('preview-modal-body');
     modal.classList.remove('hidden');
     body.innerHTML = '';
@@ -389,7 +412,7 @@ function openPreviewModal(wrapper) {
     body.appendChild(iframe);
 
     const doc = iframe.contentDocument || (iframe.contentWindow && iframe.contentWindow.document);
-    if (!doc) { modal.classList.add('hidden'); return; }
+    if (!doc) { closePreviewModal(); return; }
     doc.open();
     if (isSvg) {
         doc.write('<!DOCTYPE html><html><head><style>body{margin:0;background:#1a1a2e;display:flex;align-items:center;justify-content:center;min-height:100vh;}</style></head><body>' + rawCode + '</body></html>');
@@ -400,11 +423,14 @@ function openPreviewModal(wrapper) {
 }
 function previewArtifact(filename, content) {
     const modal = document.getElementById('modal-preview');
-    const title = modal.querySelector('h2');
-    if (title) title.textContent = filename;
+    const title = modal?.querySelector('h2');
+    if (title) {
+        title.textContent = filename || 'Preview';
+        if (filename) title.title = filename;
+        else title.removeAttribute('title');
+    }
     const body = document.getElementById('preview-modal-body');
+    body.innerHTML = `<div class="markdown-body">${formatContent(content)}</div>`;
+    body.scrollTop = 0;
     modal.classList.remove('hidden');
-    body.innerHTML = `<div class="markdown-body" style="padding:20px;overflow-y:auto;max-height:75vh;color:var(--text-primary)">`
-        + formatContent(content)
-        + `</div>`;
 }

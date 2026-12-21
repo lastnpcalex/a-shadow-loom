@@ -211,6 +211,34 @@ def _resolve_model(name: str) -> str:
     return name
 
 
+def model_supports_vision(name: str) -> bool:
+    """True when models_config.json assigns an mmproj projector to this model.
+
+    The running server's /props.modalities is the runtime authority; this
+    is the launch-time gate that decides whether an attached image can be
+    sent natively instead of pre-described.
+    """
+    raw = str(name or "").strip()
+    if not raw:
+        return False
+    try:
+        with open(ROOT / "models_config.json", encoding="utf-8") as handle:
+            configs = json.load(handle)
+    except Exception:
+        return False
+    if not isinstance(configs, dict):
+        return False
+    entry = configs.get(raw)
+    if not isinstance(entry, dict):
+        key = _model_key(raw)
+        entry = next(
+            (value for name_key, value in configs.items()
+             if isinstance(value, dict) and _model_key(name_key) == key),
+            None,
+        )
+    return bool(isinstance(entry, dict) and str(entry.get("mmproj") or "").strip())
+
+
 def _completion_model_attestation(
     requested_model: str,
     launch_model: str,
@@ -1193,9 +1221,12 @@ async def describe_image(image_path: str, model: str = None, context: str = None
         "(clothing, expression, physical features), their physical pose and body language "
         "(how they are positioned, what their limbs are doing, spatial arrangement relative "
         "to each other and the environment), setting and environment, lighting and mood, "
-        "composition and framing, any text or symbols visible, and notable artistic or "
-        "photographic qualities. Describe what you observe objectively and completely without "
-        "editorializing or omitting details. No preamble."
+        "composition and framing, and notable artistic or photographic qualities. "
+        "Transcribe every visible word, number, label, and code token verbatim, preserving "
+        "line breaks and layout. For screenshots, identify the application or window and "
+        "the purpose of visible controls. For diagrams, charts, and tables, describe axes, "
+        "legends, values, relationships, and flow. Describe what you observe objectively and "
+        "completely without editorializing, guessing, or omitting details. No preamble."
     )
     if context:
         prompt += f"\n\nAdditional focus: {context}"
@@ -1211,8 +1242,8 @@ async def describe_image(image_path: str, model: str = None, context: str = None
             ],
         }],
         "stream": False,
-        "temperature": 0.3,
-        "max_tokens": 800,
+        "temperature": 0.2,
+        "max_tokens": 1200,
     }
     try:
         async with _llama_lock:

@@ -12,4 +12,6 @@ echo   DB: %LOOM_DB%
 echo   Shutdown: curl -X POST http://localhost:%LOOM_PORT%/shutdown
 echo ============================================
 
-python server.py
+set "LOOM_PY=python"
+if exist ".venv\Scripts\python.exe" set "LOOM_PY=.venv\Scripts\python.exe"
+"%LOOM_PY%" server.py

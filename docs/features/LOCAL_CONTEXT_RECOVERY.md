@@ -26,10 +26,11 @@ region identified by Loom's renderer; tags supplied by a user or tool do not
 authorize compaction. If protected material still cannot fit, the run reports
 an admission error and sends no generation request.
 
-This is an outbound context projection: no canonical message is removed or
-reparented, and no native session is edited. Summaries are cached in memory for
+This is an outbound context projection: no canonical message is removed,
+and no native session is edited. Summaries are cached in memory for
 that invocation only. Subsequent runs may need to summarize again. The UI
-receives progress through the existing run-scoped status stream. Cancellation
+receives progress through the existing run-scoped status stream, plus a durable
+boundary after successful compaction. Cancellation
 closes the proxy, upstream requests and summary work with the provider run.
 Native forks, permission hooks, durable children, and model selectors remain
 in place. The proxy never controls the Loom host or llama-server lifecycle.
@@ -49,6 +50,34 @@ visible. A thread-wide idle notification cannot terminate the active turn;
 an exact turn terminal is required. Normal launches enable the same experimental
 capability as the existing goal-control path. Native compaction remains owned
 by Codex; no cumulative Loom-history threshold is imposed on its resumes.
+
+## Durable compaction notifications
+
+Notifications use `[context compacted]`, with a token count only when the
+provider reports the context size. Harness names stay out of the visible label.
+Claude's completed native boundary, Codex's completed `contextCompaction` item,
+successful local admission compaction and Weave's accepted summary all feed
+the shared marker path. Goose's native compactions are read from its ledger
+at turn completion, including failed turns; the summarizer request's input
+tokens are not displayed as the context size. A started compaction or failed
+summary alone does not create a boundary. Providers without an observable
+completion signal cannot produce an automatic notification.
+
+Markers are inserted immediately above the owned reply, preserving its thread,
+active leaf and siblings. Multiple boundaries form a chain. Original messages
+remain available. Reload and export/import preserve that ancestry even when a
+marker was created later than its reply. A notification without a portable
+summary cannot truncate cross-harness replay. Historical Claude, Goose and
+Weave labels normalize to the shared display.
+
+Child boundaries are durable child events displayed in the Agents card;
+they never become messages in the parent's conversation. Event replay ignores
+duplicate sequence numbers. Native sessions remain owned by their adapters.
+
+Offline coverage exercises real handlers, SQLite, WebSocket and browser flows
+with controlled provider events, plus the Codex app-server wire parser and
+local summary admission. It does not establish native model compaction quality
+or prove that every installed provider emits its documented events.
 
 ## Validation
 

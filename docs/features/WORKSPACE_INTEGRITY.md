@@ -17,12 +17,17 @@ store and their stored hash is verified before authority is returned. The journa
 records workspace, conversation, run scope, file path, byte hash and blob location;
 it does not record the proposed new contents or shell commands.
 
-All permission profiles, including Trust/review, require one-time review for:
+Strict, Balanced, and Trusted profiles require one-time review for:
 
 - replacing an existing file, including add/create against an existing path;
 - exact whole-file replacement disguised as an old-string Edit;
 - recognized deletion and overwriting an existing rename destination;
 - edits targeting every line, at least 25 old lines, or at least 5 and half the file.
+
+Under `trust_review` (`Full Trust *`), non-delete `Edit`/`Write` mutations still capture
+verified preimages, validate containment/symlinks/size limits, and revalidate before
+returning `allow`, without forcing a blocking approval prompt; recognized deletions and
+`NOT BACKED UP` shell pre-delete captures still require one-time review.
 
 These reviews cannot be remembered or bypassed by an earlier branch grant.
 Small targeted edits and new files retain their normal profile decisions.
@@ -44,7 +49,13 @@ symlink and submodule patches instead of inspecting only part of a mixed patch.
 
 ## Canvas recovery and instructions
 
-Pre/post-turn recovery explicitly includes the Canvas tree even in a Git checkout
+Since 2026-11-02 the pre/post-turn recovery snapshot is **off by default**
+(`turn_start_snapshot` in `config.json`). It walked the workspace before each
+launch, which took from seconds to over a minute on large folders, and it never covered
+ignored files or `.git`. Whole-workspace protection is moving to an
+Admin-supervised backup engine; until that lands, uncommitted work and Canvas
+rely on structured-write preimages and pre-delete captures alone. When enabled,
+pre/post-turn recovery explicitly includes the Canvas tree even in a Git checkout
 whose ignore rules hide it. Entry-page capture is prioritized. Traversal is capped
 at 4,096 Canvas entries, excludes dependency/build directories and rejects links
 and junctions; skipped coverage is reported. Warm files still use the existing

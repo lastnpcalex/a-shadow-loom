@@ -4,14 +4,23 @@
 .quota-provider small { display: block; opacity: .8; margin-top: 6px; }
 .quota-window { padding: 8px 0; }
 .quota-window span { display: block; margin: 4px 0; }
-.quota-window, .quota-provider { --quota-fill: var(--cyan, #69d5ca); }
+.quota-window, .quota-provider { --quota-fill: var(--cyan, #69d5ca); --quota-track: var(--bg-tertiary, #303040); --quota-bar-h: 8px; --quota-bar-my: 6px; }
 .quota-window.nearing, .quota-provider.nearing { --quota-fill: #efbb65; }
 .quota-window.critical, .quota-provider.critical { --quota-fill: #f67979; }
 .quota-window.stale { --quota-fill: var(--text-muted, #92929e); }
-.quota-window progress, .quota-provider > progress { width: 100%; height: 8px; display: block; margin: 6px 0; appearance: none; -webkit-appearance: none; border: 0; border-radius: 4px; overflow: hidden; background: var(--bg-tertiary); accent-color: var(--quota-fill); }
-.quota-window progress::-webkit-progress-bar, .quota-provider > progress::-webkit-progress-bar { background: var(--bg-tertiary); border-radius: 4px; }
+.quota-window progress, .quota-provider > progress { width: 100%; height: var(--quota-bar-h); display: block; margin: var(--quota-bar-my) 0; appearance: none; -webkit-appearance: none; border: 0; border-radius: 4px; overflow: hidden; background: var(--quota-track); accent-color: var(--quota-fill); }
+.quota-window progress::-webkit-progress-bar, .quota-provider > progress::-webkit-progress-bar { background: var(--quota-track); border-radius: 4px; }
+.quota-segmented {
+    /* Distribute the internal gaps evenly while keeping both ends of the bar. */
+    --quota-step: calc((100% + 2px) / var(--quota-segments));
+    mask-image: repeating-linear-gradient(to right, #000 0 calc(var(--quota-step) - 2px), transparent 0 var(--quota-step));
+}
 .quota-window progress::-webkit-progress-value, .quota-provider > progress::-webkit-progress-value { background: var(--quota-fill); border-radius: 4px; }
 .quota-window progress::-moz-progress-bar, .quota-provider > progress::-moz-progress-bar { background: var(--quota-fill); border-radius: 4px; }
+.quota-pace-overlay { position: relative; width: 100%; height: var(--quota-bar-h, 8px); margin: calc(-1 * (var(--quota-bar-h, 8px) + var(--quota-bar-my, 6px))) 0 var(--quota-bar-my, 6px); border-radius: 4px; overflow: hidden; pointer-events: none; }
+.quota-pace-overlap { position: absolute; top: 0; bottom: 0; left: var(--elapsed, 0%); width: var(--overlap, 0%); background: linear-gradient(90deg, rgba(255, 78, 124, 0.74), rgba(255, 165, 60, 0.68)); }
+.quota-pace-time { position: absolute; top: 0; bottom: 0; left: var(--elapsed, 0%); right: 0; background: repeating-linear-gradient(-45deg, rgba(182, 92, 255, 0.34) 0 3px, rgba(115, 44, 205, 0.10) 3px 6px); box-shadow: inset 1.5px 0 0 rgba(226, 182, 255, 0.82); }
+.quota-pace-tick { position: absolute; top: 0; bottom: 0; left: clamp(0%, var(--elapsed, 0%), calc(100% - 2px)); width: 2px; background: rgba(235, 200, 255, 0.94); box-shadow: 0 0 6px rgba(191, 0, 255, 0.75); }
 .quota-window.stale { opacity: .65; }
 #provider-usage-warning { flex: 0 0 auto; padding: 8px 16px; background: #44321f; color: #ffdb99; border-bottom: 1px solid #a98442; font-size: 13px; overflow-wrap: anywhere; }
 #provider-usage-warning[hidden] { display: none; }
@@ -25,3 +34,4 @@
 .quota-window span { font-size: 12px; }
 .quota-details { margin-top: 8px; font-size: 12px; }
 .quota-details summary { cursor: pointer; color: var(--text-dim, var(--text-secondary)); }
+#usage-summary > #provider-usage-warning { margin: 0 0 12px; border-radius: 8px; }

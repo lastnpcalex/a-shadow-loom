@@ -56,6 +56,12 @@ def source_identity(root: Path = ROOT) -> dict[str, str]:
     for folder in ("static/chat", "static/ui"):
         names.update(path.relative_to(root).as_posix()
                      for path in (root / folder).glob("*.js"))
+    # Refactors and their checks run before new core files are staged. Include
+    # these inputs without walking personal workspaces or standalone extensions.
+    for folder in ("exo", "tests", "tools"):
+        names.update(path.relative_to(root).as_posix()
+                     for path in (root / folder).rglob("*")
+                     if path.suffix in {".py", ".cjs"} and path.is_file())
     # Formal policy/coordination/portable-context sources and generated case
     # fixtures are acceptance inputs, not documentation.  A changed Lean model
     # or JSON oracle must make an old report stale even before it is committed.
@@ -67,7 +73,7 @@ def source_identity(root: Path = ROOT) -> dict[str, str]:
     files = sorted(
         root / name for name in names
         if name and (
-            Path(name).suffix in {".py", ".js", ".html", ".css", ".md", ".yml", ".lean", ".json", ".toml"}
+            Path(name).suffix in {".py", ".js", ".cjs", ".html", ".css", ".md", ".yml", ".lean", ".json", ".toml"}
             or name == "requirements-test.txt"
             or name.startswith("formal/")
         )

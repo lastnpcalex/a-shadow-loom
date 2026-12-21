@@ -1,5 +1,4 @@
-// Usage & Activity — read-only token telemetry aggregated by Main EXO from
-// assistant message counters and durable child usage events.
+// Usage & Activity — machine request counters shared with Fleet and daily reports.
 // Rendered as period cards, period-over-period
 // comparisons, a daily bar chart and provider coverage.
 
@@ -45,7 +44,7 @@ async function loadUsageChart() {
         picker.replaceChildren(new Option('All categories','all'), ...data.categories.map(c => new Option(usageCategoryLabel(c),c)));
         picker.value = data.selection;
         renderUsageChart();
-        status.textContent = `${usageFmtTok(data.totals.input)} in · ${usageFmtTok(data.totals.output)} out · ${data.totals.turns} turns · ${usageCoverage(data.totals.coverage)}`;
+        status.textContent = `${usageFmtTok(data.totals.input)} in · ${usageFmtTok(data.totals.output)} out · ${data.totals.turns} requests · ${usageCoverage(data.totals.coverage)}`;
     } catch (error) {
         if (request === usageChartRequest) status.textContent = `Chart unavailable: ${error.message}. ${usageChartData ? 'Previous chart retained.' : 'No chart loaded yet.'}`;
     } finally { clearTimeout(timer); }
@@ -61,7 +60,7 @@ function renderUsageChart() {
         ? shown.map(c => `<span><i class="usage-chart-swatch" style="background:${usageChartColor(c)}"></i>${esc(usageCategoryLabel(c))}</span>`).join('')
         : '<span><i class="usage-chart-swatch" style="background:var(--cyan)"></i>Input</span><span><i class="usage-chart-swatch" style="background:var(--violet)"></i>Output</span>';
     const rows = data.breakdown.map(r => `<tr><td>${esc(usageCategoryLabel(r.category))}</td><td>${usageFmtTok(r.input)}</td><td>${usageFmtTok(r.output)}</td><td>${r.turns}</td><td>${usageCoverage(r.coverage)}</td></tr>`).join('');
-    document.getElementById('usage-chart-breakdown').innerHTML = `<table class="usage-providers-table"><thead><tr><th>${data.group === 'harness' ? 'Harness' : 'Backend / provider'} · selected period</th><th>In</th><th>Out</th><th>Turns</th><th>Coverage</th></tr></thead><tbody>${rows}</tbody></table>`;
+    document.getElementById('usage-chart-breakdown').innerHTML = `<table class="usage-providers-table"><thead><tr><th>${data.group === 'harness' ? 'Harness' : 'Reported source'} · selected period</th><th>In</th><th>Out</th><th>Requests</th><th>Coverage</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 const USAGE_PERIOD_LABELS = {
@@ -77,7 +76,7 @@ const USAGE_COVERAGE_TEXT = {
     partial: 'partial history',
     sparse: 'sparse history',
     unavailable: 'no counters recorded',
-    'no-activity': 'no turns in period',
+    'no-activity': 'no requests in period',
 };
 
 function usageFmtTok(n) {
@@ -126,11 +125,11 @@ function renderUsagePeriod(key, period) {
     const label = USAGE_PERIOD_LABELS[key] || key;
     const noActivity = period.coverage === 'no-activity';
     const values = period.coverage === 'unavailable'
-        ? `<div class="usage-tokens">Unavailable</div><div class="usage-io">${period.turns} turns without counters</div>`
+        ? `<div class="usage-tokens">Unavailable</div><div class="usage-io">${period.turns} requests without counters</div>`
         : noActivity
-        ? `<div class="usage-tokens">—</div><div class="usage-io">No turns recorded</div>`
+        ? `<div class="usage-tokens">—</div><div class="usage-io">No requests recorded</div>`
         : `<div class="usage-tokens">${usageFmtTok(period.total)}</div>
-           <div class="usage-io">${usageFmtTok(period.input)} in · ${usageFmtTok(period.output)} out · ${period.turns} turn${period.turns === 1 ? '' : 's'}</div>`;
+           <div class="usage-io">${usageFmtTok(period.input)} in · ${usageFmtTok(period.output)} out · ${period.turns} request${period.turns === 1 ? '' : 's'}</div>`;
     return `<div class="usage-period" data-period="${key}">
         <h3>${label}</h3>
         ${values}
@@ -152,7 +151,7 @@ function renderUsageDaily(daily, categoryColors = false) {
         const pct = d.total > 0 ? d.total / max * 100 : 0;
         const outputPct = d.total > 0 ? (d.output || 0) / d.total * 100 : 0;
         const details = (d.breakdown || []).map(r => `${usageCategoryLabel(r.category)}: ${r.total === null ? 'Unavailable' : r.total.toLocaleString()} (${usageFmtTok(r.input)} in / ${usageFmtTok(r.output)} out)`);
-        const title = `${d.day}: ${d.total === null ? 'Unavailable' : d.total.toLocaleString()} tokens (${d.input === null ? 'Unavailable' : d.input.toLocaleString()} in · ${d.output === null ? 'Unavailable' : d.output.toLocaleString()} out) · ${d.turns} turns · ${usageCoverage(d.coverage)}${details.length ? '\n'+details.join('\n') : ''}`;
+        const title = `${d.day}: ${d.total === null ? 'Unavailable' : d.total.toLocaleString()} tokens (${d.input === null ? 'Unavailable' : d.input.toLocaleString()} in · ${d.output === null ? 'Unavailable' : d.output.toLocaleString()} out) · ${d.turns} requests · ${usageCoverage(d.coverage)}${details.length ? '\n'+details.join('\n') : ''}`;
         const segments = categoryColors ? (d.breakdown || []).map(r => `<span class="usage-chart-segment" style="height:${d.total > 0 ? (r.total || 0)/d.total*100 : 0}%;background:${usageChartColor(r.category)}"></span>`).join('')
             : `<span class="usage-bar-output" style="height:${outputPct}%"></span>`;
         return `<div tabindex="0" class="usage-bar${categoryColors ? ' categories' : ''}${d.total === null ? ' missing' : !d.total ? ' empty' : ''}" style="height:${pct}%" title="${esc(title)}" aria-label="${esc(title)}">${segments}</div>`;
@@ -184,14 +183,14 @@ function renderUsageProviders(providers) {
         return;
     }
     const rows = providers.map(p => `<tr>
-        <td>${esc(p.provider === 'llama-server' ? 'Llama Server' : p.provider)}</td>
+        <td>${esc(usageCategoryLabel(p.provider))}</td>
         <td>${usageFmtTok(p.input)}</td>
         <td>${usageFmtTok(p.output)}</td>
         <td>${p.turns}</td>
         <td>${usageCoverage(p.coverage)}</td>
     </tr>`).join('');
     container.innerHTML = `<table class="usage-providers-table">
-        <thead><tr><th>Provider</th><th>In</th><th>Out</th><th>Turns</th><th>Coverage</th></tr></thead>
+        <thead><tr><th>Reported source</th><th>In</th><th>Out</th><th>Requests</th><th>Coverage</th></tr></thead>
         <tbody>${rows}</tbody></table>`;
 }
 
@@ -217,15 +216,15 @@ function renderUsageActivity(data) {
     const note = document.getElementById('usage-all-time');
     if (note) {
         note.textContent = allTime.turns
-            ? `All-time: ${usageFmtTok(allTime.input)} in · ${usageFmtTok(allTime.output)} out across ${allTime.turns} turns` +
+            ? `All-time: ${usageFmtTok(allTime.input)} in · ${usageFmtTok(allTime.output)} out across ${allTime.turns} requests` +
               (allTime.first_recorded_turn ? ` · counters since ${new Date(allTime.first_recorded_turn).toLocaleDateString()}` : '')
-            : 'No recorded turns with token counters yet.';
+            : 'No recorded requests with token counters yet.';
     }
 }
 
 function renderUsageReports(data) {
     const avg = data.averages || {};
-    document.getElementById('usage-averages').textContent = `${(avg.turns_per_day || 0).toFixed(1)} turns/day · ${(avg.turns_per_active_day || 0).toFixed(1)} turns/active day · ${avg.active_days || 0} active days across ${avg.calendar_days || 0} calendar days`;
+    document.getElementById('usage-averages').textContent = `${(avg.turns_per_day || 0).toFixed(1)} requests/day · ${(avg.turns_per_active_day || 0).toFixed(1)} requests/active day · ${avg.active_days || 0} active days across ${avg.calendar_days || 0} calendar days`;
     document.getElementById('usage-accounting-note').textContent = data.input_semantics;
     const options = data.settings;
     if (!document.activeElement?.closest('#usage-schedule')) {
@@ -235,7 +234,7 @@ function renderUsageReports(data) {
     }
     const picker = document.getElementById('usage-report-picker');
     const selected = picker.value;
-    picker.replaceChildren(...data.snapshots.map(r => new Option(`My day in tokens — ${r.day}`, r.day)));
+    picker.replaceChildren(...data.snapshots.map(r => new Option(`My day in tokens — ${r.day}${r.accounting === 'machine-requests-v1' ? '' : ' · old accounting'}`, r.day)));
     if (data.snapshots.some(r => r.day === selected)) picker.value = selected;
     renderSelectedUsageReport();
 }
@@ -257,6 +256,8 @@ function renderSelectedUsageReport() {
         const generated = new Intl.DateTimeFormat(undefined,{timeZone:report.timezone,dateStyle:'medium',timeStyle:'short'})
             .format(new Date(report.generated_at));
         const delta = report.change_pct;
+        const requestAccounting = report.accounting === 'machine-requests-v1';
+        const unit = requestAccounting ? 'Requests' : 'Turns';
         const comparison = typeof delta === 'number' && Number.isFinite(delta)
             ? `${delta > 0 ? '+' : ''}${delta.toFixed(1)}% vs previous day`
             : 'Previous-day comparison unavailable';
@@ -270,16 +271,16 @@ function renderSelectedUsageReport() {
                 <div class="usage-snapshot-provider-track" aria-hidden="true"><span style="width:${share}%"></span></div>
                 <div class="usage-snapshot-provider-io">${esc(exact(p.input))} in · ${esc(exact(p.output))} out</div></li>`;
         }).join('');
-        card.innerHTML = `<header class="usage-snapshot-head"><div><div class="usage-snapshot-eyebrow">My day in tokens</div>
+        card.innerHTML = `<header class="usage-snapshot-head"><div><div class="usage-snapshot-eyebrow">My day in tokens · ${requestAccounting ? 'machine requests' : 'old accounting'}</div>
             <h3>${esc(day)}</h3></div><span class="usage-snapshot-badge">${esc(usageCoverage(report.coverage))}</span></header>
             <div class="usage-snapshot-total">${esc(exact(report.total))}<span>recorded tokens</span></div>
             <div class="usage-snapshot-comparison">${esc(comparison)}</div>
             ${mix}<div class="usage-snapshot-stats"><div><span>Input</span><strong>${esc(exact(report.input))}</strong></div>
-            <div><span>Output</span><strong>${esc(exact(report.output))}</strong></div><div><span>Turns</span><strong>${esc(exact(report.turns))}</strong></div></div>
+            <div><span>Output</span><strong>${esc(exact(report.output))}</strong></div><div><span>${unit}</span><strong>${esc(exact(report.turns))}</strong></div></div>
             <div class="usage-snapshot-provider-title">Provider breakdown</div>
             <ul class="usage-snapshot-providers">${providers || '<li>No provider activity recorded.</li>'}</ul>
             <footer><time datetime="${esc(report.generated_at)}">Saved ${esc(generated)}</time> · ${esc(report.timezone)}
-            <div>${esc(exact(report.counted_turns))} of ${esc(exact(report.turns))} turns have counters. Input: cyan · Output: violet.</div></footer>`;
+            <div>${esc(exact(report.counted_turns))} of ${esc(exact(report.turns))} ${unit.toLowerCase()} have counters. Input: cyan · Output: violet.</div></footer>`;
     }
     document.querySelectorAll('[data-usage-export]').forEach(b => b.disabled = !report);
 }
@@ -367,9 +368,14 @@ async function loadUsageActivity({ force = false } = {}) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 30000);
     try {
-        const response = await fetch('/api/usage/activity', { cache: 'no-store', signal: controller.signal });
+        const response = await fetch(`/api/usage/activity${force ? '?refresh=1' : ''}`, { cache: 'no-store', signal: controller.signal });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        if (data.status === 'warming') {
+            if (status) status.textContent = 'Preparing usage. The first snapshot after a restart takes a moment.';
+            setTimeout(() => loadUsageActivity({force: true}), 2000);
+            return;
+        }
         if (!data || typeof data !== 'object' || !data.periods) throw new Error('Usage aggregation unavailable.');
         usageLastData = data;
         renderUsageActivity(data);

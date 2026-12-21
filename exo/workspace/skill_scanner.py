@@ -45,6 +45,8 @@ BUILTIN_COMMANDS = [
      "prompt_template": None},
 
     # ── Agents & skills ──
+    {"name": "swarm",           "command": "/swarm",           "description": "Run a Mycelium Swarm: parallel agents collaborating on a shared message board", "mode": "headless",
+     "prompt_template": "Run a Loom Mycelium Swarm for this task. Call loom_man('swarm') on loom-agent-control to load the Mycelium Swarm coordinator contract, call loom-agent-control's swarm(action='models') (or mycelium(action='models')) to choose Pareto-frontier models with available quota, set the swarm title, spawn workers (plus narrator and monitor only when the concurrency budget has room), finish with swarm(action='land'), and coordinate through the message board: {args}"},
     {"name": "agents",          "command": "/agents",          "description": "Create, list, or manage custom sub-agent definitions", "mode": "headless",
      "prompt_template": "Manage sub-agent definitions. List existing agents in .claude/agents/, or create/edit agent markdown files as needed. {args}"},
     {"name": "skills",          "command": "/skills",          "description": "List available skills and slash commands", "mode": "meta",
@@ -153,6 +155,8 @@ CODEX_COMMANDS = [
      "prompt_template": "Create or update AGENTS.md with concise project guidance, build/test commands, conventions, and important repo context. {args}"},
     {"name": "goal", "command": "/goal", "description": "Set, view, pause, resume, or clear a Codex task goal", "mode": "meta",
      "prompt_template": None},
+    {"name": "swarm", "command": "/swarm", "description": "Run a Mycelium Swarm: parallel agents collaborating on a shared message board", "mode": "headless",
+     "prompt_template": "Run a Loom Mycelium Swarm for this task. Call loom_man('swarm') on loom-agent-control to load the Mycelium Swarm coordinator contract, call loom-agent-control's swarm(action='models') (or mycelium(action='models')) to choose Pareto-frontier models with available quota, set the swarm title, spawn workers (plus narrator and monitor only when the concurrency budget has room), finish with swarm(action='land'), and coordinate through the message board: {args}"},
     {"name": "compact", "command": "/compact", "description": "Save a shared branch checkpoint using the configured local model", "mode": "meta",
      "prompt_template": None},
     {"name": "permissions", "command": "/permissions", "description": "View Loom permission handling", "mode": "meta",
@@ -174,6 +178,8 @@ AGY_COMMANDS = [
      "prompt_template": "Report the active Antigravity model in human-readable terms. {args}"},
     {"name": "agents", "command": "/agents", "description": "Ask Antigravity about subagent support", "mode": "headless",
      "prompt_template": "Describe the available Antigravity subagent support and how it can be used for this task. {args}"},
+    {"name": "swarm", "command": "/swarm", "description": "Run a Mycelium Swarm: parallel agents collaborating on a shared message board", "mode": "headless",
+     "prompt_template": "Run a Loom Mycelium Swarm for this task using the `loom-agent-control` MCP tools (`mycelium` or `swarm` — do NOT use Antigravity's built-in native `swarm` tool). First call `loom_man(topic='swarm')`, then call `mycelium(action='models')` to choose Pareto-frontier models with available quota, set the swarm title, spawn workers (plus narrator and monitor only when the concurrency budget has room), finish with `mycelium(action='land')`, and coordinate through `post_message`, `read_board`, and `swarm_wait`: {args}"},
 ]
 
 

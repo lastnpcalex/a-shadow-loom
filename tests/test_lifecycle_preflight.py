@@ -12,10 +12,16 @@ def test_required_plan_keeps_coordination_and_recent_regressions():
     from tools.lifecycle_preflight import CORE, BROWSER, CONTINUITY
     assert {"tests/test_coordination.py", "tests/test_local_context_guard.py",
             "tests/test_codex_completion_recheck.py", "tests/test_queue_durable_topology.py"} <= set(CORE)
+    assert {"tests/test_turn_workspace_preparation.py", "tests/test_workspace_preparation_lease.py",
+            "tests/test_deferred_generation_teardown.py", "tests/test_application_services.py",
+            "tests/test_server_shutdown_lifecycle.py"} <= set(CORE)
     assert {"tests/test_followup_continuity_browser.py", "tests/test_turn_recovery_browser.py"} <= set(BROWSER)
     assert {'tests/test_regeneration_user_workflow.py', 'tests/test_exoloom_mobile_browser.py',
-            'tests/test_mobile_landing_browser.py'} <= set(BROWSER)
+            'tests/test_mobile_landing_browser.py', 'tests/test_mobile_turn_recovery_browser.py',
+            'tests/test_mobile_stop_browser.py',
+            'tests/test_mobile_auth_expiry_browser.py'} <= set(BROWSER)
     assert {'mobile_rerun_foreground', 'launch_lost_ack_recovery'} <= REQUIRED['browser']
+    assert {'mobile_http_owned_turn_recovery', 'mobile_socket_after_reload_owned_turn_recovery'} <= REQUIRED['browser']
     assert {"tests/test_portable_context_requirements.py", "tests/test_continuity_engine.py",
             "tests/test_preparation_tool_free.py", "tests/test_production_binding.py",
             "tests/test_model_attestation.py"} <= set(CONTINUITY)

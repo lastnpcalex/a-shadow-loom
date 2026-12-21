@@ -21,23 +21,13 @@ import sys
 from urllib.parse import urlparse
 
 from mcp.server.fastmcp import FastMCP
+from exo.network.public_https import fetch_html
 
 mcp = FastMCP("web-tools")
 
 # ---------------------------------------------------------------------------
 # Safety: block internal / private URLs
 # ---------------------------------------------------------------------------
-_BLOCKED_NETWORKS = [
-    ipaddress.ip_network("127.0.0.0/8"),
-    ipaddress.ip_network("10.0.0.0/8"),
-    ipaddress.ip_network("172.16.0.0/12"),
-    ipaddress.ip_network("192.168.0.0/16"),
-    ipaddress.ip_network("169.254.0.0/16"),
-    ipaddress.ip_network("::1/128"),
-    ipaddress.ip_network("fc00::/7"),
-    ipaddress.ip_network("fe80::/10"),
-]
-
 MAX_FETCH_CHARS = 100_000  # ~100 KB of extracted text
 
 
@@ -57,9 +47,10 @@ def _validate_url(url: str) -> str | None:
             hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM
         ):
             ip = ipaddress.ip_address(sockaddr[0])
-            for net in _BLOCKED_NETWORKS:
-                if ip in net:
-                    return f"{hostname} resolves to private/internal address"
+            # Includes Tailscale's shared-address range and IPv4 mapped IPv6.
+            address = ip.ipv4_mapped if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped else ip
+            if not address.is_global or address.is_multicast:
+                return f"{hostname} resolves to private/internal address"
     except socket.gaierror:
         return f"Cannot resolve hostname: {hostname}"
     return None
@@ -88,9 +79,9 @@ def web_search(query: str, max_results: int = 5) -> str:
         return "No search query provided"
     max_results = max(1, min(max_results, 10))
     try:
-        from ddgs import DDGS
+        from exo.network.public_search import verified_search
 
-        with DDGS() as ddgs:
+        with verified_search() as ddgs:
             hits = list(ddgs.text(query, max_results=max_results))
         if not hits:
             return f"No results found for '{query}'"
@@ -127,9 +118,9 @@ def web_fetch(url: str) -> str:
     if err:
         return f"Blocked: {err}"
     try:
-        from trafilatura import fetch_url, extract
+        from trafilatura import extract
 
-        downloaded = fetch_url(url)
+        downloaded = fetch_html(url, validate_url=_validate_url)
         if not downloaded:
             return f"Failed to fetch: {url}"
         text = extract(downloaded, include_links=True, include_tables=True) or ""

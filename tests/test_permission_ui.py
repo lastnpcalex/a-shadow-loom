@@ -133,7 +133,10 @@ async def test_settings_revoke_uses_actual_api_client(width):
             for profile in ('strict', 'trusted', 'balanced', 'trust_review'):
                 await page.locator('#cfg-permission-profile').select_option(profile)
                 assert await page.locator('#cfg-permission-profile').input_value() == profile
-            assert 'Unrecognized destructive scripts can pass' in await page.locator('#cfg-permission-profile-hint').inner_text()
+            assert await page.locator('#cfg-permission-profile option[value="trust_review"]').inner_text() == 'Full Trust *'
+            hint_text = await page.locator('#cfg-permission-profile-hint').inner_text()
+            assert 'Unrecognized destructive scripts can pass' in hint_text
+            assert 'plan mode' in hint_text
             await page.locator('#cfg-permission-profile').focus()
             assert await page.locator('#cfg-permission-profile').evaluate("e => getComputedStyle(e).borderColor") == 'rgb(0, 255, 255)'
             await page.get_by_role('button', name='Revoke', exact=True).click()
@@ -141,3 +144,114 @@ async def test_settings_revoke_uses_actual_api_client(width):
             assert await page.evaluate('deletes[0]') == '/api/conversations/1/permission-rules/fixture-rule'
         finally:
             await browser.close()
+
+
+async def test_permission_requests_anchor_above_looming_in_reverse_chronological_order():
+    static = Path(__file__).resolve().parents[1] / "static"
+    source = read_frontend_source(static / "chat.js")
+    extracted = []
+    for name, following in [
+        ("permissionSupportsAllowAll", "addPermissionNotification"),
+        ("showPermissionPrompt", "function renderAskUserQuestion("),
+        ("_chatPresentationContainer", "function renderContentBlocks("),
+        ("appendToolBlock", "function appendToolInput("),
+        ("appendThinkingChunk", "// ── Fork ──"),
+    ]:
+        start = source.index(f"function {name}(")
+        end = source.index(following, start) if following.startswith(("function ", "//")) else source.index(f"function {following}(", start)
+        extracted.append(source[start:end])
+
+    async with playwright.async_playwright() as pw:
+        browser = await pw.chromium.launch(headless=True)
+        try:
+            page = await browser.new_page(viewport={"width": 800, "height": 900})
+            await page.set_content(
+                '<div id="messages-container"><div id="messages">'
+                '<article class="message assistant streaming" id="live-stream">'
+                '<div class="message-header"><span class="message-role">Gemini</span></div>'
+                '<div class="message-content"></div>'
+                '<div class="stream-thinking-footer">'
+                '<span class="looming-phase" aria-label="Looming"><span class="looming-text">Looming</span></span>'
+                '</div>'
+                '</article>'
+                '</div></div>'
+            )
+            await page.add_style_tag(content=(static / "style.css").read_text(encoding="utf-8"))
+            await page.add_script_tag(content="""
+                var streamingDiv = document.getElementById('live-stream');
+                var sent = [];
+                var State = {
+                    isStreaming: true,
+                    currentConvId: 1,
+                    ws: {readyState: 1, send: s => sent.push(JSON.parse(s))},
+                };
+                var escapeHtml = s => { const x = document.createElement('span'); x.textContent = String(s); return x.innerHTML; };
+                var _sameConvId = (a, b) => String(a) === String(b);
+                var _permissionBelongsToVisibleBranch = () => true;
+                var _flushStreamBufferNow = () => {};
+                var _removeStreamWaiting = () => {};
+                var scrollToBottom = () => {};
+                var resolvePermissionNotification = () => {};
+                var _ensureLiveStreamDraft = () => null;
+                var appendStreamingMessage = () => {};
+            """ + "\n".join(extracted))
+
+            # Interleave multiple permission requests with subsequent AGY tool blocks, thinking, and attachments
+            await page.evaluate("""() => {
+                showPermissionPrompt({request_id: 'perm-1', tool_name: 'Bash', supports_allow_all: true, input_summary: 'cmd 1'});
+                appendToolBlock('Read', 'tool-1', false);
+                appendThinkingChunk('Continuing parallel read steps...');
+                showPermissionPrompt({request_id: 'perm-2', tool_name: 'Edit', supports_allow_all: true, input_summary: 'edit 2'});
+                appendToolBlock('Read', 'tool-2', false);
+                _chatPresentationContainer(streamingDiv).innerHTML = '<section class="chat-item">Attached chart</section>';
+                showPermissionPrompt({request_id: 'perm-3', tool_name: 'Write', supports_allow_all: true, input_summary: 'write 3'});
+            }""")
+
+            layout = await page.evaluate("""() => {
+                const stream = document.getElementById('live-stream');
+                const childClasses = [...stream.children].map(el => el.className);
+                const contentBottom = stream.querySelector('.message-content').getBoundingClientRect().bottom;
+                const presBottom = stream.querySelector('.chat-presentations').getBoundingClientRect().bottom;
+                const dock = stream.querySelector('.permission-prompt-dock');
+                const dockRect = dock.getBoundingClientRect();
+                const footerTop = stream.querySelector('.stream-thinking-footer').getBoundingClientRect().top;
+                const cards = [...dock.querySelectorAll('.permission-prompt')];
+                const order = cards.map(c => c.dataset.requestId);
+                const tops = cards.map(c => c.getBoundingClientRect().top);
+                return {childClasses, contentBottom, presBottom, dockTop: dockRect.top, dockBottom: dockRect.bottom, footerTop, order, tops};
+            }""")
+
+            assert layout["childClasses"] == [
+                "message-header",
+                "message-content",
+                "chat-presentations",
+                "permission-prompt-dock",
+                "stream-thinking-footer",
+            ]
+            assert layout["contentBottom"] <= layout["dockTop"] + 1
+            assert layout["presBottom"] <= layout["dockTop"] + 1
+            assert layout["dockBottom"] <= layout["footerTop"] + 1
+            assert layout["order"] == ["perm-3", "perm-2", "perm-1"]
+            assert layout["tops"][0] < layout["tops"][1] < layout["tops"][2]
+
+            # Answering one card leaves only its pending siblings above the footer.
+            await page.locator('.permission-prompt[data-request-id="perm-3"] .btn-permission.allow').click()
+            after_order = await page.evaluate(
+                "[...document.querySelectorAll('.permission-prompt-dock .permission-prompt')].map(c => c.dataset.requestId)"
+            )
+            assert after_order == ["perm-2", "perm-1"]
+            await page.evaluate("resolvePermissionPrompt('perm-2', false, '', 'loom_timeout')")
+            await page.locator('[data-request-id="perm-1"] .btn-permission.deny').click()
+            assert not await page.locator('.permission-prompt').count()
+            assert await page.locator('.stream-thinking-footer').is_visible()
+            assert await page.locator('.chat-item').is_visible()
+
+            await page.evaluate("""() => {
+                State.isStreaming = false;
+                showPermissionPrompt({request_id: 'plan', tool_name: 'ExitPlanMode'});
+            }""")
+            await page.get_by_role('button', name='Approve Plan').click()
+            assert not await page.locator('.permission-message').count()
+        finally:
+            await browser.close()
+

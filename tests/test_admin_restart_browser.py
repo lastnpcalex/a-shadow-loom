@@ -25,6 +25,9 @@ async def dashboard(state):
             return await route.fulfill(body=file.read_text(encoding='utf-8'), content_type='text/css' if file.suffix == '.css' else 'application/javascript')
         if request.method != 'GET':
             posts.append(path)
+            if path == '/api/openrouter/settings' and state.get('allow_openrouter_save'):
+                state['openrouter_saved'] = request.post_data_json
+                return await route.fulfill(json=state.get('openrouter_save', {'ok': True, 'instances': []}))
             assert path == '/admin/restart', 'Unexpected mutation in isolated dashboard'
             if state.get('disconnect'):
                 return await route.abort('connectionreset')
@@ -49,6 +52,8 @@ async def dashboard(state):
                 'api_key_configured': False, 'management_key_configured': False,
                 'fetched_at': 1700000000, 'limits': {}, 'current_key': None, 'warnings': [],
             }))
+        if path == '/api/openrouter/settings':
+            return await route.fulfill(json=state.get('openrouter_settings', {}))
         if path == '/api/meta':
             return await route.fulfill(json={'admin_port': 61010, 'main_port': 61011, 'test_port': 61012, 'llama_port': 61111, 'ttyd': {'port': 61112}})
         return await route.fulfill(json={})

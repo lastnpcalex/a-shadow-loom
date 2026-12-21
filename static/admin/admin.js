@@ -86,13 +86,14 @@ function confirmDialog(message, title = 'Are you sure?') {
 }
 
 // ── View switching ──────────────────────────────────────────────────
-const VIEW_TITLES = { overview: 'Overview', quotas: 'Quotas', diagnostics: 'Diagnostics', activity: 'Activity', extensions: 'Extensions', openrouter: 'OpenRouter configuration', usage: 'Usage & Activity', guide: 'User Guide', settings: 'Settings' };
+const VIEW_TITLES = { overview: 'Overview', quotas: 'Quotas', diagnostics: 'Diagnostics', activity: 'Activity', extensions: 'Extensions', openrouter: 'Models & OpenRouter', backups: 'Backups', usage: 'Usage & Activity', guide: 'User Guide', settings: 'Settings' };
 
 function setView(name) {
     if (name === 'settings') window.loadMachineSettings?.();
     document.querySelectorAll('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.view === name));
     document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + name));
     document.getElementById('view-title').textContent = VIEW_TITLES[name] || name;
+    window.syncAdminViewIcon?.(name);
     localStorage.setItem('loom-admin-view', name);
     if (name === 'overview') {
         loadLlamaModels({ force: true });
@@ -100,7 +101,10 @@ function setView(name) {
         loadDbStorage();
         if (typeof loadProviderUsage === 'function') loadProviderUsage();
     }
-    if (name === 'activity') refreshSupervision();
+    if (name === 'activity') {
+        refreshSupervision();
+        window.loadCronJobs?.();
+    }
     if (name === 'usage') window.loadUsageActivity?.({ force: true });
     if (name === 'quotas') {
         loadOpenRouterUsage();
@@ -110,10 +114,15 @@ function setView(name) {
         if (!specsLoaded) loadSpecs();
         window.loadTerminalStatus?.();
     }
-    if (name === 'extensions' && typeof loadExtensions === 'function') loadExtensions();
+    if (name === 'extensions') {
+        if (typeof loadExtensions === 'function') loadExtensions();
+        window.loadClassroomServices?.();
+    }
+    if (name === 'backups') window.loadBackups?.();
     if (name === 'openrouter') {
         if (typeof loadOpenRouterSettings === 'function') loadOpenRouterSettings({ force: true });
         if (typeof loadOpenRouterModels === 'function') loadOpenRouterModels({ force: true });
+        window.loadSubagentOrder?.();
     }
 }
 
@@ -123,6 +132,16 @@ window.addEventListener('hashchange', () => {
 });
 
 // ── Llama switch-model control ──────────────────────────────────────
+function _llamaModelOption(name) {
+    const split = /^(.*)-\d{5}(-of-(\d{5})\.gguf)$/i.exec(name);
+    if (!split) return { file: name, label: name };
+    const [, stem, suffix, count] = split;
+    return {
+        file: `${stem}-00001${suffix}`,
+        label: `${stem}.gguf (${Number(count)} parts)`,
+    };
+}
+
 function _llamaModelKey(name) {
     return String(name || '')
         .split(/[\\/]/).pop()
@@ -134,9 +153,10 @@ function _llamaModelKey(name) {
 function _matchLlamaModelName(name, models) {
     if (!name) return '';
     const base = String(name).split(/[\\/]/).pop();
-    if (models.includes(base)) return base;
-    const key = _llamaModelKey(base);
-    return models.find(m => _llamaModelKey(m) === key) || base;
+    const { file } = _llamaModelOption(base);
+    if (models.includes(file)) return file;
+    const key = _llamaModelKey(file);
+    return models.find(m => _llamaModelKey(m) === key) || (file === base ? base : '');
 }
 
 async function loadLlamaModels(opts = {}) {
@@ -146,7 +166,7 @@ async function loadLlamaModels(opts = {}) {
         const r = await fetch('/api/llama-models', { cache: 'no-store' });
         if (!r.ok) return;
         const d = await r.json();
-        const models = d.models || [];
+        const models = (d.models || []).filter(name => _llamaModelOption(name).file === name);
         const loadedNow = (d.loaded || []).map(m => _matchLlamaModelName(m, models)).filter(Boolean);
         const configured = _matchLlamaModelName(d.configured, models);
         const options = models.slice();
@@ -154,13 +174,18 @@ async function loadLlamaModels(opts = {}) {
             if (name && !options.includes(name)) options.unshift(name);
         }
         if (configured && !options.includes(configured)) options.push(configured);
-        const selected = loadedNow[0] || configured || '';
+        // A manual choice can differ from the default set by the last refresh.
+        const current = sel.selectedOptions[0];
+        const picked = current && !current.defaultSelected ? current.value : '';
+        const selected = loadedNow[0] || configured || options[0] || '';
         sel.innerHTML = options.map(m => {
             const marks = [];
             if (loadedNow.some(l => l === m)) marks.push('loaded');
             if (m === configured) marks.push('default');
-            return `<option value="${esc(m)}"${m === selected ? ' selected' : ''}>${esc(m)}${marks.length ? ' - ' + marks.join(', ') : ''}</option>`;
+            const { label } = _llamaModelOption(m);
+            return `<option value="${esc(m)}"${m === selected ? ' selected' : ''}>${esc(label)}${marks.length ? ' - ' + marks.join(', ') : ''}</option>`;
         }).join('') || '<option value="">(no .gguf files found)</option>';
+        if (options.includes(picked)) sel.value = picked;
         sel.dataset.loaded = '1';
         sel.dataset.loadedModel = loadedNow[0] || '';
         return;
@@ -255,7 +280,8 @@ async function llamaSwitchModel() {
     const sel = document.getElementById('llama-model-switch');
     const model = sel ? sel.value : '';
     if (!model) { showToast('Pick a model first'); return; }
-    if (!await confirmDialog('Restart llama-server with ' + model + '? Cold load takes ~30-90s.', 'Restart Llama')) return;
+    const { label } = _llamaModelOption(model);
+    if (!await confirmDialog('Restart llama-server with ' + label + '? Cold load takes ~30-90s.', 'Restart Llama')) return;
     const btn = document.getElementById('btn-llama-switch');
     btn.disabled = true;
     await runTool('llama-restart?model=' + encodeURIComponent(model), { target: 'out-llama' });
@@ -276,7 +302,7 @@ async function llamaReloadSelected() {
     const sel = document.getElementById('llama-model-switch');
     const model = sel ? sel.value : '';
     const suffix = model ? '?model=' + encodeURIComponent(model) : '';
-    const label = model || 'the configured default model';
+    const label = model ? _llamaModelOption(model).label : 'the configured default model';
     if (!await confirmDialog('Reload llama-server with ' + label + '? Cold load takes ~30-90s.', 'Reload Llama')) return;
     const btn = document.getElementById('btn-llama-reload');
     if (btn) btn.disabled = true;
@@ -736,6 +762,7 @@ async function runTool(name, opts = {}) {
         await renderMemoryServices();
     }
     if (/^clear-vram$|^memory-status$/.test(name)) {
+        await loadLlamaModels({ force: true });
         await renderMemoryServices();
     }
     scheduleRefresh(30000);
@@ -788,13 +815,21 @@ async function loadDatabases() {
     } catch (e) { /* ignore */ }
 }
 
+let dbStorageUnavailable = false;
+
 async function loadDbStorage() {
     const folder = document.getElementById('db-folder');
     const filename = document.getElementById('db-filename');
     const current = document.getElementById('db-current');
-    if (!folder || !filename || !current) return;
+    if (!folder || !filename || !current || dbStorageUnavailable) return;
     try {
         const r = await fetch('/api/db-storage', { cache: 'no-store' });
+        if (r.status === 404) {
+            dbStorageUnavailable = true;
+            current.classList.remove('warn');
+            current.textContent = 'Database storage endpoint unavailable on this server.';
+            return;
+        }
         if (!r.ok) return;
         const d = await r.json();
         if (document.activeElement !== folder) folder.value = d.folder || '';
@@ -861,10 +896,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('btn-acceptance-refresh')?.addEventListener('click', () => loadAcceptance({ force: true }));
     document.getElementById('btn-extensions-refresh')?.addEventListener('click', loadExtensions);
     document.getElementById('btn-extension-register')?.addEventListener('click', registerExtension);
+    document.getElementById('extension-manifest-path')?.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            registerExtension();
+        }
+    });
     document.getElementById('btn-llama-switch').addEventListener('click', llamaSwitchModel);
     document.getElementById('btn-llama-unload').addEventListener('click', llamaUnload);
+    document.getElementById('btn-llama-clear-vram')?.addEventListener('click', () =>
+        confirmTool('clear-vram', 'Force-stop llama-server.exe to release all VRAM?', { target: 'out-llama' }));
     document.getElementById('btn-llama-reload').addEventListener('click', llamaReloadSelected);
-    document.getElementById('btn-db-refresh').addEventListener('click', loadDbStorage);
+    document.getElementById('btn-db-refresh').addEventListener('click', () => {
+        dbStorageUnavailable = false;
+        loadDbStorage();
+    });
     document.getElementById('btn-db-save').addEventListener('click', saveDbStorage);
 
     await loadDatabases();

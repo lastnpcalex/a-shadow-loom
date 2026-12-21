@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import argparse
 import ast
+import codecs
+import io
 import json
 import os
 from pathlib import Path
@@ -14,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import xml.etree.ElementTree as ET
 
@@ -111,9 +114,125 @@ def audit() -> int:
     return int(bool(errors))
 
 
-def execute(command, *, cwd=ROOT, env=None, timeout=1800):
+def _stop_check_process(process):
+    """Stop only the process tree launched by this check invocation."""
+    if process.poll() is not None:
+        return
+    if sys.platform == "win32":
+        try:
+            result = subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                                    capture_output=True, timeout=10, creationflags=0x08000000)
+            if result.returncode:
+                raise RuntimeError("Owned check tree cleanup failed: " + result.stderr.decode("utf-8", errors="replace"))
+        finally:
+            # A broken/timed-out taskkill must still reap our direct child.
+            # Failure above remains visible: direct kill does not prove tree exit.
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=10)
+    else:
+        import signal
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    if process.poll() is None:
+        process.kill()
+    process.wait(timeout=10)
+
+
+def _execute_logged(command, *, cwd, env, timeout, log_path, progress_path, case_timeout):
+    log_path = Path(log_path)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    decoder = io.IncrementalNewlineDecoder(
+        codecs.getincrementaldecoder("utf-8")(errors="replace"), translate=True)
+    started = time.monotonic()
+    active_case = None
+    case_started = None
+    progress_offset = 0
+    pending_progress = ""
+    progress = {}
+    with log_path.open("wb") as output, log_path.open("rb") as reader:
+        process = subprocess.Popen(
+            command, cwd=cwd, env=env, stdout=output, stderr=subprocess.STDOUT,
+            creationflags=0x08000000 if sys.platform == "win32" else 0,
+            start_new_session=sys.platform != "win32",
+        )
+        try:
+            while True:
+                # Observe exit before draining events: a terminal poll means
+                # the child has closed its final phase/finish writes already.
+                returncode = process.poll()
+                chunk = reader.read(65536)
+                if chunk:
+                    print(decoder.decode(chunk), end="", flush=True)
+                if progress_path and Path(progress_path).is_file():
+                    with Path(progress_path).open(encoding="utf-8") as events:
+                        events.seek(progress_offset)
+                        pending_progress += events.read()
+                        progress_offset = events.tell()
+                    while "\n" in pending_progress:
+                        line, pending_progress = pending_progress.split("\n", 1)
+                        progress = json.loads(line)
+                        if progress["event"] == "start":
+                            active_case = progress["nodeid"]
+                            case_started = progress["monotonic"]
+                            print(f"\n[CASE] {active_case}", flush=True)
+                        elif progress["event"] == "finish":
+                            if (case_timeout and case_started is not None and
+                                    progress["monotonic"] - case_started > case_timeout):
+                                raise TimeoutError(
+                                    f"Test exceeded {case_timeout:g}s: {active_case} "
+                                    f"(phase=finished); evidence: {log_path.parent}")
+                            active_case = case_started = None
+                if returncode is not None:
+                    # The writer has exited; flush bytes buffered since the last poll.
+                    print(decoder.decode(reader.read(), final=True), end="", flush=True)
+                    break
+                now = time.monotonic()
+                if case_timeout and case_started is not None and now - case_started > case_timeout:
+                    raise TimeoutError(
+                        f"Test exceeded {case_timeout:g}s: {active_case} "
+                        f"(phase={progress.get('phase', 'unknown')}); evidence: {log_path.parent}")
+                if now - started > timeout:
+                    raise subprocess.TimeoutExpired(command, timeout)
+                time.sleep(.05)
+        except BaseException as error:
+            try:
+                _stop_check_process(process)
+            except (OSError, RuntimeError, subprocess.SubprocessError) as cleanup_error:
+                note = f"Check cleanup was not fully confirmed: {cleanup_error}"
+                error.add_note(note)
+                print(note, file=sys.stderr, flush=True)
+            finally:
+                print(decoder.decode(reader.read(), final=True), end="", flush=True)
+            raise
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, command)
+
+
+def execute(command, *, cwd=ROOT, env=None, timeout=1800, log_path=None,
+            progress_path=None, case_timeout=0):
+    if sys.platform == "win32" and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     print("+ " + subprocess.list2cmdline([str(x) for x in command]), flush=True)
-    subprocess.run(command, cwd=cwd, env=env, check=True, timeout=timeout)
+    if log_path is not None:
+        return _execute_logged(command, cwd=cwd, env=env, timeout=timeout,
+                               log_path=log_path, progress_path=progress_path,
+                               case_timeout=case_timeout)
+    if sys.platform == "win32":
+        # A windowless child cannot reliably use inherited console handles.
+        # Preserve its complete diagnostics, including failures and timeouts.
+        with tempfile.TemporaryFile() as output:
+            try:
+                subprocess.run(command, cwd=cwd, env=env, check=True, timeout=timeout,
+                               stdout=output, stderr=subprocess.STDOUT, creationflags=0x08000000)
+            finally:
+                output.seek(0)
+                print(output.read().decode("utf-8", errors="replace").replace("\r\n", "\n"),
+                      end="", flush=True)
+    else:
+        subprocess.run(command, cwd=cwd, env=env, check=True, timeout=timeout, creationflags=0)
 
 
 def executable(name: str) -> str:
@@ -131,7 +250,8 @@ def syntax() -> int:
     # Tracked sources plus new production/frontend modules; no ignored workspace
     # crawl (Canvas, personal config, and native binaries are not check inputs).
     tracked = subprocess.check_output(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"], cwd=ROOT,
+        creationflags=0x08000000 if sys.platform == "win32" else 0,
     ).decode().split("\0")
     files = {ROOT / name for name in tracked if name}
     for folder in ("static/chat", "static/ui"):
@@ -151,7 +271,10 @@ def syntax() -> int:
     return 0
 
 
-def test_suites(names, *, native=False, pytest_args=()) -> int:
+def test_suites(names, *, native=False, pytest_args=(), case_timeout=0, timeout=3600,
+                skip_browser=False):
+    if case_timeout < 0 or timeout <= 0:
+        raise ValueError("Case timeout must be nonnegative and suite timeout positive")
     suites = load_inventory()
     selected = names or [name for name, suite in suites.items() if not suite["native"]]
     unknown = set(selected) - suites.keys()
@@ -164,6 +287,13 @@ def test_suites(names, *, native=False, pytest_args=()) -> int:
         raise ValueError("Native checks require an explicit documented LOOM_RUN_* opt-in flag")
     paths = [path for name in selected for path in suites[name]["files"]]
     py = [path for path in paths if path.endswith(".py")]
+    if skip_browser:
+        browser_markers = ("browser", "mobile", "fullstack")
+        kept = [path for path in py if not any(marker in Path(path).name for marker in browser_markers)]
+        deferred = len(py) - len(kept)
+        if deferred:
+            print(f"Deferring {deferred} browser/mobile/fullstack test file(s) to the full CI tier.", flush=True)
+        py = kept
     js = [path for path in paths if path.endswith(".cjs")]
     # Keep project configuration and run identity out of child test processes.
     sys.path.insert(0, str(ROOT))
@@ -181,11 +311,17 @@ def test_suites(names, *, native=False, pytest_args=()) -> int:
         env["EXO_STATE_DIR"] = str(Path(directory) / "state")
         env["LOOM_DB"] = str(Path(directory) / "guard.db")
         if py:
-            report = Path(directory) / "pytest.xml"
+            evidence = Path(tempfile.mkdtemp(prefix="loom-check-evidence-"))
+            print(f"Test evidence: {evidence}", flush=True)
+            env["LOOM_CHECK_EVIDENCE"] = str(evidence)
+            env["PYTHONUNBUFFERED"] = "1"
+            report = evidence / "pytest.xml"
             execute([sys.executable, "-m", "pytest", *py, "-q", "-p", "no:cacheprovider",
+                     "-p", "tools.pytest_diagnostics",
                      "-o", "junit_family=xunit1",
                      f"--basetemp={Path(directory) / 'pytest'}", f"--junitxml={report}",
-                     *pytest_args], env=env, timeout=3600)
+                     *pytest_args], env=env, timeout=timeout, log_path=evidence / "output.log",
+                    progress_path=evidence / "cases.jsonl", case_timeout=case_timeout)
             cases = list(ET.parse(report).iter("testcase"))
             skipped = sum(case.find("skipped") is not None for case in cases)
             print(f"Observed tests: {len(cases) - skipped} passed, {skipped} skipped (unverified).", flush=True)
@@ -256,9 +392,16 @@ def main(argv=None) -> int:
     sub.add_parser("list", help="Show maintained test suites and proof projects")
     sub.add_parser("matrix", help="Emit the CI suite/project matrix from the maintained inventory")
     sub.add_parser("syntax", help="Parse Python and check JavaScript without running application code")
+    sub.add_parser("pqc", help="Run post-quantum cryptography and TLS hygiene lint")
     tests = sub.add_parser("test", help="Run named suites; default is all offline suites")
     tests.add_argument("--suite", action="append", default=[])
     tests.add_argument("--native", action="store_true")
+    tests.add_argument("--skip-browser", action="store_true",
+                       help="Defer *browser*, *mobile*, and *fullstack* Python files to the full tier")
+    tests.add_argument("--case-timeout", type=float, default=0,
+                       help="Bound each complete pytest case in seconds (0 disables)")
+    tests.add_argument("--timeout", type=float, default=3600,
+                       help="Bound the Python suite subprocess in seconds")
     tests.add_argument("pytest_args", nargs=argparse.REMAINDER)
     proofs = sub.add_parser("formal", help="Compile pinned Lean projects and compare generated oracles")
     proofs.add_argument("projects", nargs="*")
@@ -283,14 +426,24 @@ def main(argv=None) -> int:
             return 1
         if args.action == "syntax":
             return syntax()
+        if args.action == "pqc":
+            sys.path.insert(0, str(ROOT))
+            from tools import pqc_lint
+            return pqc_lint.main()
         if args.action == "test":
             extra = args.pytest_args
-            return test_suites(args.suite, native=args.native, pytest_args=extra[1:] if extra[:1] == ["--"] else extra)
+            return test_suites(args.suite, native=args.native, case_timeout=args.case_timeout,
+                               timeout=args.timeout, skip_browser=args.skip_browser,
+                               pytest_args=extra[1:] if extra[:1] == ["--"] else extra)
         if args.action == "formal":
             return formal(args.projects)
         if args.action == "acceptance":
             return acceptance(args.boundaries)
         syntax()
+        sys.path.insert(0, str(ROOT))
+        from tools import pqc_lint
+        if pqc_lint.main():
+            return 1
         formal([])
         test_suites([])
         return acceptance([])

@@ -1,4 +1,41 @@
-# OODA Harness — System Guide & Best Practices
+# Weave modes and OODA
+
+## Minimal Weave
+
+Minimal Weave uses your system message and the selected branch history, without
+character cards, persona/lore assembly or world-state tools. Your system message
+governs role, format, style, viewpoint and length. The optional Private OODA
+add-in provides a brief private continuity check; it adds no default word count
+or character-control rules. Explicit Response Size, cast, viewpoint and narration
+settings add optional writing preferences, subordinate to the system message.
+Leave Response Size blank to inherit the system message.
+
+For local llama-server models, inherited native thinking defaults off when the
+template advertises a thinking switch. An explicit Thinking choice (including
+auto), thinking effort or thinking budget retains that choice. Unsupported
+templates keep their native behavior; no unadvertised parameter is sent.
+Private OODA and native model thinking are independent controls. Thinking and the
+visible answer share the generation ceiling. If thinking exhausts the ceiling
+before an answer, the turn reports an actionable error without retrying it. A
+partial answer that reaches the ceiling is labeled incomplete in live status.
+
+Local Minimal compaction summarizes the actual conversation's goals, constraints,
+decisions, pending work and observed outcomes, without assuming fiction. The
+system message and recent turns remain intact. Minimal and full Weave use
+separate summary-policy checkpoint identities, so an old fiction summary is not
+silently reused for Minimal chat. Summaries are lossy model output, not proof
+that every detail was retained.
+
+## Full Weave and the legacy engine
+
+Full local Weave defaults to native world tools (`inspect_scene`, `recall`,
+`record_changes`) when OODA is enabled. Tool results return before the next
+writing call. The legacy engine uses a single XML-plus-prose response and
+processes its state operations afterward. Full Dream/OpenRouter conversations
+also use that legacy path. The XML instructions and state-card tips below apply
+to the legacy engine, not to Minimal Weave's optional prompt guidance.
+
+## Legacy OODA guide
 
 A comprehensive guide to the OODA (Observe-Orient-Decide-Act) harness in A Shadow Loom, including how the system works, how to write effective state cards, and how to tune for different model sizes.
 

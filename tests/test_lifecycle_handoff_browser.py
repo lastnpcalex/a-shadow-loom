@@ -1,4 +1,5 @@
 """Real SPA/router/scheduler with controlled providers; never a live host."""
+from exo.workspace import turn_preparation
 import asyncio
 import json
 import time
@@ -24,7 +25,7 @@ async def lifecycle_browser(tmp_database, tmp_path, monkeypatch, request, isolat
     for name in ("_active_generations", "_generation_snapshots", "_active_websockets", "_pending_hook_permissions", "_permission_rules"):
         monkeypatch.setattr(server, name, {})
     monkeypatch.setattr(server, "_event_router", SubscriptionRouter())
-    monkeypatch.setattr(server, "default_recovery_root", lambda: tmp_path / "recovery")
+    monkeypatch.setattr(turn_preparation, "default_recovery_root", lambda: tmp_path / "recovery")
     from exo.context import context_manager
     monkeypatch.setattr(context_manager, "update_rolling_summary", AsyncMock())
     workspace = tmp_path / "workspace"
@@ -59,7 +60,9 @@ async def lifecycle_browser(tmp_database, tmp_path, monkeypatch, request, isolat
             try:
                 mobile_options = dict(viewport={'width':390,'height':844}, is_mobile=True,
                     has_touch=True, device_scale_factor=2) if options.get('mobile') else {}
-                page = await browser.new_page(ignore_https_errors=True, **mobile_options)
+                # The default ExoLoom scene is a software-rendered WebGL animation;
+                # headless Chromium would otherwise spin a core per page.
+                page = await browser.new_page(ignore_https_errors=True, reduced_motion='reduce', **mobile_options)
                 errors = []
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 # Enter through startup's real route. Manually navigating while
@@ -118,7 +121,10 @@ async def test_browser_handoff_uses_canonical_branch_without_repositioning(lifec
     thread = None
     for index, model in enumerate(models):
         cursor_before = await page.evaluate("JSON.stringify(State.loomCursor)")
-        async with page.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith(f"/api/conversations/{conv['id']}")):
+        harness = "goose" if model.startswith("goose:") else "codex"
+        async with page.expect_response(lambda r: r.request.method == "PUT" and r.url.endswith(f"/api/conversations/{conv['id']}") and (r.request.post_data_json or {}).get("cc_model") == model):
+            if await page.locator("#cc-harness-inline").input_value() != harness:
+                await page.locator("#cc-harness-inline").select_option(harness)
             await page.locator("#cc-model-inline").select_option(model)
         await page.wait_for_function("model => State.currentConv.cc_model === model", arg=model)
         assert await page.evaluate("JSON.stringify(State.loomCursor)") == cursor_before
@@ -246,11 +252,12 @@ async def test_remote_chat_opens_before_optional_local_discovery(lifecycle_brows
         await fresh.wait_for_function("State.currentConv && State.ws?.readyState === WebSocket.OPEN && !State._restoringView && document.querySelector('#loading-overlay').classList.contains('hidden')", timeout=3000)
         ready_ms = (time.perf_counter() - started) * 1000
         await fresh.locator("#user-input").fill("unsent draft must survive discovery")
+        await fresh.locator("#cc-harness-inline").select_option("goose")
         await fresh.locator("#cc-model-inline").select_option("goose:openrouter:z-ai/glm-5.3-flash")
         await fresh.wait_for_function("State.currentConv.cc_model === 'goose:openrouter:z-ai/glm-5.3-flash'")
         cursor = await fresh.evaluate("JSON.stringify(State.loomCursor)")
         release.set()
-        await fresh.wait_for_function("[...document.querySelector('#cc-model-inline').options].some(o => o.value === 'fixture-local.gguf')")
+        await fresh.wait_for_function("[...(_cascadeBucketsBySlot.get('cc-model-inline') || [])].some(b => b.id === 'local' && b.models.some(e => e.value === 'fixture-local.gguf'))")
         assert await fresh.locator("#cc-model-inline").input_value() == "goose:openrouter:z-ai/glm-5.3-flash"
         assert await fresh.locator("#user-input").input_value() == "unsent draft must survive discovery"
         assert await fresh.evaluate("JSON.stringify(State.loomCursor)") == cursor

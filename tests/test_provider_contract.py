@@ -239,6 +239,57 @@ def test_session_contract_model_switch_and_legacy_rows_force_replay():
     assert not legacy.can_resume
 
 
+def test_goose_compaction_failure_is_recognized_as_context_exhaustion():
+    """Goose's prose compaction limit must reach the rebuild path, not a dead turn."""
+    from exo.context.provider_contract import context_exhausted
+
+    assert context_exhausted(
+        "Error: context limit exceeded even after removing all tool responses"
+    )
+    assert context_exhausted("This model's maximum context length is 200000 tokens")
+    assert context_exhausted("Please reduce the length of the messages.")
+    # Recognition stays narrow: a spend cap or rate limit is not an overflow.
+    assert not context_exhausted("Provider request failed with status: 429")
+    assert not context_exhausted("Your project has exceeded its monthly spending cap")
+
+
+def test_session_contract_model_switch_keeps_the_session_when_retargeting_is_supported():
+    """A same-backend change resumes and switches; nothing else may."""
+    from exo.context.provider_contract import select_resume_session
+
+    branch = [_assistant(1, "goose", "goose-session", model="goose:openrouter:model-a")]
+    retargetable = lambda recorded, target: recorded.rsplit(":", 1)[0] == target.rsplit(":", 1)[0]
+
+    switched = select_resume_session(
+        branch, "goose", target_model="goose:openrouter:model-b",
+        models_match=lambda recorded, target: recorded == target,
+        model_switch=retargetable,
+    )
+    assert switched.can_resume
+    assert switched.session_id == "goose-session"
+    assert switched.reason == "model_switch"
+    assert switched.message_id == 1
+
+    # The boundary is still the nearest assistant turn: an unmatched switch
+    # predicate must not turn a model change into a resume.
+    refused = select_resume_session(
+        branch, "goose", target_model="goose:openrouter:model-b",
+        models_match=lambda recorded, target: recorded == target,
+        model_switch=lambda recorded, target: False,
+    )
+    assert not refused.can_resume
+    assert refused.reason == "model_boundary"
+
+    # A provider change is not retargetable even when the predicate is generous.
+    cross_provider = select_resume_session(
+        branch, "goose", target_model="goose:llama:model-b",
+        models_match=lambda recorded, target: recorded == target,
+        model_switch=lambda recorded, target: False,
+    )
+    assert not cross_provider.can_resume
+    assert cross_provider.reason == "model_boundary"
+
+
 def test_session_contract_compact_and_invalid_assistant_turns_are_boundaries():
     from exo.context.provider_contract import select_resume_session
 
@@ -262,6 +313,49 @@ def test_session_contract_compact_and_invalid_assistant_turns_are_boundaries():
     assert errored.reason == "assistant_error"
     assert not compact.can_resume
     assert not errored.can_resume
+
+
+def test_agy_media_budget_exhaustion_and_legacy_executor_error_resume_boundaries():
+    from exo.context.provider_contract import (
+        context_exhausted,
+        recovery_evidence,
+        select_resume_session,
+    )
+
+    err = (
+        "agent executor error: generating and executing: resolving message[302] media: "
+        "mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824"
+    )
+    assert context_exhausted(err)
+    assert not recovery_evidence("agy-poisoned", "gemini", err, terminal_confirmed=True)["can_resume"]
+
+    legacy_empty = select_resume_session(
+        [_assistant(10, "gemini", "agy-poisoned", content=f"⚠ {err}")],
+        "gemini",
+    )
+    assert legacy_empty.reason == "assistant_error"
+    assert not legacy_empty.can_resume
+
+    legacy_partial = select_resume_session(
+        [_assistant(11, "gemini", "agy-poisoned", content=f"Investigated files.\n\n⚠ {err}")],
+        "gemini",
+    )
+    assert legacy_partial.reason == "assistant_error"
+    assert not legacy_partial.can_resume
+
+    normal_prose = select_resume_session(
+        [
+            _assistant(
+                12,
+                "gemini",
+                "agy-healthy",
+                content=f"The error (`⚠ {err}`) comes from AGY.\n\nHere is the fix.",
+            )
+        ],
+        "gemini",
+    )
+    assert normal_prose.can_resume
+    assert normal_prose.session_id == "agy-healthy"
 
 
 def test_automatic_handoff_only_compacts_a_nearest_native_claude_turn():
@@ -336,12 +430,138 @@ def test_provider_handoff_replay_keeps_tool_only_partial_turns():
 
 
 def test_model_picker_preserves_unlisted_selector_without_access_claim():
+    import shutil
+    import subprocess
+
     source = read_frontend_source(REPO / 'static' / 'app.js')
 
     assert "prev = 'sonnet'" not in source
     assert "(not in discovered list)" in source
     assert "(currently unavailable)" not in source
-    assert "sel.value = prev" in source
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required to verify _syncCascadeSlot picker fallback")
+    cascade_js = (REPO / 'static' / 'ui' / 'model-cascade.js').read_text(encoding='utf-8')
+    script = """
+const vm = require('vm');
+const makeSelect = () => ({
+    tagName: 'SELECT',
+    options: [],
+    _selectedIndex: -1,
+    dataset: {},
+    style: {},
+    disabled: false,
+    replaceChildren() { this.options = []; this._selectedIndex = -1; },
+    appendChild(child) {
+        if (child.tagName === 'OPTGROUP') {
+            for (const opt of child._children) {
+                opt.index = this.options.length;
+                this.options.push(opt);
+            }
+        } else {
+            child.index = this.options.length;
+            this.options.push(child);
+        }
+        if (this._selectedIndex < 0 && this.options.length) this._selectedIndex = 0;
+    },
+    get selectedIndex() { return this._selectedIndex; },
+    set selectedIndex(idx) { this._selectedIndex = idx; },
+    get selectedOptions() {
+        const opt = this.options[this._selectedIndex];
+        return opt ? [opt] : [];
+    },
+    get value() { return this.options[this._selectedIndex]?.value || ''; },
+    set value(v) {
+        const idx = this.options.findIndex(o => o.value === v);
+        if (idx >= 0) this._selectedIndex = idx;
+    },
+});
+const makeBtn = () => ({
+    classList: { toggle() {} },
+    setAttribute() {},
+    textContent: '',
+    disabled: false,
+});
+const elements = new Map([
+    ['cc-harness-inline', makeSelect()],
+    ['cc-model-inline', makeSelect()],
+    ['cc-effort-inline', makeSelect()],
+    ['cc-1m-inline', makeBtn()],
+    ['cc-smart-inline', makeBtn()],
+]);
+const ctx = {
+    Map, Set, Array, Object, String, JSON,
+    localStorage: { getItem() { return null; }, setItem() {} },
+    _modelOptionText: (m) => String(m?.label || m?.value || ''),
+    _benchmarkOptionText: (m) => String(m?.label || m?.value || ''),
+    _preferredModelEffort: () => '',
+    document: {
+        getElementById: (id) => elements.get(id) || null,
+        createElement: (tag) => ({
+            tagName: tag.toUpperCase(),
+            value: '',
+            textContent: '',
+            dataset: {},
+            _children: [],
+            appendChild(c) { this._children.push(c); },
+        }),
+    },
+};
+vm.createContext(ctx);
+vm.runInContext(require('fs').readFileSync(0, 'utf8'), ctx);
+
+const buckets = ctx._buildCascadeBuckets([
+    { group: 'Anthropic — Auto', models: [{ value: 'sonnet', label: 'Sonnet' }] },
+]);
+const unlisted = 'claude-retired-custom-9';
+const fallbackBucket = {
+    id: 'fallback:saved',
+    label: 'Saved selection',
+    isShowcase: false,
+    order: 99,
+    rawEntries: [],
+    models: [{
+        kind: 'single',
+        value: unlisted,
+        logicalKey: ctx._logicalModelKey(unlisted),
+        subgroup: '',
+        model: { value: unlisted, label: `${unlisted} (not in discovered list)` },
+    }],
+};
+
+ctx._syncCascadeSlot('cc-model-inline', {
+    buckets,
+    selectedValue: unlisted,
+    fallbackBucket,
+    explicitSelection: true,
+});
+const unlistedResult = {
+    harness: elements.get('cc-harness-inline').value,
+    model: elements.get('cc-model-inline').value,
+    label: elements.get('cc-model-inline').options[0].textContent,
+};
+
+ctx._syncCascadeSlot('cc-model-inline', {
+    buckets,
+    selectedValue: 'sonnet',
+    fallbackBucket: null,
+    explicitSelection: true,
+});
+const listedResult = {
+    harness: elements.get('cc-harness-inline').value,
+    model: elements.get('cc-model-inline').value,
+};
+process.stdout.write(JSON.stringify({ unlistedResult, listedResult }));
+"""
+    res = subprocess.run([node, "-e", script], input=cascade_js, capture_output=True, text=True, encoding="utf-8", timeout=15, check=True)
+    out = json.loads(res.stdout)
+    assert out["unlistedResult"]["harness"] == "fallback:saved"
+    assert out["unlistedResult"]["model"] == "claude-retired-custom-9"
+    assert out["unlistedResult"]["label"] == "claude-retired-custom-9 (not in discovered list)"
+    assert "(currently unavailable)" not in out["unlistedResult"]["label"]
+    assert out["listedResult"]["harness"] == "claude"
+    assert out["listedResult"]["model"] == "sonnet"
 
 
 def test_historical_harness_label_prefers_message_model_over_current_mode():
@@ -350,7 +570,11 @@ def test_historical_harness_label_prefers_message_model_over_current_mode():
 
 
 def test_antigravity_only_accepts_provider_confirmed_model_identity():
-    source = (REPO / "server.py").read_text(encoding="utf-8")
+    # The Claude generation lives in its own module; read every generation source.
+    source = (REPO / "server.py").read_text(encoding="utf-8") + "".join(
+        path.read_text(encoding="utf-8")
+        for path in sorted((REPO / "exo" / "generation").glob("*.py"))
+    )
 
     assert 'evt.get("model_confirmed", True)' in source
     assert '"stage": "model_confirmation"' in source
@@ -807,6 +1031,8 @@ def test_resume_rejected_recognizes_stream_limits_and_rollout_errors():
     assert resume_rejected('no rollout found for thread id 01a0df8c-4247-7662-99b3-0d9c3c8b3216')
     assert resume_rejected('Codex app-server stdout line exceeded buffer limit: ValueError: Separator is not found, and chunk exceed the limit')
     assert resume_rejected('session not found')
+    assert resume_rejected('trajectory not found')
+    assert resume_rejected('conversation not found')
     assert not resume_rejected('rate limit exceeded')
     assert not resume_rejected('invalid tool arguments')
 
@@ -859,3 +1085,331 @@ def test_codex_thread_request_sets_exclude_turns_on_resume_and_fork():
     assert method == 'thread/fork'
     assert params['excludeTurns'] is True
     assert params['threadId'] == 'sess-123'
+
+
+def test_interrupted_foreign_turn_reports_the_harness_handoff_not_a_failure():
+    """A usage-limited turn on another harness is a boundary, not a parse bug.
+
+    The row's lifecycle used to win the ordering, so an interrupted Antigravity
+    turn that followed Claude Code was stored as ``assistant_failed``. Nothing
+    could have resumed it: the harness changed.
+    """
+    from exo.context.provider_contract import add_continuity_notice, select_resume_session
+
+    branch = [
+        {"id": 1, "role": "user", "content": "start"},
+        _assistant(2, "claude", "claude-session", "claude-opus-5-5"),
+        {"id": 3, "role": "user", "content": "keep going"},
+        {
+            "id": 4,
+            "role": "assistant",
+            "content": "partial\n\n[Turn interrupted: usage limit]",
+            "cc_session_id": "agy-session",
+            "cc_session_mode": "gemini",
+            "cc_model_used": "gemini:claude-sonnet-5-5-high",
+            "turn_lifecycle_state": "partial_failed",
+        },
+    ]
+
+    decision = select_resume_session(branch, "claude")
+
+    assert decision.session_id is None
+    assert decision.reason == "provider_boundary"
+    assert decision.message_id == 4
+    notice = add_continuity_notice(
+        "current task", decision, branch, "claude", target_model="claude-opus-5-5"
+    )
+    assert '<loom_handoff kind="harness">' in notice
+    assert "Antigravity" in notice and "Claude Code" in notice
+
+
+def test_session_mode_for_a_selector_matches_the_stored_launch_vocabulary():
+    from exo.runtime.model_routing import session_mode_for_cc_model
+
+    assert session_mode_for_cc_model("claude-opus-5-5") == "claude"
+    assert session_mode_for_cc_model("sonnet") == "claude"
+    assert session_mode_for_cc_model("gemini:gemini-3.7-flash-high") == "gemini"
+    assert session_mode_for_cc_model("gpt-6-astra") == "codex"
+    assert session_mode_for_cc_model("goose:openrouter:z-ai/glm-5.3-flash") == "goose"
+    assert session_mode_for_cc_model("openrouter:anthropic/claude-sonnet-5.5") == "openrouter-claude"
+    assert session_mode_for_cc_model("dream:claude-opus-5-5") == "dream-claude"
+    # Umans and local llama launch through the Claude Code harness, so they keep
+    # its session namespace exactly as the turn does.
+    assert session_mode_for_cc_model("umans-coder") == "claude"
+
+
+def test_continuity_preview_reports_fresh_resume_and_handoff():
+    from exo.context.continuity_preview import preview_continuity
+
+    fresh = preview_continuity([], "sonnet")
+    assert fresh["kind"] == "fresh"
+    assert fresh["reason"] == "no_assistant_session"
+    # Every harness starts fresh the same way: the pill stays quiet for all of
+    # them, not just the Claude Code route.
+    for selector in ("gpt-6-astra", "gemini:gemini-3.7-flash-high",
+                     "goose:openrouter:z-ai/glm-5.3-flash"):
+        assert preview_continuity([], selector)["kind"] == "fresh"
+
+    branch = [
+        {"id": 1, "role": "user", "content": "start"},
+        _assistant(2, "claude", "claude-session", "claude-opus-5-5"),
+    ]
+    resumed = preview_continuity(branch, "claude-opus-5-5")
+    assert resumed["kind"] == "resume"
+    assert resumed["reason"] == "resume"
+
+    handoff = preview_continuity(branch, "gemini:claude-sonnet-5-5-high")
+    assert handoff["kind"] == "rebuild"
+    assert handoff["reason"] == "provider_boundary"
+    assert handoff["source_harness"] == "Claude Code"
+    assert handoff["target_harness"] == "Antigravity"
+
+
+@pytest.mark.usefixtures("shipped_model_registry")
+def test_continuity_preview_compares_goose_labels_like_the_turn_does():
+    from exo.context.continuity_preview import preview_continuity
+
+    branch = [
+        {"id": 1, "role": "user", "content": "start"},
+        _assistant(2, "goose", "goose-session", "goose:openrouter:z-ai/glm-5.3-flash"),
+    ]
+
+    same = preview_continuity(branch, "goose:openrouter:z-ai/glm-5.3-flash")
+    assert same["kind"] == "resume"
+
+    # Same backend and a non-shrinking window: Goose retargets the loaded session
+    # with an ACP config option, so the composer must not promise a rebuild the
+    # turn will not perform.
+    upshifting = [
+        {"id": 1, "role": "user", "content": "start"},
+        _assistant(2, "goose", "goose-session", "goose:openrouter:z-ai/glm-5.2"),
+    ]
+    grew = preview_continuity(upshifting, "goose:openrouter:z-ai/glm-5.3-flash")
+    assert grew["kind"] == "resume"
+    assert grew["reason"] == "model_switch"
+
+    # A smaller window cannot be proven to fit a native transcript, so the switch
+    # takes the preparation path instead.
+    shrank = preview_continuity(branch, "goose:openrouter:z-ai/glm-5.2")
+    assert shrank["kind"] == "rebuild"
+    assert shrank["reason"] == "model_boundary"
+
+    # A backend change cannot be retargeted in place: it still rebuilds.
+    cross_backend = preview_continuity(branch, "goose:llama:Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf")
+    assert cross_backend["kind"] == "rebuild"
+    assert cross_backend["reason"] == "model_boundary"
+
+
+def test_continuity_preview_judges_the_settled_turn_not_the_streaming_draft():
+    from exo.context.continuity_preview import preview_continuity
+
+    model = "goose:openrouter:z-ai/glm-5.3-flash"
+    settled = {
+        "id": 2, "role": "assistant", "content": "Done.", "turn_lifecycle_state": "completed",
+        "cc_session_id": "goose-session", "cc_session_mode": "goose", "cc_model_used": model,
+        "model_attestation": {"requested_model": model},
+    }
+    question = {"id": 3, "role": "user", "content": "next"}
+    # The row a running Goose turn writes before its first output: no lifecycle yet.
+    streaming_draft = {"id": 4, "role": "assistant", "content": "", "turn_lifecycle_state": None}
+    # A turn that finished without producing anything still refuses to resume.
+    finished_empty = {"id": 4, "role": "assistant", "content": "", "turn_lifecycle_state": "completed"}
+
+    during_stream = preview_continuity([settled, question, streaming_draft], model)
+    assert during_stream["kind"] == "resume"
+    assert during_stream["boundary_message_id"] == 2
+
+    empty = preview_continuity([settled, question, finished_empty], model)
+    assert empty["kind"] == "rebuild"
+    assert empty["reason"] == "assistant_empty"
+
+
+def test_continuity_preview_skips_a_live_draft_that_already_streamed_text():
+    from exo.context.continuity_preview import preview_continuity
+
+    model = "goose:openrouter:z-ai/glm-5.3-flash"
+    settled = {
+        "id": 2, "role": "assistant", "content": "Done.", "turn_lifecycle_state": "completed",
+        "cc_session_id": "goose-session", "cc_session_mode": "goose", "cc_model_used": model,
+        "model_attestation": {"requested_model": model},
+    }
+    question = {"id": 3, "role": "user", "content": "next"}
+    # Text is streaming, but the provider has not reported its session yet.
+    streaming = {"id": 4, "role": "assistant", "content": "Partial answer", "turn_lifecycle_state": None}
+
+    during = preview_continuity([settled, question, streaming], model, in_flight_ids={4})
+    assert during["kind"] == "resume"
+    assert during["boundary_message_id"] == 2
+
+    # Without the registry, the same row is an unfinished turn with no session.
+    unknown = preview_continuity([settled, question, streaming], model)
+    assert unknown["kind"] == "rebuild"
+    assert unknown["reason"] == "assistant_without_session"
+
+
+def test_agy_continuity_notice_only_reassures_when_turn_boundary_verified_clean():
+    from exo.context.provider_contract import add_continuity_notice, select_resume_session
+
+    clean_meta = json.dumps({
+        "turn_boundary": {
+            "version": 1,
+            "harness": "gemini",
+            "verified": True,
+            "killed_tasks": [],
+            "interrupted_background_work": False,
+        },
+    })
+    clean_branch = [
+        {
+            **_assistant(1, "gemini", "agy-1", "gemini-3.8-flash-high"),
+            "generation_metadata": clean_meta,
+        },
+        {"id": 2, "role": "user", "content": "follow up"},
+    ]
+    clean_decision = select_resume_session(clean_branch, "gemini")
+    clean_prompt = add_continuity_notice("follow up", clean_decision, clean_branch, "gemini")
+    assert "no background tasks or child processes remained active at teardown" in clean_prompt
+    assert "no prior tasks need checking or restarting" in clean_prompt
+    assert "ignore" not in clean_prompt.lower()
+
+    # Non-AGY harnesses must not receive the AGY server-restart notice explanation.
+    codex_branch = [
+        {
+            **_assistant(1, "codex", "codex-1", "gpt-5.6-sol"),
+            "generation_metadata": clean_meta,
+        },
+        {"id": 2, "role": "user", "content": "follow up"},
+    ]
+    codex_prompt = add_continuity_notice(
+        "follow up", select_resume_session(codex_branch, "codex"), codex_branch, "codex"
+    )
+    assert "server-restart or stopped-tasks notice" not in codex_prompt
+
+    # Unverified or missing metadata must stay neutral and make no false claim.
+    unverified_branch = [
+        {
+            **_assistant(1, "gemini", "agy-unv", "gemini-3.8-flash-high"),
+            "generation_metadata": json.dumps({
+                "turn_boundary": {
+                    "version": 1,
+                    "harness": "gemini",
+                    "verified": False,
+                    "killed_tasks": [],
+                    "interrupted_background_work": False,
+                },
+            }),
+        },
+        {"id": 2, "role": "user", "content": "follow up"},
+    ]
+    unverified_prompt = add_continuity_notice(
+        "follow up", select_resume_session(unverified_branch, "gemini"), unverified_branch, "gemini"
+    )
+    assert "no prior tasks need checking" not in unverified_prompt
+
+    # Killed background work at the boundary must be disclosed honestly on resume.
+    killed_branch = [
+        {
+            **_assistant(1, "gemini", "agy-killed", "gemini-3.8-flash-high"),
+            "generation_metadata": json.dumps({
+                "turn_boundary": {
+                    "version": 1,
+                    "harness": "gemini",
+                    "verified": True,
+                    "killed_tasks": [
+                        {"kind": "background_task", "id": "task-9", "command": "python dev_server.py"},
+                    ],
+                    "interrupted_background_work": True,
+                },
+            }),
+        },
+        {"id": 2, "role": "user", "content": "follow up"},
+    ]
+    killed_prompt = add_continuity_notice(
+        "follow up", select_resume_session(killed_branch, "gemini"), killed_branch, "gemini"
+    )
+    assert "no prior tasks need checking" not in killed_prompt
+    assert "terminated background work" in killed_prompt
+    assert "task-9 (python dev_server.py)" in killed_prompt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("interrupted", [False, True], ids=["clean-boundary", "killed-background"])
+async def test_agy_turn_boundary_persists_generation_metadata_and_warns_user(
+    monkeypatch, tmp_database, tmp_path, interrupted
+):
+    from unittest.mock import AsyncMock
+    from exo.core import database as db
+    from exo.context.provider_contract import add_continuity_notice, select_resume_session
+    import server
+
+    conv = await db.create_conversation("AGY turn boundary persistence", mode="gemini", project_dir=str(tmp_path))
+    await db.update_conversation_fields(conv["id"], cc_model="gemini-3.8-flash-high", parallel_agents_enabled=1)
+    user_1 = await db.add_message(conv["id"], "user", "run work")
+
+    boundary = {
+        "version": 1,
+        "harness": "gemini",
+        "verified": True,
+        "killed_tasks": (
+            [{"kind": "process", "pid": 4242, "name": "python.exe", "command": "python server.py"}]
+            if interrupted else []
+        ),
+        "interrupted_background_work": interrupted,
+    }
+    captured_prompts = []
+    ws_events = []
+
+    class _FakeProc:
+        pid = 999_990
+        returncode = 0
+        _loom_turn_boundary = boundary
+
+        async def wait(self):
+            return 0
+
+    async def fake_run_gemini(prompt, *args, **kwargs):
+        captured_prompts.append(prompt)
+
+        async def events():
+            yield {"type": "session_info", "session_id": "agy-s1", "model": "gemini-3.8-flash-high", "model_confirmed": True}
+            yield {"type": "text_delta", "text": "Finished step."}
+            yield {"type": "result", "is_error": False, "result_text": "Finished step.", "session_id": "agy-s1", "terminal_confirmed": True}
+
+        return _FakeProc(), events()
+
+    async def fake_ws_send(_cid, payload):
+        ws_events.append(payload)
+
+    monkeypatch.setattr(server.gemini_client, "run_gemini", fake_run_gemini)
+    monkeypatch.setattr(server, "_ws_send", fake_ws_send)
+    monkeypatch.setattr(server, "_ws_broadcast_all", AsyncMock())
+
+    await server._handle_claude_generation(
+        None,
+        conv["id"],
+        await db.get_conversation(conv["id"]),
+        {"action": "generate", "parent_id": user_1["id"]},
+    )
+
+    leaf = await db.get_active_leaf(conv["id"])
+    assert leaf["content"] == "Finished step."
+    meta = json.loads(leaf["generation_metadata"])
+    assert meta["turn_boundary"] == boundary
+
+    warnings = [evt for evt in ws_events if evt.get("type") == "warning" and "background work" in (evt.get("text") or "")]
+    if interrupted:
+        assert len(warnings) == 1
+        assert "python server.py" in warnings[0]["text"]
+    else:
+        assert warnings == []
+
+    # Turn 2 continuity resolution reads persisted generation_metadata from DB branch.
+    user_2 = await db.add_message(conv["id"], "user", "next turn", parent_id=leaf["id"])
+    branch = await db.get_branch_to_root(user_2["id"])
+    decision = select_resume_session(branch, "gemini")
+    prompt_2 = add_continuity_notice("next turn", decision, branch, "gemini")
+    if interrupted:
+        assert "terminated background work" in prompt_2
+        assert "python server.py" in prompt_2
+    else:
+        assert "no background tasks or child processes remained active at teardown" in prompt_2

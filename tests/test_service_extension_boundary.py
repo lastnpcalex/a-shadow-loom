@@ -65,7 +65,20 @@ def test_comfyui_template_is_a_valid_portable_manifest(tmp_path):
     assert 8188 in manifest.ports
 
 
-def test_public_checkout_omits_private_domain_engine_package():
-    assert not (ROOT / "extensions" / "nrol-ao").exists()
-    assert TEMPLATE.is_file()
-    assert (ROOT / "exo" / "extensions" / "managed_extensions.py").is_file()
+def test_standalone_nrol_deliverable_keeps_its_tests_and_scan_helper():
+    import pytest
+    if not (ROOT / "extensions" / "nrol-ao").is_dir():
+        pytest.skip("extensions/nrol-ao package is excluded from public checkout")
+    paths = [f"extensions/nrol-ao/{name}" for name in (
+        "bin/nrol_scan_tick.py", "tests/conftest.py", "tests/test_commit_gate.py",
+        "tests/test_nrol_ao_engine_agent.py", "tests/test_nrol_ao_engine_agent_advocate.py",
+        "tests/test_nrol_ao_engine_agent_deliberation.py", "tests/test_nrol_ao_mcp.py",
+        "tests/test_synthetic_replay.py",
+    )]
+    for path in paths:
+        assert (ROOT / path).is_file(), path
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--stdin"], cwd=ROOT,
+        input="\n".join(paths) + "\n", text=True, capture_output=True,
+    )
+    assert ignored.returncode == 1 and not ignored.stdout, ignored.stdout or ignored.stderr

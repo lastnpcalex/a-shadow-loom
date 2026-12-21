@@ -6,12 +6,12 @@ does not authorize Admin. The exoloom gateway continues targeting Main only;
 its existing `/admin` and `/api/admin` path blocks also cover Admin auth APIs.
 No portal bridge or connector is enabled by this change.
 
-## Enable once on the host
+## Enable once on this host
 
 1. Reload **Admin only** using its existing human-operated restart control.
    The running process does not hot-load Python middleware. Agents must not
    perform this lifecycle operation from inside Loom.
-2. On the host, open `https://localhost:3002/login` (use your actual Admin port
+2. On this host, open `https://localhost:3002/login` (use your actual Admin port
    if customized). Choose a unique password of at least 12 characters.
 3. Scan the displayed QR in Authy, or enter the displayed setup key manually.
    Submit a current six-digit code to verify enrollment.
@@ -29,7 +29,7 @@ overrides do not disable this independent Admin gate.
 ## Remote use and travel test
 
 Enable Tailscale on the laptop or phone and open
-`https://<the host's Tailscale IP or MagicDNS name>:3002/` directly. Sign in with
+`https://<host Tailscale IP or MagicDNS name>:3002/` directly. Sign in with
 the Admin password and an Authy code. Retain the current HTTPS certificate
 trust setup on each device; do not bypass certificate warnings with credentials.
 

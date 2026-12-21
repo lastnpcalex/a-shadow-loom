@@ -65,6 +65,15 @@ def test_mcp_spawn_transports_effort(monkeypatch, tmp_path):
 
 
 async def test_spawn_route_retains_effort_and_rejects_unsupported_harness(tmp_path, monkeypatch):
+    # Effort admission is independent of this machine's discovered model cache.
+    # Offer both requested models so the negative case reaches effort validation.
+    catalog = AsyncMock(return_value=[
+        {"group": "Anthropic", "models": [{"value": "claude-sonnet-5-5"}]},
+        {"group": "ChatGPT Codex", "models": [{"value": "codex-gpt-6.1-sol"}]},
+    ])
+    monkeypatch.setattr(server, "_canonical_picker_catalog", catalog)
+    monkeypatch.setattr(server, "_subagent_model_preferences",
+                        lambda: {"disabled_harnesses": [], "disabled_models": [], "disfavored_harnesses": []})
     conv = await db.create_conversation("Route effort", mode="claude", project_dir=str(tmp_path))
     supervisor = AgentSupervisor(server._launch_agent_run, target_resolver=server._resolve_agent_target)
     monkeypatch.setattr(server, "_agent_supervisor", supervisor)
@@ -72,10 +81,14 @@ async def test_spawn_route_retains_effort_and_rejects_unsupported_harness(tmp_pa
                "access": {"read": ["."], "write": [], "sensitive": False}}
     response = await server.api_spawn_agent_run(conv["id"], payload)
     assert response["requested_effort"] == "medium"
+    assert response["requested_harness"] == "claude"
+    assert response["requested_model"] == payload["model"]
     with pytest.raises(server.HTTPException) as rejected:
         await server.api_spawn_agent_run(conv["id"], {**payload, "harness": "codex", "model": "gpt-6.1-sol"})
     assert rejected.value.status_code == 400
+    assert "effort" in rejected.value.detail
     assert len(await db.list_agent_runs(conv["id"])) == 1
+    assert catalog.await_count == 2
 
 
 async def test_existing_database_gains_optional_effort_without_changing_old_runs():

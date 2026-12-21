@@ -5,11 +5,15 @@ import base64
 import os
 import socket
 import struct
+from unittest.mock import AsyncMock
 
 import pytest
 import uvicorn
+from starlette.websockets import WebSocketState
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosedError
+
+from exo.web.ws_chat import WsChatDeps, run_ws_chat
 
 
 @pytest.fixture
@@ -108,3 +112,76 @@ async def test_oversized_message_is_rejected(transport):
         with pytest.raises(ConnectionClosedError) as closed:
             await client.recv()
         assert closed.value.rcvd.code == 1009
+
+
+class _PeerGoneSocket:
+    """A socket the peer closed between accept() and the first receive."""
+
+    def __init__(self):
+        self.client_state = WebSocketState.DISCONNECTED
+        self.application_state = WebSocketState.DISCONNECTED
+
+    async def send_json(self, payload):
+        return None
+
+    async def receive_text(self):
+        raise RuntimeError('WebSocket is not connected. Need to call "accept" first.')
+
+
+class _PeerGoneDB:
+    async def list_queued_generations(self, conv_id):
+        return []
+
+    async def get_permission_notices(self):
+        return []
+
+
+class _Sequencer:
+    def next(self, run_id, conv_id):
+        return 1
+
+
+class _Router:
+    def __init__(self):
+        self.unregistered = []
+
+    def register(self, websocket, conv_id):
+        return None
+
+    def unregister(self, websocket):
+        self.unregistered.append(websocket)
+
+    def recipients(self, envelope, clients):
+        return clients
+
+
+async def test_socket_closed_before_receive_is_a_clean_disconnect():
+    socket = _PeerGoneSocket()
+    router = _Router()
+    deps = WsChatDeps(
+        db=_PeerGoneDB(),
+        active_generations={},
+        active_websockets={7: {socket}},
+        event_router=router,
+        event_sequencer=_Sequencer(),
+        pending_hook_permissions={},
+        answer_pending_permission=AsyncMock(),
+        child_permission_response_authorized=AsyncMock(return_value=False),
+        find_client_websocket=lambda *args: None,
+        launch_generation_task=AsyncMock(),
+        permission_socket_can_recover=AsyncMock(return_value=False),
+        probe_followed_generation=AsyncMock(),
+        send_active_gen_state=AsyncMock(return_value=False),
+        send_pending_permissions_to_socket=AsyncMock(),
+        stop_active_generations=AsyncMock(),
+        truthy_setting=lambda value: bool(value),
+        websocket_can_subscribe_run=AsyncMock(return_value=False),
+        ws_reply=AsyncMock(),
+    )
+
+    # This used to escape as an ASGI traceback because the error reply itself
+    # raised on the closed transport.
+    await run_ws_chat(socket, 7, None, deps=deps)
+
+    assert 7 not in deps.active_websockets
+    assert router.unregistered == [socket]

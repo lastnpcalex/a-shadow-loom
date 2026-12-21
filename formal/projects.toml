@@ -22,3 +22,7 @@ oracles = [{entry = "search_fixtures", outputs = [{path = "cases.json"}]}]
 [project.portable_context]
 build = "lean"
 oracles = [{entry = "Model.lean", outputs = [{path = "cases.json"}]}]
+
+[project.media_jobs]
+build = "lean"
+oracles = [{entry = "Model.lean", outputs = [{path = "cases.json"}]}]

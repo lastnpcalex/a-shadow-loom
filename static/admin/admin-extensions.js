@@ -1,23 +1,47 @@
 let extensionsLoading = false;
+let extensionsReloadQueued = false;
+
+function setExtensionStatus(message, isError = false) {
+    const status = document.getElementById('extensions-status');
+    if (!status) return;
+    status.textContent = message;
+    status.classList.toggle('permission-warning', !!isError);
+}
 
 async function loadExtensions() {
     const list = document.getElementById('extensions-list');
-    const status = document.getElementById('extensions-status');
-    if (!list || extensionsLoading) return;
+    if (!list) return;
+    if (extensionsLoading) {
+        extensionsReloadQueued = true;
+        return;
+    }
     extensionsLoading = true;
-    status.textContent = 'Reading external extension registry…';
+    extensionsReloadQueued = false;
+    setExtensionStatus('Reading external extension registry…', false);
     try {
         const response = await fetch('/api/extensions', { cache: 'no-store' });
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
         const rows = data.extensions || [];
+        const examples = data.examples || [];
         list.innerHTML = rows.map(extensionCard).join('');
-        status.textContent = rows.length ? `${rows.length} registered extension${rows.length === 1 ? '' : 's'}` : 'No extensions registered.';
+        const examplesCard = document.getElementById('bundled-examples-card');
+        const examplesList = document.getElementById('example-extensions-list');
+        if (examplesCard && examplesList) {
+            examplesCard.hidden = examples.length === 0;
+            examplesList.innerHTML = examples.map(exampleExtensionCard).join('');
+        }
+        setExtensionStatus(rows.length ? `${rows.length} registered extension${rows.length === 1 ? '' : 's'}` : 'No extensions registered.', false);
         bindExtensionActions();
+        bindExampleToggles();
     } catch (error) {
-        status.textContent = `Extension registry unavailable: ${error.message || error}`;
+        setExtensionStatus(`Extension registry unavailable: ${error.message || error}`, true);
     } finally {
         extensionsLoading = false;
+        if (extensionsReloadQueued) {
+            extensionsReloadQueued = false;
+            await loadExtensions();
+        }
     }
 }
 
@@ -72,6 +96,9 @@ function extensionCard(item) {
     const portWarning = portVerification && !portVerification.ok
         ? `<div class="permission-warning">Port conflict: ${esc(portConflicts || 'Registry could not be fully checked')}</div>`
         : '';
+    const disabled = item.enabled === false;
+    const toggleAction = disabled ? 'enable' : 'disable';
+    const toggleLabel = disabled ? 'Enable' : 'Disable';
     const dashHref = dash ? extensionDashboardHref(dash.url) : '';
     const dashboardBlock = dash ? `
         <div class="extension-dashboard">
@@ -87,8 +114,8 @@ function extensionCard(item) {
                 ` : ''}
             </div>
         </div>` : '';
-    return `<article class="extension-card" data-extension-id="${esc(item.id)}">
-        <div class="card-head"><h3><span class="dot ${healthLabel === 'healthy' || healthLabel === 'running' ? 'on' : ''}"></span>${esc(item.name)}</h3><span class="port-tag">${esc(item.kind)}</span></div>
+    return `<article class="extension-card${disabled ? ' extension-disabled' : ''}" data-extension-id="${esc(item.id)}">
+        <div class="card-head"><h3><span class="dot ${healthLabel === 'healthy' || healthLabel === 'running' ? 'on' : ''}"></span>${esc(item.name)}</h3><div class="extension-tags">${disabled ? '<span class="port-tag disabled-tag">disabled</span>' : ''}<span class="port-tag">${esc(item.kind)}</span></div></div>
         <div class="extension-meta"><b>${esc(item.id)}</b> · ${esc(healthLabel)}${item.pid ? ` · PID ${esc(item.pid)}` : ''}</div>
         <div class="extension-path" title="${esc(item.workspace_root)}">${esc(item.workspace_root)}</div>
         <div class="extension-path" title="${esc(item.manifest_path)}">Manifest: ${esc(item.manifest_path)}</div>
@@ -113,12 +140,69 @@ function extensionCard(item) {
         <div class="action-row">
             ${sessionMcp ? '' : `<button class="btn btn-green" data-extension-action="start" ${active ? 'disabled' : ''}>Start</button>
             <button class="btn btn-warn" data-extension-action="stop" ${active ? '' : 'disabled'}>Stop</button>`}
+            <button class="btn btn-ghost" data-extension-action="${toggleAction}">${toggleLabel}</button>
             ${needsReview ? `<button class="btn btn-cyan" data-extension-action="review-registration" data-manifest-path="${esc(item.manifest_path)}">Review registration</button>` : ''}
             ${item.can_update ? `<button class="btn btn-ghost" data-extension-action="update" ${anyActive ? 'disabled' : ''}>Update</button>` : ''}
             <span class="action-spacer"></span>
             <button class="btn btn-ghost" data-extension-action="unregister" ${anyActive ? 'disabled' : ''}>Unregister</button>
         </div>
     </article>`;
+}
+
+function exampleExtensionCard(item) {
+    const health = item.health || {};
+    const state = health.state || (item.disabled ? 'disabled' : (item.enabled ? 'enabled' : 'off'));
+    const on = !!item.enabled;
+    const ready = state === 'healthy' || state === 'running' || !!item.running;
+    const dashHref = item.dashboard_url && item.running ? extensionDashboardHref(item.dashboard_url) : '';
+    const ports = Array.isArray(item.ports) && item.ports.length ? ` · port ${item.ports.join(', ')}` : '';
+    return `<article class="extension-card example-extension-card${on ? '' : ' extension-disabled'}" data-example-id="${esc(item.id)}">
+        <div class="card-head">
+            <h3><span class="dot ${ready ? 'on' : ''}"></span>${esc(item.name)}</h3>
+            <div class="extension-tags">
+                <span class="port-tag example-tag">example</span>
+                <span class="port-tag">${esc(item.kind || 'service')}</span>
+            </div>
+        </div>
+        <div class="extension-meta"><b>${esc(item.id)}</b>${item.version ? ` · v${esc(item.version)}` : ''} · ${esc(state)}${ports}</div>
+        ${item.description ? `<p class="extension-description">${esc(item.description)}</p>` : ''}
+        ${item.custom_override ? '<div class="extension-meta">Using registered custom path override.</div>' : ''}
+        <div class="action-row example-extension-actions">
+            <label class="ext-toggle">
+                <input type="checkbox" data-example-toggle="${esc(item.id)}" ${on ? 'checked' : ''} aria-label="Toggle ${esc(item.name)}">
+                <span class="ext-toggle-track" aria-hidden="true"></span>
+                <span class="ext-toggle-label">${on ? 'On' : 'Off'}</span>
+            </label>
+            ${dashHref ? `<a class="btn btn-cyan" data-extension-dashboard-link href="${esc(dashHref)}" target="_blank" rel="noopener">${esc(item.dashboard_label || 'Open Dashboard')} ↗</a>` : ''}
+        </div>
+    </article>`;
+}
+
+function bindExampleToggles() {
+    document.querySelectorAll('[data-example-toggle]').forEach(input => {
+        const id = input.dataset?.exampleToggle;
+        if (!id) return;
+        input.addEventListener('change', async () => {
+            const action = input.checked ? 'enable' : 'disable';
+            input.disabled = true;
+            try {
+                const response = await fetch(`/api/extensions/${encodeURIComponent(id)}/${action}`, {
+                    method: 'POST',
+                });
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+                if (data.result?.start_error) {
+                    showToast(`${id}: enabled, but failed to start — ${data.result.start_error}`);
+                } else {
+                    showToast(`${id}: ${action}d`);
+                }
+            } catch (error) {
+                input.checked = !input.checked;
+                showToast(`${id}: ${action} failed — ${error.message || error}`);
+            }
+            await loadExtensions();
+        });
+    });
 }
 
 function bindExtensionActions() {
@@ -166,19 +250,40 @@ function bindExtensionActions() {
 
 async function registerExtension() {
     const input = document.getElementById('extension-manifest-path');
-    const path = input?.value.trim();
-    if (!path) return;
+    const button = document.getElementById('btn-extension-register');
+    let path = input?.value.trim() || '';
+    if (path.length >= 2 && path[0] === path[path.length - 1] && (path[0] === '"' || path[0] === "'")) {
+        path = path.slice(1, -1).trim();
+    }
+    if (!path) {
+        setExtensionStatus('Enter an exo-extension.json path to register.', true);
+        input?.focus();
+        return;
+    }
+    if (button) button.disabled = true;
+    setExtensionStatus('Registering extension…', false);
     try {
         const response = await fetch('/api/extensions/register', {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ manifest_path: path }),
         });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+        const raw = await response.text();
+        let data = null;
+        try {
+            data = raw ? JSON.parse(raw) : null;
+        } catch {
+            data = null;
+        }
+        if (!response.ok) throw new Error(data?.error || raw || `HTTP ${response.status}`);
+        if (!data?.extension?.id) throw new Error('Invalid registration response from server');
         input.value = '';
         showToast(`registered ${data.extension.id}`);
         await loadExtensions();
     } catch (error) {
-        showToast(`registration failed — ${error.message || error}`);
+        const msg = `registration failed — ${error.message || error}`;
+        setExtensionStatus(msg, true);
+        showToast(msg);
+    } finally {
+        if (button) button.disabled = false;
     }
 }

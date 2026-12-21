@@ -13,7 +13,7 @@ def test_dream_claude_selector_is_distinct_from_dream_space():
     assert server._dream_claude_model_id(value) == server.config.dream_model
     assert server._operator_block_reason(value) is not None
 
-    groups = {g["group"]: g["models"] for g in server.CC_MODELS}
+    groups = {g["group"]: g["models"] for g in server._model_catalog.groups}
     assert "Dream via Claude Code" in groups
     assert any(m["value"] == value for m in groups["Dream via Claude Code"])
 
@@ -275,7 +275,11 @@ def test_settings_max_tokens_allows_dream_context_scale():
 def test_weave_generation_uses_separate_output_token_setting():
     config_source = Path('exo/core/config.py').read_text(encoding="utf-8")
     app_source = read_frontend_source(Path('static/app.js'))
-    server_source = Path("server.py").read_text(encoding="utf-8")
+    # The Weave turn lives in its own module now; read the generation sources.
+    server_source = "".join(
+        path.read_text(encoding="utf-8")
+        for path in [Path("server.py"), *sorted(Path("exo/generation").glob("*.py"))]
+    )
 
     assert "weave_max_tokens" in config_source
     assert "cfg-weave-max-tokens" in app_source

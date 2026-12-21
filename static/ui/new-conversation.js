@@ -118,6 +118,9 @@ async function createConversation() {
     });
 
     State.conversations.unshift(conv);
+    // A reload after the dialog closes must reopen the conversation just created,
+    // even while its tree/model requests are still loading.
+    updateLoomRoute(conv.id, null, 'chat');
     closeModal('modal-new-conv');
     document.getElementById('new-conv-title').value = '';
     document.getElementById('custom-scene').value = '';
@@ -179,6 +182,13 @@ async function openNewConvModal() {
     if (parallelToggle) parallelToggle.checked = false;
     document.getElementById('cc-model-group').classList.remove('hidden');
     document.getElementById('cc-effort-group').classList.remove('hidden');
+
+    const ccSel = document.getElementById('cc-model');
+    if (ccSel) {
+        ccSel.dataset.activeHarness = '';
+        delete ccSel.dataset.userHarness;
+        delete ccSel.dataset.userPicked;
+    }
 
     await Promise.all([
         populateCCModelDropdowns('sonnet'),

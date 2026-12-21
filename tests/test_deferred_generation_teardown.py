@@ -3,6 +3,7 @@ import asyncio
 from types import SimpleNamespace
 
 from exo.core import database as db
+from exo.runtime.generation_timing import GenerationTiming
 
 
 async def test_late_provider_exit_clears_tracking_and_lease(monkeypatch, tmp_database):
@@ -24,7 +25,9 @@ async def test_late_provider_exit_clears_tracking_and_lease(monkeypatch, tmp_dat
             return 0
 
     process = Process()
-    task = SimpleNamespace(_coordination_processes=[process])
+    records = []
+    task = SimpleNamespace(_coordination_processes=[process], _generation_timing=GenerationTiming(
+        {"run_id": "gen:late-exit"}, sink=records.append))
     notifications = []
 
     async def idle(conv_id):
@@ -37,9 +40,11 @@ async def test_late_provider_exit_clears_tracking_and_lease(monkeypatch, tmp_dat
     await asyncio.sleep(0)
     assert await db.get_live_generation_lease(conv['id'])
     assert await db.list_active_generations()
+    assert records == [], "A retained lease is not exit acknowledgement"
     exited.set()
     await cleanup
     assert not await db.get_live_generation_lease(conv['id'])
     assert not await db.list_active_generations()
     assert (await db.get_message(draft['id']))['content'] == 'Preserved partial answer'
     assert notifications == [conv['id']]
+    assert [record['stage'] for record in records] == ['provider_exit_acknowledged', 'lease_released']

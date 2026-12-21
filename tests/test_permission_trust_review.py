@@ -27,7 +27,16 @@ from tests.test_live_permission_acceptance import _answer
     'git push origin --delete old', 'echo ready && git reset --hard',
     'powershell.exe -NoProfile -Command "Remove-Item -Recurse generated"',
     'bash -lc "git reset --hard"', 'cmd.exe /c "rmdir /s generated"',
+    'cmd.exe /c del /s old', 'powershell.exe -NoProfile -Command Remove-Item -Recurse generated',
+    'find . -name "*.tmp" -delete', 'find . -type f -exec rm -f {} +',
+    'git ls-files | xargs rm -f', 'git ls-files -z | xargs -0 -P 4 rm',
+    'for %f in (*) do del %f', 'foreach ($f in $files) { Remove-Item $f }',
+    'for f in *.tmp; do rm "$f"; done', 'Get-ChildItem | ForEach-Object { Remove-Item $_ }',
+    'test -f stale.txt; then rm stale.txt',
     'echo ready\nrm -rf generated', 'echo ready\r\nRemove-Item old.txt', 'rm -- --help',
+    'rm -rf sub && echo "unclosed', 'del "unclosed quote',
+    'cmd.exe /c "del \'unclosed', 'cmd.exe /c del "unclosed',
+    'bash -c "rm -rf \'unclosed',
 ])
 def test_known_destructive_operations(command):
     assert destructive_command_reason(command)
@@ -42,6 +51,12 @@ def test_known_destructive_operations(command):
     'robocopy from to /MIR /L', 'rm --help', 'node opaque-program.js',
     'python -c "print(123)"', 'powershell -EncodedCommand Zml4dHVyZQ==',
     'Write-Output "first\nrm -rf generated"',
+    'find "rm -rf" notes.txt', 'find . -type f -exec grep "rm" {} +',
+    'cat list.txt | xargs echo rm', 'cat list.txt | xargs grep "rm -rf"',
+    'for f in *.txt; do echo "$f"; done', 'for x in rm del; do echo $x; done',
+    'powershell.exe -NoProfile -Command Write-Output "rm -rf"', 'cmd.exe /c echo del old',
+    'C:\\Python314\\python.exe -c "import json; print(\'unclosed)',
+    'echo "unclosed quote', 'powershell.exe -Command "Write-Host \\"it\'s',
 ])
 def test_general_warnings_descriptions_dry_runs_and_opaque_code_are_not_evidence(command):
     assert not destructive_command_reason(command)

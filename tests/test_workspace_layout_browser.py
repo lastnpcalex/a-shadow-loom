@@ -22,36 +22,37 @@ async def test_desktop_composer_tracks_panes_and_canvas_can_resize(activity_brow
     await open_conversation(page, conv, assistant)
     await page.evaluate("switchView('chat')")
     await page.wait_for_function("document.getElementById('input-area').parentNode.id === 'workspace-chat-column'")
-    assert (await page.locator('#messages').bounding_box())['width'] > 1000
+    assert (await page.locator('#messages').bounding_box())['width'] >= 840
     assert (await page.locator('#workspace-left').bounding_box())['width'] >= 300
     assert (await page.locator('#workspace-right').bounding_box())['width'] >= 360
     assert await page.locator('#workspace-goals').evaluate('(node) => node.previousElementSibling.id') == 'workspace-tree'
     await assert_aligned(page)
     await page.locator('#workspace-toggle-right').click()
     await assert_aligned(page)
-    await page.locator('#workspace-toggle-canvas').click()
-    await page.locator('#btn-canvas-toggle').click()
-    await page.wait_for_selector('#workspace-canvas-pane-iframe')
-    assert await page.evaluate("""() => {
-        const frame = document.getElementById('workspace-canvas-pane-iframe');
-        return _canvasMessageFrame({origin:location.origin,source:frame.contentWindow},State.currentConvId) === frame;
-    }""")
-    before = (await page.locator('#workspace-canvas-pane').bounding_box())['width']
-    divider = await page.locator('#workspace-canvas-resizer').bounding_box()
+    await page.locator('#btn-agent-manager').click()
+    await page.wait_for_selector('#workspace-agents-pane')
+    assert await page.locator('#agent-manager-panel').is_visible()
+    before = (await page.locator('#workspace-agents-pane').bounding_box())['width']
+    divider = await page.locator('#workspace-agents-resizer').bounding_box()
     await page.mouse.move(divider['x'] + 4, divider['y'] + 100)
     await page.mouse.down()
     await page.mouse.move(divider['x'] - 160, divider['y'] + 100)
     await page.mouse.up()
-    assert (await page.locator('#workspace-canvas-pane').bounding_box())['width'] > before + 100
+    assert (await page.locator('#workspace-agents-pane').bounding_box())['width'] > before + 100
     await assert_aligned(page)
-    await page.locator('#workspace-canvas-resizer').press('ArrowRight')
+    await page.locator('#workspace-agents-resizer').press('ArrowRight')
     await assert_aligned(page)
-    await page.screenshot(path=str(tmp_path / 'desktop-canvas-layout.png'))
-    await page.locator('#workspace-canvas-close').click()
-    assert await page.locator('#workspace-canvas-pane-iframe').get_attribute('src') is None
+    assert await page.evaluate("localStorage.getItem('exo-agents-pane-width')") is not None
+    await page.screenshot(path=str(tmp_path / 'desktop-agents-layout.png'))
+    await page.locator('#agent-manager-close').click()
+    assert await page.locator('#workspace-agents-pane').evaluate('(node) => node.hidden')
     await page.locator('#workspace-tree').click()
+    await page.locator('#workspace-tree-pane').wait_for(state='visible')
+    await assert_aligned(page)
+    await page.locator('#branch-map-full').click()
     await page.wait_for_function("document.getElementById('input-area').parentNode.id !== 'workspace-chat-column'")
     await page.evaluate("switchView('chat')")
+    await page.locator('#branch-map-close').click()
     await assert_aligned(page)
 
 
@@ -92,10 +93,11 @@ async def test_phone_canvas_overlays_without_squeezing_chat(activity_browser):
     await open_conversation(page, conv, assistant)
     await page.evaluate("switchView('chat')")
     width = (await page.locator('#messages').bounding_box())['width']
-    await page.locator('#workspace-toggle-canvas').click()
+    await page.locator('#btn-agent-manager').click()
+    await page.wait_for_selector('#workspace-agents-pane')
     assert (await page.locator('#messages').bounding_box())['width'] == width
-    assert not await page.locator('#workspace-canvas-resizer').is_visible()
-    assert (await page.locator('#workspace-canvas-pane').bounding_box())['width'] <= 390
+    assert not await page.locator('#workspace-agents-resizer').is_visible()
+    assert (await page.locator('#workspace-agents-pane').bounding_box())['width'] <= 390
     await page.keyboard.press('Escape')
-    assert not await page.locator('#workspace-canvas-pane').is_visible()
+    assert not await page.locator('#workspace-agents-pane').is_visible()
     await assert_aligned(page)

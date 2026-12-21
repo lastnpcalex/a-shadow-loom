@@ -342,3 +342,131 @@ async def test_permission_policy_audit_persists_only_sanitized_metadata(tmp_data
     serialized = json.dumps(rows)
     assert "private/workspace" not in serialized
     assert "secret command arguments" not in serialized
+
+
+def test_native_image_generator_and_agy_bookkeeping_policy(tmp_path):
+    # Native image-generator subagent and internal generate_image classify as workspace writes.
+    sub = normalize_permission_request(
+        tool_name="invoke_subagent",
+        tool_input={"TypeName": "image-generator", "Prompt": "moon", "cwd": str(tmp_path)},
+        workspace_root=str(tmp_path),
+    )
+    assert (sub.effect, sub.boundary) == (ActionEffect.WORKSPACE_WRITE, ActionBoundary.WORKSPACE)
+    assert decide(PermissionProfile.BALANCED, sub) is PolicyDecision.AUTO_ALLOW
+    assert decide(PermissionProfile.STRICT, sub) is PolicyDecision.ASK
+
+    # Non-image-generator invoke_subagent remains UNKNOWN.
+    other = normalize_permission_request(
+        tool_name="invoke_subagent",
+        tool_input={"TypeName": "research", "Prompt": "inspect", "cwd": str(tmp_path)},
+        workspace_root=str(tmp_path),
+    )
+    assert other.effect is ActionEffect.UNKNOWN
+
+    # generate_image checks ImagePaths for workspace containment.
+    gen_in = normalize_permission_request(
+        tool_name="generate_image",
+        tool_input={"Prompt": "moon", "ImagePaths": [str(tmp_path / "ref.png")], "cwd": str(tmp_path)},
+        workspace_root=str(tmp_path),
+    )
+    assert (gen_in.effect, gen_in.boundary) == (ActionEffect.WORKSPACE_WRITE, ActionBoundary.WORKSPACE)
+    gen_out = normalize_permission_request(
+        tool_name="generate_image",
+        tool_input={"Prompt": "moon", "ImagePaths": [str(tmp_path.parent / "secret.png")], "cwd": str(tmp_path)},
+        workspace_root=str(tmp_path),
+    )
+    assert gen_out.boundary is ActionBoundary.OUTSIDE_WORKSPACE
+    assert decide(PermissionProfile.BALANCED, gen_out) is PolicyDecision.ASK
+
+    # Verified subagent reply + AGY read/bookkeeping tools classify cleanly.
+    reply = normalize_permission_request(
+        tool_name="AgySubagentReply",
+        tool_input={"Recipient": "root-1", "Message": "ok", "cwd": str(tmp_path)},
+        workspace_root=str(tmp_path),
+    )
+    assert (reply.effect, reply.boundary) == (ActionEffect.READ, ActionBoundary.WORKSPACE)
+    steps = normalize_permission_request(
+        tool_name="update_steps",
+        tool_input={"steps": [{"title": "x", "status": "in_progress"}]},
+        workspace_root=str(tmp_path),
+    )
+    assert (steps.effect, steps.boundary) == (ActionEffect.WORKSPACE_WRITE, ActionBoundary.WORKSPACE)
+    for res_tool in ("list_resources", "read_resource"):
+        res_action = normalize_permission_request(
+            tool_name=res_tool,
+            tool_input={"ServerName": "loom-agent-control"},
+            workspace_root=str(tmp_path),
+        )
+        assert (res_action.effect, res_action.boundary) == (ActionEffect.READ, ActionBoundary.WORKSPACE)
+
+    # describe_image classifies as READ and enforces workspace containment on image_path.
+    desc_in = normalize_permission_request(
+        tool_name="mcp__loom-image-tools__describe_image",
+        tool_input={"image_path": str(tmp_path / "pic.png")},
+        workspace_root=str(tmp_path),
+    )
+    assert (desc_in.effect, desc_in.boundary) == (ActionEffect.READ, ActionBoundary.WORKSPACE)
+    desc_out = normalize_permission_request(
+        tool_name="mcp__loom-image-tools__describe_image",
+        tool_input={"image_path": str(tmp_path.parent / "outside.png")},
+        workspace_root=str(tmp_path),
+    )
+    assert desc_out.boundary is ActionBoundary.OUTSIDE_WORKSPACE
+
+
+async def test_all_loom_mcp_tools_have_explicit_permission_classification_parity(tmp_path):
+    """Prevent new read-only Loom MCP tools from silently falling through to UNKNOWN."""
+    from exo.mcp import mcp_image_tools, mcp_loom_agents
+    from exo.permissions.permission_policy import (
+        LOOM_AGENT_CONTROL_READ_ONLY_TOOLS,
+        LOOM_IMAGE_TOOLS_READ_ONLY_TOOLS,
+    )
+
+    mutating_or_gated_control_tools = {
+        "manage_workspace_extension",
+        "spawn_agent",
+        "generate_image",
+        "attach_to_chat",
+        "link_file",
+        "push_files",
+        "cancel_agent",
+        "resume_agent",
+        "swarm",
+        "mycelium",
+        "post_message",
+        "submit_media_job",
+        "cancel_media_job",
+        "create_media_pin",
+        "update_media_pin",
+        "delete_media_pin",
+        "http_with_secret",
+        "poll_secret_request",
+        "refresh_media_pins",
+        "run_with_secrets",
+        "ssh_exec",
+    }
+
+    registered_control = {tool.name for tool in await mcp_loom_agents.mcp.list_tools()}
+    accounted_control = set(LOOM_AGENT_CONTROL_READ_ONLY_TOOLS) | mutating_or_gated_control_tools
+    assert registered_control == accounted_control, (
+        f"Unclassified loom-agent-control tools: {sorted(registered_control - accounted_control)}; "
+        f"stale entries: {sorted(accounted_control - registered_control)}"
+    )
+
+    for name in sorted(LOOM_AGENT_CONTROL_READ_ONLY_TOOLS):
+        action = normalize_permission_request(
+            tool_name=f"mcp__loom-agent-control__{name}",
+            tool_input={},
+            workspace_root=str(tmp_path),
+        )
+        assert action.effect is ActionEffect.READ, f"{name} classified as {action.effect}"
+
+    registered_image = {tool.name for tool in await mcp_image_tools.mcp.list_tools()}
+    assert registered_image == set(LOOM_IMAGE_TOOLS_READ_ONLY_TOOLS)
+    for name in sorted(LOOM_IMAGE_TOOLS_READ_ONLY_TOOLS):
+        action = normalize_permission_request(
+            tool_name=f"mcp__loom-image-tools__{name}",
+            tool_input={"image_path": str(tmp_path / "img.png")},
+            workspace_root=str(tmp_path),
+        )
+        assert (action.effect, action.boundary) == (ActionEffect.READ, ActionBoundary.WORKSPACE)

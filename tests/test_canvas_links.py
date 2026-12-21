@@ -17,7 +17,7 @@ async def test_share_link_endpoint_preserves_requested_port(tmp_database, monkey
         calls.append((slug, scheme, port))
         return f'{scheme}://desktop.tail123.ts.net:{port}/{slug}'
     monkeypatch.setattr(canvas_links, 'canvas_tailnet_url', link)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url='https://100.103.144.94:3000') as client:
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url='https://100.64.0.10:3000') as client:
         response = await client.get(f'/api/canvas/{conv["id"]}/share-link')
     assert response.status_code == 200
     assert response.json()['url'] == 'https://desktop.tail123.ts.net:3000/dark-penguin-x7k2'
@@ -34,7 +34,7 @@ def test_tailnet_link_uses_dns_and_instance_port(monkeypatch):
     assert canvas_links.canvas_tailnet_url('dark-penguin-x7k2', 'https', 3000) == 'https://desktop.tail123.ts.net:3000/dark-penguin-x7k2'
 
 
-@pytest.mark.parametrize('hostname', ['100.103.144.94', '', 'evil.test/path', 'desktop.ts.net'])
+@pytest.mark.parametrize('hostname', ['100.64.0.10', '', 'evil.test/path', 'desktop.ts.net'])
 def test_invalid_dns_never_falls_back_to_ip(monkeypatch, hostname):
     monkeypatch.setattr(canvas_links.shutil, 'which', lambda _: 'tailscale')
     monkeypatch.setattr(canvas_links.subprocess, 'run', lambda *a, **k:

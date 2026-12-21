@@ -16,13 +16,14 @@ zero. Empty `DONE` results close tools. Session identity is captured from root
 initialization events, and reasoning deltas use the shared `text` field.
 Directory searches retain their paths for shared permission boundary checks.
 
-Actual `ExitPlanMode` requests require a scoped user response even under Trust
-with destructive review. The Lean decision algebra is unchanged; this is an
-explicit interaction gate around automatic tool permission. Plan notifications
-are informational and do not submit competing chat turns. Writing a plan file
-alone neither means approval nor pauses the CLI. Question notifications retain
-the existing composer behavior; they do not claim a native in-process answer
-channel. No file-name heuristic authorizes implementation.
+Actual `ExitPlanMode` / `exit_plan_mode` requests require a scoped user response
+under `strict`, `balanced`, and `trusted`, while opt-in `trust_review`
+(**Full Trust \***) includes plan mode in its automatic policy allows. The Lean
+decision algebra is unchanged. Plan notifications are informational and do not
+submit competing chat turns. Writing a plan file alone neither means approval
+nor pauses the CLI. Question notifications retain the existing composer
+behavior; they do not claim a native in-process answer channel. No file-name
+heuristic authorizes implementation.
 
 Regression coverage is in `tests/test_agy_update_regressions.py` and
 `tests/test_plan_approval_hook.py`, alongside operator, permission, model-registry,

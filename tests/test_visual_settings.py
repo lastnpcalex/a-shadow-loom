@@ -3,6 +3,34 @@ import httpx
 import pytest
 from exo.web import visual_settings as visual
 
+
+def test_original_scene_defaults_match_portal_export_and_bundled_renderer():
+    import json
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    def preset(path):
+        source = path.read_text(encoding='utf-8')
+        marker = re.search(r'window\.NEON_DEFAULT_SETTINGS\s*=\s*', source)
+        return json.JSONDecoder().raw_decode(source[marker.end():])[0]
+    portal_path = root / 'exoloom-portal/public/visual.html'
+    bundled = preset(root / 'static/exoloom/engine.js')
+    defaults = {key: default for key, label, default, low, high in visual.FIELDS}
+    if portal_path.is_file():
+        portal = preset(portal_path)
+    else:
+        portal = bundled
+    for key, default in defaults.items():
+        if key == 'look.auto_res':
+            continue  # Loom deliberately shares the GPU with chat.
+        parts = key.split('.')
+        expected = portal[parts[0]][parts[1]] if len(parts) == 2 else portal[key]
+        actual = bundled[parts[0]][parts[1]] if len(parts) == 2 else bundled[key]
+        assert default == expected, key
+        assert actual == expected, key
+    original = json.loads((root / 'static/exoloom/original-scene.json').read_text())
+    assert original == defaults
+
 def test_profile_validates_and_persists_outside_checkout(monkeypatch,tmp_path):
     monkeypatch.setenv('EXO_STATE_DIR',str(tmp_path))
     settings=visual.load(); settings['observer.motion']=True; settings['observer.orbit']='eccentric'

@@ -148,6 +148,41 @@ def needs_handoff(target_model: str, branch_tokens: int) -> bool:
     return branch_tokens > handoff_threshold(target_model)
 
 
+def catalog_context_length(model_id: str) -> int | None:
+    """Context window Loom's catalogue declares for a model, if it has one.
+
+    Returns None when the model is unknown or carries no window, so callers can
+    leave a provider value unset instead of inventing one.
+    """
+    if not model_id:
+        return None
+    definition = model_registry.REGISTRY.model(_openrouter_slug(model_id))
+    if not definition:
+        return None
+    try:
+        length = int(definition.get("context_length") or 0)
+    except (TypeError, ValueError):
+        return None
+    return length or None
+
+
+# Backends whose context window belongs to the running server, not the catalogue.
+_LOCAL_WINDOW_BACKENDS = ("llama", "dream", "local")
+
+
+def goose_context_limit(provider: str, model_id: str) -> int | None:
+    """Context window to hand a goose session for this turn, or None.
+
+    Only cloud providers consult the catalogue. Local llama/dream windows come
+    from llama-server's served n_ctx, which varies per launch and per instance
+    (250112 here, 80000 there), so the catalogue must never supply them.
+    """
+    backend = (provider or "").lower()
+    if backend in _LOCAL_WINDOW_BACKENDS or backend != "openrouter":
+        return None
+    return catalog_context_length(model_id)
+
+
 def provider_label(target_model: str) -> str:
     """Human-readable target family — used in toasts."""
     if is_1m_anthropic(target_model):

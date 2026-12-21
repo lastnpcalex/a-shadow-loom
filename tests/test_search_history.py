@@ -124,7 +124,7 @@ async def test_history_api_rejects_forged_folders_foreign_messages_and_revoked_t
     own_message = await db.add_message(own["id"], "user", "backup own")
     foreign = await db.add_message(other["id"], "user", "backup foreign")
     token = issue_scope(own["id"], str(root))
-    monkeypatch.setenv("LOOM_PUBLIC_URL", "https://100.103.144.94:3000")
+    monkeypatch.setenv("LOOM_PUBLIC_URL", "https://100.64.0.10:3000")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://test") as client:
         endpoint = "/api/history/search_conversations"
         assert (await client.post(endpoint, json={"query": "backup"})).status_code == 403
@@ -133,7 +133,7 @@ async def test_history_api_rejects_forged_folders_foreign_messages_and_revoked_t
         assert result.status_code == 200, result.text
         sources = result.json()["sources"]
         assert {s["message_id"] for s in sources} == {own_message["id"]}
-        assert sources[0]["url"] == f"https://100.103.144.94:3000/?conversation={own['id']}&branch={own_message['id']}&view=chat"
+        assert sources[0]["url"] == f"https://100.64.0.10:3000/?conversation={own['id']}&branch={own_message['id']}&view=chat"
         widened = await client.post(endpoint, json={"query": "backup", "workspace_keys": ["foreign"]}, headers=headers)
         assert widened.status_code == 400
         assert (await client.post("/api/history/read_conversation_context", json={"message_id": foreign["id"]}, headers=headers)).status_code == 403
@@ -150,6 +150,37 @@ async def test_history_api_enforces_agent_disclosure_route(tmp_path, history_ind
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://test") as client:
         response = await client.post("/api/history/search_conversations", json={"query": "backup"}, headers={"x-loom-history": token})
         assert response.status_code == expected, response.text
+
+
+async def test_history_api_403_explains_reason_and_tells_agent_to_inform_user(tmp_path, history_index):
+    conv, root = await conversation(tmp_path, history_index, policy="excluded")
+    await db.add_message(conv["id"], "user", "backup private")
+    token = issue_scope(conv["id"], str(root), local=False)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://test") as client:
+        excluded_resp = await client.post("/api/history/search_conversations", json={"query": "backup"}, headers={"x-loom-history": token})
+        assert excluded_resp.status_code == 403
+        excluded_detail = excluded_resp.json()["detail"]
+        assert "excluded" in excluded_detail
+        assert str(root) in excluded_detail
+        assert "Tell the user" in excluded_detail
+        assert "Cloud search" in excluded_detail
+
+        history_index.set_policy(root, "sensitive")
+        sensitive_resp = await client.post("/api/history/search_conversations", json={"query": "backup"}, headers={"x-loom-history": token})
+        assert sensitive_resp.status_code == 403
+        sensitive_detail = sensitive_resp.json()["detail"]
+        assert "sensitive" in sensitive_detail
+        assert "cloud agent" in sensitive_detail
+        assert "Tell the user" in sensitive_detail
+
+        other_root = tmp_path / "Moved"
+        other_root.mkdir()
+        moved_token = issue_scope(conv["id"], str(other_root), local=False)
+        moved_resp = await client.post("/api/history/search_conversations", json={"query": "backup"}, headers={"x-loom-history": moved_token})
+        assert moved_resp.status_code == 403
+        moved_detail = moved_resp.json()["detail"]
+        assert "changed" in moved_detail.lower()
+        assert "Tell the user" in moved_detail
 
 
 async def test_capability_is_database_bound_and_owned_by_task(tmp_path, history_index, monkeypatch):

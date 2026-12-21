@@ -3,6 +3,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from urllib.parse import urlunsplit
 
 
@@ -12,7 +13,8 @@ def canvas_tailnet_url(slug: str, scheme: str, port: int | None) -> str:
         raise ValueError('Tailscale CLI is unavailable; cannot resolve the Canvas tailnet link')
     try:
         result = subprocess.run([executable, 'status', '--json'], capture_output=True,
-                                text=True, timeout=3, check=True)
+                                text=True, timeout=3, check=True,
+                                creationflags=0x08000000 if sys.platform == "win32" else 0)
         hostname = json.loads(result.stdout).get('Self', {}).get('DNSName', '').rstrip('.')
     except (OSError, subprocess.SubprocessError, ValueError, AttributeError) as error:
         raise ValueError('Could not resolve this device’s Tailscale DNS name') from error

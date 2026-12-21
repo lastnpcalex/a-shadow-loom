@@ -116,54 +116,15 @@ function renderSearchSpaceTurn(turn) {
     transcript.scrollTop = transcript.scrollHeight;
 }
 
-let _searchBranchEpoch = 0;
-let _searchBranchTimer;
-
-function scheduleSearchBranchFinder() {
-    clearTimeout(_searchBranchTimer);
-    const epoch = ++_searchBranchEpoch;
-    const host = document.getElementById('search-space-branch-results');
-    if (host) host.textContent = 'Finding branches…';
-    _searchBranchTimer = setTimeout(() => loadSearchBranchFinder(epoch), 180);
-}
-
-async function loadSearchBranchFinder(epoch) {
-    const host = document.getElementById('search-space-branch-results');
-    const workspace_keys = selectedSearchSpaceKeys();
-    if (!workspace_keys.length) {
-        if (epoch === _searchBranchEpoch) host.textContent = 'Select a workspace to find branches.';
-        return;
-    }
-    try {
-        const rows = await API.post('/api/search-space/branches', {workspace_keys, query: document.getElementById('search-space-branch-query').value.trim()});
-        if (epoch !== _searchBranchEpoch) return;
-        host.replaceChildren();
-        for (const [heading, items] of [['Pinned branches', rows.filter(row => row.pin_id)], ['Recent branches', rows.filter(row => !row.pin_id)]]) {
-            const title = document.createElement('h5'); title.textContent = heading; host.append(title);
-            if (!items.length) {
-                const empty = document.createElement('p'); empty.textContent = heading === 'Pinned branches' ? 'No matching pins.' : 'No matching branches.'; host.append(empty);
-            }
-            for (const row of items) {
-                const link = document.createElement('a'); link.className = 'search-space-branch-link';
-                link.href = `/?conversation=${encodeURIComponent(row.conversation_id)}&branch=${encodeURIComponent(row.message_id)}&view=chat`;
-                link.textContent = row.label || row.title || 'Untitled branch';
-                const preview = document.createElement('small'); preview.textContent = [row.label ? row.title : '', row.preview].filter(Boolean).join(' · ');
-                link.append(preview); host.append(link);
-            }
-        }
-    } catch (error) {
-        if (epoch === _searchBranchEpoch) host.textContent = 'Could not load branches. Change the search to retry.';
-    }
-}
-
 function initSearchSpace() {
     const open = document.getElementById('btn-search-space-open');
     const panel = document.getElementById('search-space-panel');
     if (!open || !panel) return;
-    document.getElementById('search-space-branch-query')?.addEventListener('input', scheduleSearchBranchFinder);
+    document.getElementById('search-space-workspace-filter')?.addEventListener('input', filterSearchSpaceWorkspaces);
+    document.getElementById('btn-search-space-bulk-apply')?.addEventListener('click', applyBulkSearchSpacePolicy);
     document.getElementById('search-space-select-all')?.addEventListener('change', event => {
         if (_searchSpaceBusy) return;
-        document.querySelectorAll('#search-space-workspaces input[type="checkbox"]:not(:disabled)').forEach(box => {
+        document.querySelectorAll('#search-space-workspaces .search-space-workspace:not(.hidden) input[type="checkbox"]:not(:disabled)').forEach(box => {
             box.checked = event.target.checked;
         });
         updateSearchSpaceRoute();
@@ -268,6 +229,62 @@ function clearSearchSpaceMotion() {
     }
 }
 
+function normalizeWorkspacePath(path) {
+    return String(path || '').trim().replace(/[\\/]+$/, '').toLowerCase();
+}
+
+function workspaceDisplayName(projectDir) {
+    const parts = String(projectDir || '').split(/[\\/]+/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : (projectDir || 'Workspace');
+}
+
+function activeSearchWorkspaceDir() {
+    return (typeof State !== 'undefined' && State.currentConv?.project_dir) ? String(State.currentConv.project_dir) : '';
+}
+
+function formatWorkspaceUpdated(updatedAt) {
+    const ts = Number(updatedAt);
+    if (!Number.isFinite(ts) || ts <= 0) return '';
+    return new Date(ts * 1000).toLocaleDateString();
+}
+
+function visibleWorkspaceRows() {
+    return [...document.querySelectorAll('#search-space-workspaces .search-space-workspace:not(.hidden)')];
+}
+
+function filterSearchSpaceWorkspaces() {
+    const query = (document.getElementById('search-space-workspace-filter')?.value || '').trim().toLowerCase();
+    const byKey = new Map(_searchSpaceWorkspaces.map(item => [item.workspace_key, item]));
+    let shown = 0;
+    document.querySelectorAll('#search-space-workspaces .search-space-workspace').forEach(row => {
+        const item = byKey.get(row.dataset.workspaceKey);
+        if (!item) return;
+        const haystack = [item.project_dir, item.policy, ...(item.titles || [])].join('\n').toLowerCase();
+        const matches = !query || haystack.includes(query);
+        row.classList.toggle('hidden', !matches);
+        if (matches) shown += 1;
+    });
+    const empty = document.getElementById('search-space-filter-empty');
+    if (empty) empty.classList.toggle('hidden', shown > 0 || _searchSpaceWorkspaces.length === 0);
+    updateSearchSpaceRoute();
+}
+
+function setSearchSpaceControlsDisabled(disabled) {
+    const filterEl = document.getElementById('search-space-workspace-filter');
+    const bulkSelect = document.getElementById('search-space-bulk-policy');
+    const bulkApply = document.getElementById('btn-search-space-bulk-apply');
+    const selectAll = document.getElementById('search-space-select-all');
+    const newBtn = document.getElementById('btn-search-space-new');
+    if (filterEl) filterEl.disabled = disabled;
+    if (bulkSelect) bulkSelect.disabled = disabled;
+    if (bulkApply) bulkApply.disabled = disabled || visibleWorkspaceRows().length === 0;
+    if (selectAll) selectAll.disabled = disabled;
+    if (newBtn) newBtn.disabled = disabled;
+    document.querySelectorAll('#search-space-workspaces input, #search-space-workspaces select').forEach(el => {
+        el.disabled = disabled;
+    });
+}
+
 async function loadSearchSpaceWorkspaces() {
     const host = document.getElementById('search-space-workspaces');
     const status = document.getElementById('search-space-status');
@@ -275,26 +292,45 @@ async function loadSearchSpaceWorkspaces() {
     const rememberedScope = searchSpaceRecall('scope', null);
     setSearchSpaceMotion(status, 'Reading workspace policies');
     try {
-        _searchSpaceWorkspaces = await API.get('/api/search-space/workspaces');
+        const loaded = await API.get('/api/search-space/workspaces');
+        const activeKey = normalizeWorkspacePath(activeSearchWorkspaceDir());
+        _searchSpaceWorkspaces = [...loaded].sort((a, b) => {
+            const aCurrent = activeKey && normalizeWorkspacePath(a.project_dir) === activeKey ? 1 : 0;
+            const bCurrent = activeKey && normalizeWorkspacePath(b.project_dir) === activeKey ? 1 : 0;
+            return bCurrent - aCurrent;
+        });
         const selected = new Set(
             rememberedScope !== null ? rememberedScope : _searchSpaceWorkspaces.filter(w => w.policy !== 'excluded').map(w => w.workspace_key)
         );
         host.innerHTML = _searchSpaceWorkspaces.map(item => {
             const checked = selected.has(item.workspace_key) && item.policy !== 'excluded';
-            return `<div class="search-space-workspace" data-workspace-key="${escapeHtml(item.workspace_key)}">
+            const isCurrent = Boolean(activeKey && normalizeWorkspacePath(item.project_dir) === activeKey);
+            const titles = (item.titles || []).filter(Boolean);
+            const titlesText = titles.join(' · ');
+            const updatedText = formatWorkspaceUpdated(item.updated_at);
+            const statsText = `${item.conversation_count} conversation${item.conversation_count === 1 ? '' : 's'} · ${item.message_count} messages${updatedText ? ` · ${updatedText}` : ''}`;
+            return `<div class="search-space-workspace${isCurrent ? ' is-current' : ''}" data-workspace-key="${escapeHtml(item.workspace_key)}">
                 <label><input type="checkbox" value="${escapeHtml(item.workspace_key)}" ${item.policy === 'excluded' ? 'disabled' : ''} ${checked ? 'checked' : ''}>
-                    <span><b>${escapeHtml(item.project_dir)}</b><small>${item.conversation_count} conversation${item.conversation_count === 1 ? '' : 's'} · ${item.message_count} messages</small></span></label>
+                    <span>
+                        <span class="search-space-folder-head">
+                            <b title="${escapeHtml(item.project_dir)}">${escapeHtml(workspaceDisplayName(item.project_dir))}</b>
+                            ${isCurrent ? '<span class="search-space-current-badge">Current</span>' : ''}
+                        </span>
+                        <span class="search-space-path" title="${escapeHtml(item.project_dir)}">${escapeHtml(item.project_dir)}</span>
+                        <small>${escapeHtml(statsText)}</small>
+                        ${titlesText ? `<small class="search-space-titles" title="${escapeHtml(titlesText)}">${escapeHtml(titlesText)}</small>` : ''}
+                    </span></label>
                 <select aria-label="Search policy for ${escapeHtml(item.project_dir)}">
                     <option value="excluded" ${item.policy === 'excluded' ? 'selected' : ''}>Excluded</option>
                     <option value="cloud" ${item.policy === 'cloud' ? 'selected' : ''}>Cloud search</option>
                     <option value="sensitive" ${item.policy === 'sensitive' ? 'selected' : ''}>Sensitive · local only</option>
                 </select>
             </div>`;
-        }).join('') || '<div class="search-no-results">No conversation workspaces found.</div>';
+        }).join('') + (_searchSpaceWorkspaces.length ? '<div id="search-space-filter-empty" class="search-no-results hidden">No matching workspaces.</div>' : '<div class="search-no-results">No conversation workspaces found.</div>');
         host.querySelectorAll('select').forEach(select => select.addEventListener('change', updateSearchSpacePolicy));
         host.querySelectorAll('input[type="checkbox"]').forEach(box => box.addEventListener('change', updateSearchSpaceRoute));
         status.textContent = '';
-        updateSearchSpaceRoute();
+        filterSearchSpaceWorkspaces();
         const nonExcluded = _searchSpaceWorkspaces.filter(w => w.policy !== 'excluded');
         const scopeSettings = document.getElementById('search-space-scope-settings');
         if (scopeSettings && nonExcluded.length === 0) {
@@ -302,6 +338,47 @@ async function loadSearchSpaceWorkspaces() {
         }
     } catch (error) {
         status.textContent = `Could not load workspaces: ${error.message || error}`;
+    }
+}
+
+async function applyBulkSearchSpacePolicy() {
+    if (_searchSpaceBusy) return;
+    const targetPolicy = document.getElementById('search-space-bulk-policy')?.value;
+    const status = document.getElementById('search-space-status');
+    if (!targetPolicy) return;
+    const visibleKeys = new Set(visibleWorkspaceRows().map(row => row.dataset.workspaceKey));
+    const targets = _searchSpaceWorkspaces.filter(item => visibleKeys.has(item.workspace_key) && item.policy !== targetPolicy);
+    if (!targets.length) {
+        if (status) status.textContent = 'All visible workspaces already have that policy.';
+        return;
+    }
+    _searchSpaceBusy = true;
+    setSearchSpaceControlsDisabled(true);
+    let updated = 0;
+    try {
+        for (const item of targets) {
+            setSearchSpaceMotion(status, `Updating ${updated + 1}/${targets.length} workspaces`);
+            await API.put('/api/search-space/workspaces/policy', {
+                project_dir: item.project_dir,
+                policy: targetPolicy,
+            });
+            updated += 1;
+        }
+        clearSearchSpaceMotion();
+        await loadSearchSpaceWorkspaces();
+        if (status) status.textContent = `Updated ${updated} workspace${updated === 1 ? '' : 's'}.`;
+    } catch (error) {
+        clearSearchSpaceMotion();
+        showToast(`Bulk search policy failed: ${error.message || error}`, 'error');
+        if (status) status.textContent = `Updated ${updated} of ${targets.length} before error: ${error.message || error}`;
+        await loadSearchSpaceWorkspaces();
+    } finally {
+        _searchSpaceBusy = false;
+        setSearchSpaceControlsDisabled(false);
+        document.querySelectorAll('#search-space-workspaces input[type="checkbox"]').forEach(box => {
+            box.disabled = _searchSpaceWorkspaces.find(w => w.workspace_key === box.value)?.policy === 'excluded';
+        });
+        updateSearchSpaceRoute();
     }
 }
 
@@ -329,8 +406,9 @@ function selectedSearchSpaceKeys() {
 
 function updateSearchSpaceRoute() {
     const keys = new Set(selectedSearchSpaceKeys());
-    const selectable = [...document.querySelectorAll('#search-space-workspaces input[type="checkbox"]')]
-        .filter(box => _searchSpaceWorkspaces.some(item => item.workspace_key === box.value && item.policy !== 'excluded'));
+    const selectable = visibleWorkspaceRows()
+        .map(row => row.querySelector('input[type="checkbox"]'))
+        .filter(box => box && _searchSpaceWorkspaces.some(item => item.workspace_key === box.value && item.policy !== 'excluded'));
     const selectAll = document.getElementById('search-space-select-all');
     if (selectAll) {
         const count = selectable.filter(box => box.checked).length;
@@ -338,6 +416,8 @@ function updateSearchSpaceRoute() {
         selectAll.indeterminate = count > 0 && count < selectable.length;
         selectAll.disabled = _searchSpaceBusy || selectable.length === 0;
     }
+    const bulkApply = document.getElementById('btn-search-space-bulk-apply');
+    if (bulkApply) bulkApply.disabled = _searchSpaceBusy || visibleWorkspaceRows().length === 0;
     const policies = new Set(
         _searchSpaceWorkspaces.filter(item => keys.has(item.workspace_key)).map(item => item.policy)
     );
@@ -348,7 +428,6 @@ function updateSearchSpaceRoute() {
         : local ? 'llama-server · local only' : 'GLM 5.3 Flash · OpenRouter';
     route.classList.toggle('sensitive', local);
     searchSpaceRemember('scope', [...keys]);
-    scheduleSearchBranchFinder();
     const scopeSettings = document.getElementById('search-space-scope-settings');
     if (scopeSettings) {
         scopeSettings.querySelector('summary').textContent = keys.size ? `Search scope · ${keys.size} workspace${keys.size === 1 ? '' : 's'}` : 'Choose search scope';
@@ -377,9 +456,7 @@ async function runSearchSpaceQuery() {
     }
     run.disabled = true;
     _searchSpaceBusy = true;
-    document.getElementById('search-space-select-all').disabled = true;
-    document.getElementById('btn-search-space-new').disabled = true;
-    document.querySelectorAll('#search-space-workspaces input, #search-space-workspaces select').forEach(el => el.disabled = true);
+    setSearchSpaceControlsDisabled(true);
     answer.textContent = '';
     sources.innerHTML = '';
     const epoch = ++_searchSpaceRequestEpoch;
@@ -430,12 +507,11 @@ async function runSearchSpaceQuery() {
         document.getElementById('search-space-question').disabled = false;
         run.disabled = false;
         _searchSpaceBusy = false;
-        document.getElementById('btn-search-space-new').disabled = false;
-        document.querySelectorAll('#search-space-workspaces select').forEach(el => el.disabled = false);
-        document.querySelectorAll('#search-space-workspaces input').forEach(el => {
+        setSearchSpaceControlsDisabled(false);
+        document.querySelectorAll('#search-space-workspaces input[type="checkbox"]').forEach(el => {
             el.disabled = _searchSpaceWorkspaces.find(w => w.workspace_key === el.value)?.policy === 'excluded';
         });
-        document.getElementById('search-space-select-all').disabled = !_searchSpaceWorkspaces.some(w => w.policy !== 'excluded');
+        updateSearchSpaceRoute();
     }
 }
 

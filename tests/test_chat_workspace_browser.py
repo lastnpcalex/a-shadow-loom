@@ -13,9 +13,9 @@ async def test_search_opens_and_closes_while_model_discovery_is_pending(activity
 
     async def pending_discovery(route):
         await release.wait()
-        await route.fulfill(json=[])
+        await route.fulfill(json={'catalog': [], 'groups': []})
 
-    await page.route('**/api/cc-models', pending_discovery)
+    await page.route('**/api/model-picker', pending_discovery)
     try:
         await page.goto(page.url.split('?')[0].rstrip('/') + '/search', wait_until='domcontentloaded')
         await page.wait_for_selector('#view-search.active')
@@ -81,7 +81,7 @@ async def test_partial_casual_loading_failure_restores_draft_on_reload(activity_
     monkeypatch.setattr(server, '_CASUAL_CHAT_ROOT', tmp_path / 'ExoHome')
     await page.evaluate('startCasualChat()')
     await page.wait_for_selector('#workspace-new-chat-settings')
-    await page.evaluate("document.getElementById('workspace-new-model').value = 'sonnet'")
+    await page.evaluate("selectCascadeModel('workspace-new-model', 'sonnet')")
     await page.locator('#user-input').fill('Question before loading failed')
 
     async def fail_thread_creation(route):
@@ -121,7 +121,7 @@ async def test_navigation_during_casual_loading_does_not_send_or_override_librar
     await page.wait_for_selector('#workspace-new-chat-settings')
     await page.route('**/api/conversations/*/threads', delay_threads)
     await page.route('**/api/conversations/*/messages', block_provider)
-    await page.evaluate("document.getElementById('workspace-new-model').value = 'sonnet'")
+    await page.evaluate("selectCascadeModel('workspace-new-model', 'sonnet')")
     await page.locator('#user-input').fill('Do not send after navigation')
     await page.evaluate('void sendMessage()')
     try:
@@ -145,15 +145,15 @@ async def test_sidebar_canvas_uses_existing_identity_and_workspace_file_scope(ac
     assert await page.locator('#workspace-files').get_by_text('notes.md', exact=True).get_attribute('href') == f"/api/conversations/{conv['id']}/file?path=notes.md"
     assert await page.locator('#workspace-files').get_by_text('.env', exact=True).count() == 0
     await page.locator('#btn-canvas-toggle').click()
-    await page.wait_for_selector('#workspace-canvas-iframe')
-    assert await page.evaluate("""() => {
-        const frame = document.getElementById('workspace-canvas-iframe');
-        return _canvasMessageFrame({origin:location.origin,source:frame.contentWindow},State.currentConvId) === frame
-            && _canvasMessageFrame({origin:location.origin,source:window},State.currentConvId) === undefined;
-    }""")
+    await page.wait_for_function('State.currentConv.canvas_enabled')
+    assert await page.locator('#workspace-canvas-iframe').count() == 0
+    await page.wait_for_selector('#workspace-canvas-links:not(.hidden)')
+    href = await page.locator('#workspace-canvas-link').get_attribute('href')
+    assert href == f"/api/canvas/{conv['id']}/index.html"
+    assert await page.locator('#workspace-canvas-copy').is_visible()
     await page.screenshot(path=str(tmp_path / 'chat-workspace.png'))
     await page.locator('#workspace-toggle-right').click()
-    assert await page.locator('#workspace-canvas-iframe').evaluate('(node) => node.hidden')
+    assert await page.locator('#workspace-right').evaluate('(node) => node.hidden')
 
 
 async def test_casual_first_send_retries_lost_creation_without_duplicate_chat(activity_browser, tmp_path, monkeypatch):
@@ -185,7 +185,7 @@ async def test_casual_first_send_retries_lost_creation_without_duplicate_chat(ac
 
     await page.route('**/api/casual-chats', lose_first_creation_response)
     await page.route('**/api/conversations/*/messages', persist_without_provider)
-    await page.evaluate("startCasualChat(); document.getElementById('workspace-new-model').value = 'sonnet'")
+    await page.evaluate("startCasualChat(); selectCascadeModel('workspace-new-model', 'sonnet')")
     await page.locator('#user-input').fill('Preserve this first question')
     await page.evaluate('sendMessage()')
     assert await page.locator('#user-input').input_value() == 'Preserve this first question'
@@ -238,8 +238,12 @@ async def test_space_entry_defaults_blank_and_branches_are_recent_first(activity
     await page.locator('#workspace-new-chat').click()
     await page.wait_for_function('State.loomCursor?.leaf_message_id == null && !_newThreadInFlight')
     assert await page.evaluate('State.currentConvId') == conv['id']
+    # Tree View docks a branch map beside the chat; Full tree opens the canvas.
     await page.locator('#workspace-tree').click()
-    assert await page.evaluate('State.currentView') == 'tree'
+    await page.locator('#workspace-tree-pane').wait_for(state='visible')
+    assert await page.evaluate('State.currentView') == 'chat'
+    await page.locator('#branch-map-full').click()
+    await page.wait_for_function("State.currentView === 'tree'")
     await page.evaluate("switchView('chat')")
     await page.locator('#workspace-projects').click()
     assert await page.locator('#workspace-project-panel').is_visible()
@@ -270,12 +274,21 @@ async def test_sidebar_defaults_use_phone_pointer_not_width_alone(activity_brows
     await page.wait_for_function("typeof workspaceSetOpen === 'function' && typeof State !== 'undefined'")
     await open_conversation(page, conv, assistant)
     await page.evaluate("switchView('chat')")
-    assert await page.locator('#workspace-left').evaluate('(node) => node.hidden') is phone
-    assert await page.locator('#workspace-right').evaluate('(node) => node.hidden') is phone
     if phone:
+        assert await page.locator('#workspace-left').evaluate('(node) => node.hidden')
+        assert await page.locator('#workspace-right').evaluate('(node) => node.hidden')
         await page.locator('#workspace-toggle-left').click()
         await page.locator('#workspace-toggle-right').click()
         assert await page.locator('#workspace-left').evaluate('(node) => node.hidden')
         assert not await page.locator('#workspace-right').evaluate('(node) => node.hidden')
         await page.keyboard.press('Escape')
         assert await page.locator('#workspace-right').evaluate('(node) => node.hidden')
+    else:
+        # Commit 78549fb intentionally keeps one side pane open at <= 1040px
+        # for tablet ergonomics while preserving dual panes above 1040px.
+        assert not await page.locator('#workspace-left').evaluate('(node) => node.hidden')
+        assert await page.locator('#workspace-right').evaluate('(node) => node.hidden')
+        await page.set_viewport_size({'width': 1120, 'height': 850})
+        await page.evaluate("workspaceSetOpen('left', true, false); workspaceSetOpen('right', true, false);")
+        assert not await page.locator('#workspace-left').evaluate('(node) => node.hidden')
+        assert not await page.locator('#workspace-right').evaluate('(node) => node.hidden')

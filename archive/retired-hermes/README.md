@@ -14,5 +14,3 @@ this archive does not restore runtime support.
 
 These are historical implementation artifacts, not supported APIs or current
 architecture documentation. No production Python module imports this adapter.
-
-Publication copies have personal path examples sanitized; the hashes above identify the original private archive, not the sanitized copies.

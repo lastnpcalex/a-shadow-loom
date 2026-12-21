@@ -1,4 +1,5 @@
 """The production preparation binding must obey the configured whole-turn limit."""
+from exo.workspace import turn_preparation
 import asyncio
 import json
 
@@ -20,15 +21,16 @@ async def test_snapshot_timeout_launches_without_recovery(monkeypatch, tmp_path)
     def slow_snapshot(*args, stop_event=None, deadline=None, **kwargs):
         seen['stop_event'], seen['deadline'] = stop_event, deadline
         release.wait(2)
+    monkeypatch.setattr(server.config, 'turn_start_snapshot', True)  # opt-in path
     monkeypatch.setattr(server.config, 'workspace_snapshot_timeout_seconds', .03)
     monkeypatch.setattr(server.db, 'get_conversation', AsyncMock(return_value={
         'id': 1, 'mode': 'codex', 'project_dir': str(tmp_path), 'canvas_enabled': False,
     }))
-    monkeypatch.setattr(server, 'capture_workspace_snapshot', slow_snapshot)
+    monkeypatch.setattr(turn_preparation, 'capture_workspace_snapshot', slow_snapshot)
     provider = AsyncMock()
     finalize = []
     monkeypatch.setattr(server, '_handle_generation', provider)
-    monkeypatch.setattr(server, 'finalize_workspace_snapshot', finalize.append)
+    monkeypatch.setattr(turn_preparation, 'finalize_workspace_snapshot', finalize.append)
     sent = AsyncMock()
     monkeypatch.setattr(server, '_ws_send', sent)
     try:
@@ -46,6 +48,7 @@ async def test_snapshot_timeout_launches_without_recovery(monkeypatch, tmp_path)
 async def test_snapshot_budget_is_independent_of_history_budget(monkeypatch, tmp_path):
     import server
     from unittest.mock import AsyncMock
+    monkeypatch.setattr(server.config, 'turn_start_snapshot', True)  # opt-in path
     monkeypatch.setattr(server.config, 'context_preparation_timeout_seconds', .001)
     monkeypatch.setattr(server.config, 'workspace_snapshot_timeout_seconds', 5)
     monkeypatch.setattr(server.db, 'get_conversation', AsyncMock(return_value={
@@ -55,7 +58,7 @@ async def test_snapshot_budget_is_independent_of_history_budget(monkeypatch, tmp
     def quick_snapshot(*args, **kwargs):
         time.sleep(.05)  # longer than the history budget, well within the snapshot budget
         return None
-    monkeypatch.setattr(server, 'capture_workspace_snapshot', quick_snapshot)
+    monkeypatch.setattr(turn_preparation, 'capture_workspace_snapshot', quick_snapshot)
     provider = AsyncMock()
     monkeypatch.setattr(server, '_handle_generation', provider)
     monkeypatch.setattr(server, '_ws_send', AsyncMock())

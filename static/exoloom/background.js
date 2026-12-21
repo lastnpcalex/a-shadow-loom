@@ -5,7 +5,11 @@
     if (!container) return;
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     const portrait = matchMedia('(orientation: portrait)');
-    let frame = null, video = null, captionLayer = null, current = null, enabled = true, profile = {};
+    let frame = null, video = null, captionLayer = null, current = null, enabled = true, profile = {}, sharedProfile = {};
+    let paused = false;
+    // The scene is built only after the loading splash is on screen: apply() keeps its
+    // latest request until release() runs (app.js does, once the splash has painted).
+    let released = false, held = null;
     const videoCaption = {enabled:true,text:'EXOLOOM',style:'ice',font:'Orbitron',size:11,
         x:50,y:68,width:90,uppercase:true,bevel:1,grid:.85,stretch:1,line_gap:1.12,
         angular:false,metal:.65,glow:.85,fuzz:.22,tint_color:'#ffffff'};
@@ -41,7 +45,7 @@
         else video.play().catch(() => { /* Poster remains visible if autoplay is unavailable. */ });
     }
     function send() {
-        frame?.contentWindow?.postMessage({type:'exo-scene-settings',settings:{...current,profile,active:enabled && !document.hidden}}, location.origin);
+        frame?.contentWindow?.postMessage({type:'exo-scene-settings',settings:{...current,profile,active:enabled && !document.hidden && !paused}}, location.origin);
     }
     function clear() {
         frame?.remove(); frame = null;
@@ -49,7 +53,10 @@
         container.classList.remove('exoloom-background');
     }
     function apply(settings, on = enabled) {
+        if (!released) { held = [settings, on]; return; }
         current = {...settings}; enabled = on;
+        // A per-Loom scene profile overrides the shared Admin preset.
+        profile = {...sharedProfile, ...(settings.sceneProfile || {})};
         if (settings.theme !== 'exoloom' || !on) { clear(); return; }
         container.classList.add('exoloom-background');
         if (settings.scene === 'video') {
@@ -94,12 +101,52 @@
     window.addEventListener('resize', drawVideoCaption);
     document.fonts.ready.then(drawVideoCaption);
     reduced.addEventListener('change', () => { if (current) apply(current, enabled); });
-    window.EXOScene = {apply,clear};
+    function preview(values) {
+        if (!values || typeof values !== 'object') return;
+        current = {...current, sceneProfile: {...(current?.sceneProfile || {}), ...values}};
+        profile = {...profile, ...values};
+        send();
+        drawVideoCaption();
+    }
+    function release() {
+        if (released) return;
+        released = true; paused = false;
+        if (held) { const [settings, on] = held; held = null; apply(settings, on); }
+    }
+    // Resolves when the scene reports ready, when there is no scene to wait for, or after maxMs.
+    function whenReady(maxMs) {
+        return new Promise(resolve => {
+            const done = () => { window.removeEventListener('message', onMessage); resolve(); };
+            const onMessage = event => {
+                if (event.source === frame?.contentWindow && event.data?.type === 'exo-scene-ready') done();
+            };
+            window.addEventListener('message', onMessage);
+            if (!frame) done();
+            setTimeout(done, maxMs);
+        });
+    }
+    function pause() {
+        if (paused) return;
+        paused = true;
+        if (video) video.pause();
+        send();
+    }
+    function resume() {
+        if (!paused) return;
+        paused = false;
+        playVideo();
+        send();
+    }
+    window.EXOScene = {apply,clear,preview,reloadProfile:refreshProfile,release,whenReady,pause,resume};
+    // Never hold the scene back for long, even if the app does not reach its release point.
+    setTimeout(release, 4000);
     async function refreshProfile() {
         try {
             const response = await fetch('/api/visual-settings',{cache:'no-store'});
             if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) return;
-            profile = await response.json(); send(); drawVideoCaption();
+            sharedProfile = await response.json();
+            profile = {...sharedProfile, ...(current?.sceneProfile || {})};
+            send(); drawVideoCaption();
         } catch {}
     }
     refreshProfile();

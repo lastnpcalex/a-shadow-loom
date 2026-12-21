@@ -8,6 +8,26 @@
 
 // ── Inline CC Model/Effort Controls ──
 
+function _modelDiscoveryRefreshMessage(data) {
+    const labels = {anthropic: 'Anthropic', gemini: 'Antigravity', codex: 'Codex'};
+    const parts = [];
+    const refreshed = Array.isArray(data.refreshed) ? data.refreshed : [];
+    const cached = provider => data.outcomes?.[provider]?.status === 'cached';
+    const live = refreshed.filter(provider => !cached(provider)).map(provider => labels[provider] || provider);
+    const saved = refreshed.filter(cached).map(provider => labels[provider] || provider);
+    if (live.length) parts.push(`Refreshed ${live.join(', ')}`);
+    if (saved.length) parts.push(`Used saved list for ${saved.join(', ')} (live check failed)`);
+    if (data.skipped && Object.keys(data.skipped).length) {
+        const skipped = Object.entries(data.skipped).map(([provider, reason]) => {
+            const clean = String(reason).includes('credentials.json') || String(reason).includes('not found')
+                ? 'not logged in' : reason;
+            return `${labels[provider] || provider} (${clean})`;
+        });
+        parts.push(`Skipped: ${skipped.join(', ')}`);
+    }
+    return parts.join('. ') || 'Models refreshed';
+}
+
 function _retiredHarnessMode(conv) {
     return ['hermes', 'dream', 'prometheus'].includes(String(conv?.mode || '').toLowerCase());
 }
@@ -45,20 +65,47 @@ async function updateInlineCCControls(conv) {
         setBranchCount(1);  // CC / Braid / Codex / Gemini: always single branch
         const modelSel = document.getElementById('cc-model-inline');
         const effortSel = document.getElementById('cc-effort-inline');
-        const ccModel = _selectedCCModelForBranch(conv) || (isGemini ? 'gemini:gemini-3.7-flash-medium' : (isCodex ? '' : (isGoose ? 'goose:openrouter:z-ai/glm-5.2' : 'sonnet')));
+        const convIdStr = String(conv.id || '');
+        if (modelSel && modelSel.dataset.activeHarnessConvId !== convIdStr) {
+            modelSel.dataset.activeHarness = '';
+            delete modelSel.dataset.userHarness;
+            delete modelSel.dataset.userPicked;
+            modelSel.dataset.activeHarnessConvId = convIdStr;
+        }
+        const ccModel = _selectedCCModelForBranch(conv) || (isGemini ? 'gemini:gemini-4-hydrogen-medium' : (isCodex ? '' : (isGoose ? 'goose:openrouter:z-ai/glm-5.2' : 'sonnet')));
+        const initialEffort = _resolveInlineEffort(ccModel, conv, modelSel);
+        if (effortSel) {
+            for (const option of effortSel.options) {
+                option.hidden = false;
+                option.disabled = false;
+            }
+            if (initialEffort && [...effortSel.options].some(o => o.value === initialEffort)) {
+                effortSel.value = initialEffort;
+            }
+        }
         await populateCCModelDropdowns(ccModel);
 
         if (State.currentConv !== conv || selectionRevision !== _inlineCCSelectionRevision) return;
-        effortSel.value = _geminiEffortVariants(modelSel.value).find(item=>item.value===modelSel.value)?.effort
-            || _preferredModelEffort(modelSel.value) || conv.cc_effort || 'high';
+        // A no-arg populate (visibilitychange, benchmark rerank, order save)
+        // can start while the branch refresh is awaiting its catalog. It bumps
+        // the populate sequence, so the branch value is dropped and the select
+        // keeps whatever it showed before. Re-assert the branch model after the
+        // await; an explicit pick during this window bumps the revision above.
+        if (ccModel && modelSel.value !== ccModel) {
+            _renderCCModelDropdowns(ccModel, _ccLocalModelState.models, _ccLocalModelState.loaded);
+        }
+        effortSel.value = _resolveInlineEffort(modelSel.value, conv, modelSel);
 
         const resolvedModel = modelSel.value;
 
-        const modelSupportsEffort = _supportsEffortValue(resolvedModel) || _geminiEffortVariants(resolvedModel).length > 1;
+        const modelSupportsEffort = _modelHasEffortControl(resolvedModel, modelSel);
         // Braid picks its model in Settings (cfg-braid-model); the cc-model/effort
         // selects don't apply, so hide them.
+        const harnessSel = document.getElementById('cc-harness-inline');
+        if (harnessSel) harnessSel.style.display = isBraid ? 'none' : '';
         modelSel.style.display = isBraid ? 'none' : '';
         effortSel.style.display = (isBraid || !modelSupportsEffort) ? 'none' : '';
+        if (typeof _syncCascadeModPills === 'function') _syncCascadeModPills('cc-model-inline');
         _syncEffortOptionsForModel('cc-effort-inline', resolvedModel);
         _syncMatchingModelOption(modelSel, effortSel.value);
         statePanelChat?.classList.add('hidden');
@@ -97,6 +144,169 @@ async function updateInlineCCControls(conv) {
 
     // Canvas preview visibility
     if (typeof updateCanvasVisibility === 'function') updateCanvasVisibility();
+
+    // Pre-send continuity notice: the server runs the same resume rule the turn
+    // will run, so this never re-derives harness identity from a model name.
+    const inlineModel = document.getElementById('cc-model-inline');
+    void refreshContinuityHint(
+        controls.classList.contains('hidden') ? null : conv,
+        inlineModel ? inlineModel.value : '');
+}
+
+// ── Pre-send session continuity ────────────────────────────────────────
+// The composer shows a short notice when the selected model would rebuild this
+// branch's history: a harness handoff, a model handoff, or a turn that cannot
+// resume natively. The chip sits beside the model picker; its popover carries the
+// full sentence. A fresh branch is not a rebuild, so it shows nothing there.
+let _continuityHintSeq = 0;
+let _continuityHintKey = '';
+
+// Created in JS beside the model picker, so the shared entry page keeps no task-specific
+// markup. The chip names the boundary briefly; its popover holds the full sentence.
+function _continuityHintElement() {
+    let pill = document.getElementById('continuity-hint');
+    if (pill) return pill;
+    const picker = document.getElementById('cc-model-inline');
+    if (!picker) return null;
+    const wrap = document.createElement('span');
+    wrap.id = 'continuity-hint-wrap';
+    wrap.className = 'hidden';
+    pill = document.createElement('button');
+    pill.id = 'continuity-hint';
+    pill.type = 'button';
+    pill.className = 'hidden';
+    pill.setAttribute('aria-expanded', 'false');
+    pill.setAttribute('aria-controls', 'continuity-hint-detail');
+    const detail = document.createElement('span');
+    detail.id = 'continuity-hint-detail';
+    detail.setAttribute('role', 'status');
+    detail.hidden = true;
+    const close = () => {
+        detail.hidden = true;
+        pill.setAttribute('aria-expanded', 'false');
+    };
+    pill.addEventListener('click', event => {
+        event.stopPropagation();
+        const open = detail.hidden;
+        detail.hidden = !open;
+        pill.setAttribute('aria-expanded', String(open));
+    });
+    document.addEventListener('click', event => {
+        if (!wrap.contains(event.target)) close();
+    });
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !detail.hidden) {
+            close();
+            pill.focus();
+        }
+    });
+    wrap.append(pill, detail);
+    const effortAnchor = document.getElementById('cc-effort-inline');
+    (effortAnchor || picker).insertAdjacentElement('afterend', wrap);
+    return pill;
+}
+
+// The short name shown on the chip; the popover repeats it in full.
+function _continuityHintLabel(preview) {
+    if (!preview || preview.kind !== 'rebuild') return '';
+    const reason = preview.reason;
+    if (reason === 'provider_boundary') return 'Harness switch';
+    if (reason === 'model_boundary') return 'Model switch';
+    if (reason === 'assistant_failed' || reason === 'partial_failed') return 'Last turn did not finish';
+    if (reason === 'assistant_empty' || reason === 'assistant_error') return 'Last turn cannot resume';
+    if (['assistant_without_session', 'legacy_unscoped_session', 'model_unscoped_session'].includes(reason)) {
+        return 'No resumable session';
+    }
+    return 'History rebuild';
+}
+
+function _hideContinuityHint() {
+    const pill = document.getElementById('continuity-hint');
+    const wrap = document.getElementById('continuity-hint-wrap');
+    const detail = document.getElementById('continuity-hint-detail');
+    if (pill) {
+        pill.classList.add('hidden');
+        pill.textContent = '';
+        pill.removeAttribute('title');
+        pill.dataset.kind = '';
+        pill.setAttribute('aria-expanded', 'false');
+    }
+    if (detail) {
+        detail.hidden = true;
+        detail.textContent = '';
+    }
+    if (wrap) wrap.classList.add('hidden');
+}
+
+function _continuityHintText(preview) {
+    if (!preview || preview.kind !== 'rebuild') return '';
+    const source = preview.source_harness || '';
+    const target = preview.target_harness || '';
+    const handoff = source && target && source !== target ? `${source} → ${target}` : '';
+    if (preview.reason === 'provider_boundary') {
+        return handoff ? `ⓘ ${handoff} · history rebuild` : 'ⓘ Harness switch · history rebuild';
+    }
+    if (preview.reason === 'model_boundary') return 'ⓘ Model switch · history rebuild';
+    if (preview.reason === 'assistant_failed' || preview.reason === 'partial_failed') {
+        return 'ⓘ Last turn did not finish · history rebuild';
+    }
+    if (preview.reason === 'assistant_empty' || preview.reason === 'assistant_error') {
+        return 'ⓘ Last turn cannot resume · history rebuild';
+    }
+    if (['assistant_without_session', 'legacy_unscoped_session', 'model_unscoped_session'].includes(preview.reason)) {
+        return 'ⓘ No resumable session · history rebuild';
+    }
+    return 'ⓘ This turn rebuilds history';
+}
+
+// A turn just finished: forget the cached answer so the next refresh asks again.
+function invalidateContinuityHint() {
+    _continuityHintKey = '';
+}
+
+async function refreshContinuityHint(conv, model) {
+    const pill = _continuityHintElement();
+    if (!pill) return;
+    const applicable = !!(conv && model && State.currentConvId
+        && conv.mode !== 'local' && conv.mode !== 'weave');
+    const leaf = applicable && typeof _currentVisibleLeafId === 'function'
+        ? _currentVisibleLeafId() : null;
+    if (!applicable || leaf == null) {
+        ++_continuityHintSeq;
+        _continuityHintKey = '';
+        _hideContinuityHint();
+        return;
+    }
+    const convId = State.currentConvId;
+    // A finished turn keeps its leaf id, so the stream state is part of the key.
+    const key = `${convId}:${leaf}:${model}:${State.isStreaming ? 'live' : 'idle'}`;
+    if (key === _continuityHintKey) return;
+    const seq = ++_continuityHintSeq;
+    try {
+        const query = new URLSearchParams({model, parent_id: String(leaf)});
+        const preview = await API.get(`/api/conversations/${convId}/continuity?${query}`);
+        if (seq !== _continuityHintSeq) return;
+        _continuityHintKey = key;
+        const text = _continuityHintText(preview);
+        if (!text) {
+            _hideContinuityHint();
+            // Keep the decision visible to the layout/tests without a pill.
+            pill.dataset.kind = preview.kind || '';
+            return;
+        }
+        pill.textContent = `ⓘ ${_continuityHintLabel(preview)}`;
+        const detail = document.getElementById('continuity-hint-detail');
+        if (detail) detail.textContent = text;
+        pill.dataset.kind = preview.kind;
+        pill.title = 'The selected model starts a new native session, so Loom replays this branch into it.';
+        pill.classList.remove('hidden');
+        document.getElementById('continuity-hint-wrap')?.classList.remove('hidden');
+    } catch {
+        if (seq !== _continuityHintSeq) return;
+        // A host without the preview route shows nothing rather than guessing.
+        _continuityHintKey = key;
+        _hideContinuityHint();
+    }
 }
 
 // Treat both alias (opus/sonnet/haiku) and full IDs (claude-fable-5,
@@ -129,35 +339,151 @@ function _supportsEffortValue(v) {
     if (typeof declared === 'boolean') return declared;
     return _isAnthropicValue(v) || _isCodexValue(v) || _isOpenRouterValue(v) || _isGooseValue(v);
 }
+// Highest effort an Anthropic model accepts: 'max', 'xhigh' (xhigh and max),
+// 'max-only' (Opus/Sonnet 4.6), or 'high'. Aliases and the Fable/Mythos
+// families resolve to the newest model, which takes every level.
+function _anthropicEffortCeiling(v) {
+    const base = String(v || '').split('[')[0].toLowerCase();
+    if (/^(opus|sonnet|haiku|fable|mythos)$/.test(base) || /^claude-(fable|mythos)-/.test(base)) return 'xhigh';
+    const match = base.match(/^claude-(opus|sonnet|haiku)-(\d+)(?:-(\d))?/);
+    if (!match) return 'high';
+    const major = Number(match[2]), minor = Number(match[3] || 0);
+    if (major >= 5 || (major === 4 && minor >= 7)) return 'xhigh';
+    if (major === 4 && minor === 6 && match[1] !== 'haiku') return 'max-only';
+    return 'high';
+}
 function _allowsXhighEffortValue(v) {
     const declared = EXOModelRegistry.resolve(v).capabilities?.xhigh;
     if (typeof declared === 'boolean') return declared;
+    if (_isAnthropicValue(v)) return _anthropicEffortCeiling(v) === 'xhigh';
+    if (/^gemini:.+-xhigh$/i.test(String(v || '').trim())) return true;
     return _isOpusValue(v) || _isCodexValue(v) || _isOpenRouterValue(v) || _isGooseValue(v);
 }
 function _allowsMaxEffortValue(v) {
     const declared = EXOModelRegistry.resolve(v).capabilities?.max;
     if (typeof declared === 'boolean') return declared;
+    if (_isAnthropicValue(v)) return _anthropicEffortCeiling(v) !== 'high';
     return _isOpusValue(v) || _isCodexValue(v) || _isOpenRouterValue(v) || _isGooseValue(v);
 }
+const _MODEL_SELECT_FOR_EFFORT = {
+    'cc-effort-inline': 'cc-model-inline',
+    'cc-effort': 'cc-model',
+    'cfg-cc-effort': 'cfg-cc-model',
+    'workspace-new-effort': 'workspace-new-model',
+};
+function _fixedGeminiEffort(model) {
+    const match = String(model || '').trim().match(/^gemini:.+-(minimal|low|medium|high|xhigh)$/i);
+    return match ? match[1].toLowerCase() : '';
+}
+function _resolveInlineEffort(model, conv, modelSelect) {
+    const fixedGemini = _fixedGeminiEffort(model);
+    let effort = _geminiEffortVariants(model, modelSelect).find(item => item.value === model)?.effort
+        || fixedGemini
+        || _preferredModelEffort(model)
+        || conv?.cc_effort
+        || 'high';
+    if (!fixedGemini) {
+        if (effort === 'max' && !_allowsMaxEffortValue(model)) {
+            effort = _allowsXhighEffortValue(model) ? 'xhigh' : 'high';
+        } else if (effort === 'xhigh' && !_allowsXhighEffortValue(model)) {
+            effort = 'high';
+        }
+    }
+    return effort;
+}
 function _geminiEffortVariants(model, select = document.getElementById('cc-model-inline')) {
-    const match=String(model || '').match(/^(gemini:.+)-(low|medium|high|xhigh)$/);
+    const match=String(model || '').match(/^(gemini:.+)-(minimal|low|medium|high|xhigh)$/i);
     if(!match || !select)return [];
+    const selectedOpt = select.selectedOptions?.[0];
+    if (selectedOpt?.dataset?.effortVariants) {
+        try {
+            const map = JSON.parse(selectedOpt.dataset.effortVariants);
+            const values = Object.values(map);
+            if (values.includes(model) || values.some(v => v.toLowerCase().startsWith(match[1].toLowerCase() + '-'))) {
+                return Object.entries(map).map(([effort, value]) => ({value, effort}));
+            }
+        } catch {}
+    }
     return [...select.options].filter(option=>!option.disabled).flatMap(option=>{
-        const variant=option.value.match(/^(gemini:.+)-(low|medium|high|xhigh)$/);
-        return variant && variant[1]===match[1]?[{value:option.value,effort:variant[2]}]:[];
+        const variant=option.value.match(/^(gemini:.+)-(minimal|low|medium|high|xhigh)$/i);
+        return variant && variant[1]===match[1]?[{value:option.value,effort:variant[2].toLowerCase()}]:[];
     });
+}
+function _selectedOptgroupLabel(select) {
+    const opt = select?.selectedOptions?.[0];
+    const parent = opt?.parentElement;
+    if (parent && String(parent.tagName || '').toUpperCase() === 'OPTGROUP') {
+        return String(parent.label || '');
+    }
+    const active = select?.dataset?.activeHarness;
+    if (active === 'pareto') return 'Pareto';
+    if (active === 'benchmark') return 'Benchmark';
+    return '';
+}
+function _chartEffortTargets(select) {
+    const groupLabel = _selectedOptgroupLabel(select);
+    if (groupLabel !== 'Pareto' && groupLabel !== 'Benchmark') return [];
+    const selectedOpt = select.selectedOptions[0];
+    const parent = selectedOpt?.parentElement;
+    const inOptgroup = parent && String(parent.tagName || '').toUpperCase() === 'OPTGROUP';
+    return [...select.options].filter(opt =>
+        (!inOptgroup || opt.parentElement === parent) && !opt.disabled && opt.dataset?.effort
+    );
+}
+function _selectModelOption(sel, targetOpt) {
+    if (!sel || !targetOpt) return;
+    if (typeof sel.selectedIndex === 'number' && typeof targetOpt.index === 'number') {
+        sel.selectedIndex = targetOpt.index;
+    } else {
+        sel.value = targetOpt.value;
+    }
+}
+function _modelHasEffortControl(model, modelSelect) {
+    if (_supportsEffortValue(model)) return true;
+    if (_geminiEffortVariants(model, modelSelect).length > 1) return true;
+    return new Set(_chartEffortTargets(modelSelect).map(opt => opt.dataset.effort)).size > 1;
+}
+function _presetEffortForModel(modelSelect, fallback = '') {
+    if (!modelSelect) return fallback;
+    const selectedOpt = modelSelect.selectedOptions?.[0];
+    const value = modelSelect.value;
+    return selectedOpt?.dataset?.effort
+        || _geminiEffortVariants(value, modelSelect).find(item => item.value === value)?.effort
+        || fallback;
 }
 function _syncEffortOptionsForModel(selectId, model) {
     const effortSel = document.getElementById(selectId);
     if (!effortSel) return;
-    const variants=selectId==='cc-effort-inline'?_geminiEffortVariants(model):[];
-    for(const option of effortSel.options) {
-        option.hidden=variants.length>1 && !variants.some(item=>item.effort===option.value);
-        option.disabled=option.hidden;
-    }
-    if(variants.length>1) {
-        if(!variants.some(item=>item.effort===effortSel.value))effortSel.value=variants.find(item=>item.value===model)?.effort || variants[0].effort;
+    const modelSel = document.getElementById(_MODEL_SELECT_FOR_EFFORT[selectId] || 'cc-model-inline');
+    const variants = _geminiEffortVariants(model, modelSel);
+    if (variants.length > 1) {
+        for (const option of effortSel.options) {
+            option.hidden = !variants.some(item => item.effort === option.value);
+            option.disabled = option.hidden;
+        }
+        if (!variants.some(item => item.effort === effortSel.value)) {
+            effortSel.value = variants.find(item => item.value === model)?.effort || variants[0].effort;
+        }
         return;
+    }
+    const isFixedGemini = /^gemini:.+-(low|medium|high|xhigh)$/i.test(String(model || '').trim());
+    const chartTargets = isFixedGemini && !_supportsEffortValue(model) ? _chartEffortTargets(modelSel) : [];
+    if (chartTargets.length > 0) {
+        const ownEffort = variants[0]?.effort || modelSel?.selectedOptions?.[0]?.dataset?.effort || '';
+        const allowed = new Set(chartTargets.map(opt => opt.dataset.effort));
+        if (ownEffort) allowed.add(ownEffort);
+        for (const option of effortSel.options) {
+            option.hidden = !allowed.has(option.value);
+            option.disabled = option.hidden;
+        }
+        if (!allowed.has(effortSel.value)) {
+            effortSel.value = ownEffort || chartTargets[0].dataset.effort;
+        }
+        return;
+    }
+    for (const option of effortSel.options) {
+        option.hidden = false;
+        option.disabled = false;
     }
     const maxOpt = effortSel.querySelector('option[value="max"]');
     const xhighOpt = effortSel.querySelector('option[value="xhigh"]');
@@ -174,17 +500,66 @@ function _syncEffortOptionsForModel(selectId, model) {
 
 function _syncMatchingModelOption(sel, effort) {
     if (!sel) return;
-    const variant=_geminiEffortVariants(sel.value,sel).find(item=>item.effort===effort);
-    if(variant){sel.value=variant.value;return;}
+    const selectedOpt = sel.selectedOptions?.[0];
+    if (selectedOpt?.dataset?.effortVariants) {
+        try {
+            const variants = JSON.parse(selectedOpt.dataset.effortVariants);
+            if (variants[effort] && selectedOpt.value !== variants[effort]) {
+                selectedOpt.value = variants[effort];
+                if (typeof _decorateModelUsage === 'function') _decorateModelUsage();
+                return;
+            }
+            if (variants[effort]) return;
+        } catch {}
+    }
+    const variants = _geminiEffortVariants(sel.value, sel);
+    const variant = variants.find(item => item.effort === effort);
+    if (variant) {
+        if (selectedOpt?.value === variant.value && (!selectedOpt.dataset?.effort || selectedOpt.dataset.effort === effort)) {
+            return;
+        }
+        const matchingVariantOpts = Array.from(sel.options).filter(opt => opt.value === variant.value && !opt.disabled);
+        const exactVariant = matchingVariantOpts.find(opt => opt.dataset?.effort === effort)
+            || matchingVariantOpts[0];
+        _selectModelOption(sel, exactVariant || {value: variant.value});
+        return;
+    }
     const val = sel.value;
-    const matchingOpts = Array.from(sel.options).filter(opt => opt.value === val);
+    const matchingOpts = Array.from(sel.options).filter(opt => opt.value === val && !opt.disabled);
     if (matchingOpts.length > 1) {
-        const exact = matchingOpts.find(opt => opt.dataset.effort === effort);
+        const exact = matchingOpts.find(opt => opt.dataset?.effort === effort);
         if (exact) {
-            sel.selectedIndex = exact.index;
-        } else {
-            const fallback = matchingOpts.find(opt => !opt.dataset.effort) || matchingOpts[0];
-            sel.selectedIndex = fallback.index;
+            _selectModelOption(sel, exact);
+            return;
+        }
+        const fallback = matchingOpts.find(opt => !opt.dataset?.effort);
+        if (fallback) {
+            _selectModelOption(sel, fallback);
+            return;
+        }
+    }
+    if (!_supportsEffortValue(val)) {
+        const chartTarget = _chartEffortTargets(sel).find(opt => opt.dataset.effort === effort);
+        if (chartTarget) {
+            _selectModelOption(sel, chartTarget);
+            return;
+        }
+    }
+    const activeHarness = sel.dataset?.activeHarness;
+    if (selectedOpt?.dataset?.effort === effort) return;
+    if ((activeHarness === 'pareto' || activeHarness === 'benchmark')
+        && selectedOpt?.dataset?.effort && selectedOpt.dataset.effort !== effort
+        && typeof selectCascadeModel === 'function') {
+        const buckets = typeof _cascadeBucketsBySlot !== 'undefined' ? (_cascadeBucketsBySlot.get(sel.id) || []) : [];
+        const providerBucket = buckets.find(b => !b.isShowcase && b.models.some(e =>
+            _cascadeEntryMatchesSelector(e, val)
+            || (e.variants && e.variants[effort] && _logicalModelKey(e.stem) === _logicalModelKey(val))));
+        if (providerBucket) {
+            const matchEntry = providerBucket.models.find(e =>
+                _cascadeEntryMatchesSelector(e, val)
+                || (e.variants && e.variants[effort] && _logicalModelKey(e.stem) === _logicalModelKey(val)));
+            const targetVal = matchEntry?.variants?.[effort] || val;
+            selectCascadeModel(sel.id, targetVal, {preferredHarness: providerBucket.id, preferredEffort: effort});
         }
     }
 }
@@ -405,16 +780,23 @@ function initInlineCCControls() {
     }
 
     function _syncEffortVisibility(model) {
-        effortSel.style.display = (_supportsEffortValue(model) || _geminiEffortVariants(model).length>1) ? '' : 'none';
+        effortSel.style.display = _modelHasEffortControl(model, modelSel) ? '' : 'none';
         _syncEffortOptionsForModel('cc-effort-inline', model);
     }
 
     modelSel.addEventListener('change', async () => {
         const revision = ++_inlineCCSelectionRevision;
         ++_ccDropdownPopulateSeq;
+        modelSel.dataset.userPicked = '1';
         const targetConv = State.currentConv;
+        if (targetConv?.id != null) modelSel.dataset.activeHarnessConvId = String(targetConv.id);
         const selectedModel = modelSel.value;
         const selectedOpt = modelSel.selectedOptions[0];
+        // A spent quota is a warning, not a locked door: the snapshot can lag
+        // the provider and the window may reset while the user is deciding.
+        if (selectedOpt?.dataset?.usage === 'full') {
+            showToast(`${selectedOpt.textContent} — the provider may refuse this turn until the window resets.`, 7000);
+        }
         const presetEffort = selectedOpt?.dataset?.effort || _geminiEffortVariants(selectedModel).find(item=>item.value===selectedModel)?.effort
             || _preferredModelEffort(selectedModel) || effortSel.value || 'high';
         _rememberExplicitCCModel(State.currentConvId, selectedModel);
@@ -424,6 +806,8 @@ function initInlineCCControls() {
         }
         _syncEffortVisibility(selectedModel);
         _syncMatchingModelOption(modelSel, effortSel.value);
+        if (typeof _syncCascadeModPills === 'function') _syncCascadeModPills('cc-model-inline');
+        if (typeof _rememberHarnessModel === 'function') _rememberHarnessModel(modelSel.dataset?.activeHarness, modelSel.value);
         try { localStorage.setItem(`exo-model-effort:${selectedModel}`, effortSel.value); } catch {}
         await saveCC({cc_model: selectedModel, cc_effort: effortSel.value});
         if (State.currentConv !== targetConv || revision !== _inlineCCSelectionRevision) return;
@@ -439,11 +823,23 @@ function initInlineCCControls() {
         ++_inlineCCSelectionRevision;
         ++_ccDropdownPopulateSeq;
         const effort = effortSel.value;
-        try { localStorage.setItem(`exo-model-effort:${modelSel.value}`, effort); } catch {}
-        if (State.currentConv) State.currentConv.cc_effort = effort;
+        const prevModel = modelSel.value;
         _syncMatchingModelOption(modelSel, effort);
+        if (modelSel.value !== prevModel) {
+            _syncEffortVisibility(modelSel.value);
+        }
+        try { localStorage.setItem(`exo-model-effort:${modelSel.value}`, effortSel.value); } catch {}
+        if (State.currentConv) {
+            State.currentConv.cc_effort = effortSel.value;
+            State.currentConv.cc_model = modelSel.value;
+        }
         _rememberExplicitCCModel(State.currentConvId, modelSel.value);
-        await saveCC({cc_effort:effort,cc_model:modelSel.value});
+        if (typeof _syncCascadeModPills === 'function') _syncCascadeModPills('cc-model-inline');
+        if (typeof _rememberHarnessModel === 'function') _rememberHarnessModel(modelSel.dataset?.activeHarness, modelSel.value);
+        await saveCC({cc_effort: effortSel.value, cc_model: modelSel.value});
+        if (modelSel.value !== prevModel && State.currentConv && typeof _invalidateSkillsCache === 'function') {
+            _invalidateSkillsCache();
+        }
     });
 
     // Llama Server models are now appended by populateCCModelDropdowns()

@@ -34,9 +34,9 @@ async def test_native_model_permission_contract(harness, tmp_path, monkeypatch, 
     workspace.mkdir()
     if harness == "antigravity":
         (workspace / ".git").mkdir()  # anchor agy's workspace/hooks discovery
-    for name in ("LOOM_AGENT_RUN_ID", "LOOM_PARENT_RUN_ID", "LOOM_CLIENT_INSTANCE_ID", "LOOM_BACKSTAGE_PARENT_ID"):
+    for name in ("LOOM_AGENT_RUN_ID", "LOOM_PARENT_RUN_ID", "LOOM_CLIENT_INSTANCE_ID", "LOOM_NROL_OPERATOR", "LOOM_BACKSTAGE_PARENT_ID"):
         monkeypatch.delenv(name, raising=False)
-    pass
+    monkeypatch.setenv("NROL_AO_AUTO_MCP", "0")
     monkeypatch.setattr(codex_client, "_agent_control_mcp_config", lambda *a, **k: None)
     monkeypatch.setattr(server, "_permission_rules", {})
     monkeypatch.setattr(server, "_pending_hook_permissions", {})

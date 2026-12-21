@@ -179,3 +179,40 @@ async def test_batch_transport_is_exact_run_scoped_and_legacy_compatible(monkeyp
     assert modern.frames[0]["events"] == legacy.frames
     assert len(legacy.frames) == 12
     assert not stranger.frames
+
+
+async def test_repeated_informational_events_cost_one_row_not_one_each(monkeypatch):
+    """A provider heartbeat must not become a commit: 200 identical session_info
+    events persist once. Before coalescing this produced 200 rows and 200
+    transactions, the shape seen on a 58-minute local child."""
+    run = await make_run("informational-child")
+    original = db.write_transaction
+    transactions = []
+
+    @asynccontextmanager
+    async def counted():
+        transactions.append(1)
+        async with original() as connection:
+            yield connection
+
+    monkeypatch.setattr(db, "write_transaction", counted)
+    writer = ChildEventWriter(run)
+    for _ in range(200):
+        await writer.emit("session_info", {"session_id": "s-1", "model": "m-1"})
+    await writer.close()
+    history = await db.list_agent_events(run["run_id"], limit=500)
+    assert len(history) == 1
+    assert len(transactions) <= 2
+
+
+async def test_changing_informational_payloads_coalesce_but_identity_changes_persist():
+    run = await make_run("informational-identity")
+    writer = ChildEventWriter(run)
+    writer.informational_interval = 60
+    for progress in range(50):
+        await writer.emit("session_info", {"session_id": "s-1", "model": "m-1", "progress": progress})
+    await writer.emit("session_info", {"session_id": "s-2", "model": "m-2"})
+    await writer.close()
+    history = await db.list_agent_events(run["run_id"], limit=500)
+    assert 2 <= len(history) <= 3
+    assert history[-1]["payload"]["model"] == "m-2"

@@ -40,14 +40,19 @@ Warnings can decorate an ask; they cannot create a denial or revoke an
 automatic allow. Invalid requests fail structurally. Only an explicit human
 resolution may be recorded as `user_denied`.
 
-### Opt-in: Trust — destructive review only
+### Opt-in: Full Trust * (`trust_review`)
 
-The separate `trust_review` profile auto-allows all valid bridged requests except
-recognized destructive operations. This includes unknown commands, outside-workspace
-access, network requests and sensitive reads. It intentionally grants more access
-than Trusted. New conversations default to Trusted; saved conversations keep their
-existing profile, and forks inherit it. Legacy rows without a profile retain the
-Balanced fallback. The original three profiles' decision rules are unchanged.
+The separate `trust_review` profile (**Full Trust \***) auto-allows all valid
+bridged requests (including plan mode `EnterPlanMode`/`ExitPlanMode`,
+`enter_plan_mode`/`exit_plan_mode`, and `Edit`/`Write` operations while silently
+saving pre-write recovery blobs) except recognized destructive operations and
+unbacked deletions. This includes unknown commands, outside-workspace access,
+network requests and sensitive reads. It intentionally grants more access than
+Trusted. Strict, Balanced, and Trusted continue to require user review for
+plan mode requests. New conversations default to Trusted (overridable in
+machine settings); saved conversations keep their existing profile, and forks
+inherit it. Legacy rows without a profile retain the Balanced fallback. The
+original three profiles' decision rules are unchanged.
 
 Pending approvals produce a global bell notice in every profile, including
 Trusted. That notice carries request and conversation identity only. The tool
@@ -55,11 +60,14 @@ payload and approval authority remain on the owning page or explicit Admin
 supervision. Automatically allowed tools do not become pending approvals.
 
 Recognized deletion/clearing tools, native file deletions, delete-file patches,
-literal delete/format commands, forced copy/move, Robocopy mirror/purge, and explicit
-Git discard/deletion/force-push operations require one-time approval. Existing branch
-grants cannot override this review, and these cards offer no Allow for Branch.
-Recursive scans and quoted command descriptions alone are not destructive evidence.
-The same pending request, user notes, cancellation, and admin approval flow is reused.
+literal delete/format commands, unquoted wrapper deletes (`cmd /c del ...`,
+`powershell -Command Remove-Item ...`), `find -delete`/`-exec rm`, `xargs` deletes,
+loop-driven deletes, forced copy/move, Robocopy mirror/purge, unbacked (`NOT BACKED UP`)
+pre-delete targets, and explicit Git discard/deletion/force-push operations require
+one-time approval. Existing branch grants cannot override this review, and these
+cards offer no Allow for Branch. Recursive scans and quoted command descriptions
+alone are not destructive evidence. The same pending request, user notes,
+cancellation, and admin approval flow is reused.
 
 Detection is bounded structural recognition, **not a safety guarantee**. Arbitrary
 scripts, aliases, encoded programs, unrecognized tools or destructive effects inside
@@ -72,13 +80,19 @@ mode is deliberate trust in the agent, with a review opportunity for known opera
 ### File-preservation precondition
 
 Recognized in-workspace structured mutations additionally pass
-`exo/workspace/workspace_integrity.py` before any automatic allow. Existing-file replacements,
-recognized deletions and large replacements require one-time review in every
-profile; branch grants cannot bypass it. Preimages include ignored files and live
-bytes are rechecked after an approval wait. This is separate from the Lean-proven
-profile table, not a change to its decision fixtures. Audits expose the profile
-decision and `effective_decision` separately. See `docs/features/WORKSPACE_INTEGRITY.md` for
-coverage, resource limits and native/shell gaps.
+`exo/workspace/workspace_integrity.py` before any automatic allow. Existing-file
+replacements, recognized deletions and large replacements capture verified pre-write
+recovery blobs in every profile, and require one-time review in `strict`,
+`balanced`, and `trusted` (branch grants cannot bypass it). Under `trust_review`
+(**Full Trust \***), non-delete `Edit`/`Write` mutations still capture verified
+pre-write recovery blobs and revalidate before returning `allow`, but do not pause
+for a blocking prompt; structured file deletions and `NOT BACKED UP` shell
+pre-delete checks still require one-time review. Preimages include ignored files
+and live bytes are rechecked before authorizing. This is separate from the
+Lean-proven profile table, not a change to its decision fixtures. Audits expose the
+profile decision and `effective_decision` separately. See
+`docs/features/WORKSPACE_INTEGRITY.md` for coverage, resource limits and
+native/shell gaps.
 
 “Allow for Branch” creates a structured rule derived by Loom, not a
 provider-supplied policy amendment. A rule applies only when
@@ -288,7 +302,7 @@ depends on its native settings too. Weave remains unchanged.
 
 The implementation now enforces the policy at `/api/cc-permission`. A persisted
 conversation `permission_profile` selects Strict, Balanced, Trusted (new-chat default), or
-Trust — destructive review only
+Full Trust * (`trust_review`)
 in Settings. Old shadow environment flags no longer control live behavior.
 Sanitized audits retain the decision and profile; new records mark the legacy
 outcome `not_evaluated`. Old exact/tool-wide caches are not consulted.
@@ -310,3 +324,23 @@ strict handling
 of *bridged requests*, not a read-only filesystem or identical native prompt counts.
 No provider installs a session-wide grant from Loom's “Allow for Branch”.
 
+
+
+### Workspace Push Airlock (`PushFiles`)
+
+External file copies invoked via `loom-agent-control.push_files` bypass general
+workspace isolation refusals and sandbox roots by executing inside Loom's backend
+only after passing a non-bypassable push gate:
+
+- **Workspace-persistent grants:** Saved per canonical workspace in
+  `workspace_push_grants` (SQLite) and manageable in Settings (`Permissions`).
+  Matching destination folders and their subfolders are auto-allowed across
+  restarts, including overwrites (Loom keeps pre-overwrite recovery backups
+  under `LOOM_WORKSPACE_RECOVERY_DIR/push-overwrites`).
+- **Full Trust \* never bypasses unapproved pushes:** Even in `trust_review`,
+  pushing to an unapproved external folder always prompts with `Allow once`,
+  `Allow always` (choosing a safe destination ceiling), or `Deny` (always one-off).
+- **Elevated Maintenance Access** applies only to Main Loom workspaces at or inside
+  the Loom checkout (`CODE_ROOT`), including Main `ExoHome` when located there.
+  Cross-instance file requests go through normal permission review, and `push_files`
+  can target named Loom folders with explicit instance-storage and SQLite warnings.

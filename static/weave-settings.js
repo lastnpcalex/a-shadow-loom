@@ -30,6 +30,7 @@ window.WeaveSettings = (() => {
         host = document.createElement('div'); host.id = 'weave-controls';
         document.getElementById('cfg-overrides-weave').append(host);
         const note = document.createElement('p');
+        note.id = 'weave-control-guidance';
         note.textContent = 'Blank controls inherit model defaults. Thinking and prose share the generation ceiling; response size is a writing preference.';
         host.append(note);
         const advanced = document.createElement('details');
@@ -86,6 +87,11 @@ window.WeaveSettings = (() => {
         build(); current = conv;
         const serial = ++requestSerial;
         const saved = parse(conv.weave_settings);
+        const minimal = [true, 1, '1', 'true'].includes(conv.system_only);
+        document.getElementById('weave-control-guidance').textContent = minimal
+            ? 'Your system message controls style and length. Writing preferences below apply when compatible. Private OODA is optional continuity guidance; it does not enable model thinking. Thinking and the visible answer share the generation ceiling.'
+            : 'Blank controls inherit model defaults. Thinking and prose share the generation ceiling; response size is a writing preference.';
+        controls.response_length.options[0].textContent = minimal ? 'Inherit system message' : 'Inherit default';
         for (const [key, input] of Object.entries(controls)) {
             input.value = key === 'cast' ? (saved.cast ? JSON.stringify(saved.cast, null, 2) : '') : (saved[key] ?? '');
             input.disabled = false;
@@ -96,6 +102,8 @@ window.WeaveSettings = (() => {
         try {
             const data = await API.get(`/api/conversations/${conv.id}/weave/capabilities`);
             if (serial !== requestSerial) return;
+            controls.thinking.options[0].textContent = minimal && data.capabilities?.thinking
+                ? 'Inherit Minimal default' : 'Inherit model default';
             for (const [key, input] of Object.entries(controls)) {
                 input.placeholder ||= String(data.effective?.[key] ?? '');
                 if (!data.local || (['thinking', 'reasoning_effort', 'reasoning_budget'].includes(key) && !data.capabilities?.[key])) {
@@ -106,6 +114,11 @@ window.WeaveSettings = (() => {
             status.textContent = data.error ? `Could not verify controls: ${data.error}` :
                 !data.local ? 'These controls require llama-server.' :
                 `Local model: ${data.capabilities.tools ? 'world tools available' : 'world tools unverified; use legacy full Weave'}. Unsupported thinking controls are disabled.`;
+            if (minimal && data.local && !data.error) {
+                status.textContent = data.capabilities.thinking
+                    ? `Effective thinking: ${data.effective?.thinking || 'auto'}. Minimal Weave defaults model thinking off unless you select a thinking control. On or auto can spend the generation ceiling before the visible answer; raise the ceiling if needed.`
+                    : 'This backend does not advertise a thinking switch. Its reasoning may share the generation ceiling with the answer; raise the ceiling if the answer is cut short.';
+            }
         } catch (error) { if (serial === requestSerial) status.textContent = `Could not verify controls: ${error.message}`; }
     }
     function read() {

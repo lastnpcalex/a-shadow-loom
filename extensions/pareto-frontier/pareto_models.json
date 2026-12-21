@@ -1,0 +1,2935 @@
+{
+  "description": "Benchmark performance and pricing database for Pareto frontier model analysis.",
+  "version": "2026.1",
+  "floor_model_id": "qwen3.8-27b",
+  "scoring_weights": {
+    "artificial_analysis_quality": 1.0,
+    "lmsys_elo": 0.0,
+    "deepswe_or_swebench": 0.0,
+    "livecodebench": 0.0
+  },
+  "models": [
+    {
+      "id": "claude-fable-5.2-max",
+      "name": "Claude Fable 5.2 (max)",
+      "provider": "Anthropic",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 65
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 65,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-13"
+      },
+      "cost_in_per_m": 1.378207,
+      "cost_out_per_m": 40.155317,
+      "blended_cost": 11.0725,
+      "openrouter_actual": {
+        "in_per_m": 1.378207,
+        "out_per_m": 40.155317,
+        "blended_per_m": 11.0725,
+        "cache_hit_rate": 0.894,
+        "providers": 5,
+        "permaslug": "anthropic/claude-fable-5.2-20261109",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-fable-5.2-20261109&variant=standard&shape=v7",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 8.0,
+        "out_per_m": 40.0,
+        "blended_per_m": 16.0,
+        "permaslug": "anthropic/claude-fable-5.2-20261109",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-13 + aa_v5.0_web"
+    },
+    {
+      "id": "claude-fable-5.2-xhigh",
+      "name": "Claude Fable 5.2 (xhigh)",
+      "provider": "Anthropic",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 62
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 62,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-13"
+      },
+      "cost_in_per_m": 1.378207,
+      "cost_out_per_m": 40.155317,
+      "blended_cost": 11.0725,
+      "openrouter_actual": {
+        "in_per_m": 1.378207,
+        "out_per_m": 40.155317,
+        "blended_per_m": 11.0725,
+        "cache_hit_rate": 0.894,
+        "providers": 5,
+        "permaslug": "anthropic/claude-fable-5.2-20261109",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-fable-5.2-20261109&variant=standard&shape=v7",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 8.0,
+        "out_per_m": 40.0,
+        "blended_per_m": 16.0,
+        "permaslug": "anthropic/claude-fable-5.2-20261109",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-13 + aa_v5.0_web"
+    },
+    {
+      "id": "claude-fable-5.2-high",
+      "name": "Claude Fable 5.2 (high)",
+      "provider": "Anthropic",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 62
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 62,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-13"
+      },
+      "cost_in_per_m": 1.378207,
+      "cost_out_per_m": 40.155317,
+      "blended_cost": 11.0725,
+      "openrouter_actual": {
+        "in_per_m": 1.378207,
+        "out_per_m": 40.155317,
+        "blended_per_m": 11.0725,
+        "cache_hit_rate": 0.894,
+        "providers": 5,
+        "permaslug": "anthropic/claude-fable-5.2-20261109",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-fable-5.2-20261109&variant=standard&shape=v7",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 8.0,
+        "out_per_m": 40.0,
+        "blended_per_m": 16.0,
+        "permaslug": "anthropic/claude-fable-5.2-20261109",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-13 + aa_v5.0_web"
+    },
+    {
+      "id": "gpt-6.2-astra-max",
+      "name": "GPT-6.2 Astra (max)",
+      "provider": "OpenAI",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 62
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 62,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-17"
+      },
+      "cost_in_per_m": 1.552899,
+      "cost_out_per_m": 40.333784,
+      "blended_cost": 11.2481,
+      "openrouter_actual": {
+        "in_per_m": 1.552899,
+        "out_per_m": 40.333784,
+        "blended_per_m": 11.2481,
+        "cache_hit_rate": 0.8977,
+        "providers": 8,
+        "permaslug": "openai/gpt-6.2-astra-20261117",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.2-astra-20261117&variant=standard&shape=v7",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 8.0,
+        "out_per_m": 40.0,
+        "blended_per_m": 16.0,
+        "permaslug": "openai/gpt-6.2-astra-20261117",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-17 + aa_v5.0_web"
+    },
+    {
+      "id": "gpt-6.2-astra-xhigh",
+      "name": "GPT-6.2 Astra (xhigh)",
+      "provider": "OpenAI",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 62
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 62,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-17"
+      },
+      "cost_in_per_m": 1.552899,
+      "cost_out_per_m": 40.333784,
+      "blended_cost": 11.2481,
+      "openrouter_actual": {
+        "in_per_m": 1.552899,
+        "out_per_m": 40.333784,
+        "blended_per_m": 11.2481,
+        "cache_hit_rate": 0.8977,
+        "providers": 8,
+        "permaslug": "openai/gpt-6.2-astra-20261117",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.2-astra-20261117&variant=standard&shape=v7",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 8.0,
+        "out_per_m": 40.0,
+        "blended_per_m": 16.0,
+        "permaslug": "openai/gpt-6.2-astra-20261117",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-17 + aa_v5.0_web"
+    },
+    {
+      "id": "gemini-4-neon-xhigh",
+      "name": "Gemini 4 Neon (xhigh)",
+      "provider": "Google",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 61
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 61,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-20"
+      },
+      "cost_in_per_m": 0.505895,
+      "cost_out_per_m": 14.264336,
+      "blended_cost": 3.9455,
+      "openrouter_actual": {
+        "in_per_m": 0.505895,
+        "out_per_m": 14.264336,
+        "blended_per_m": 3.9455,
+        "cache_hit_rate": 0.8654,
+        "providers": 7,
+        "permaslug": "google/gemini-4-neon-20261118",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=google/gemini-4-neon-20261118&variant=standard&shape=v7",
+        "accessed": "2026-11-20 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 3.0,
+        "out_per_m": 15.0,
+        "blended_per_m": 6.0,
+        "permaslug": "google/gemini-4-neon-20261118",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-20 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-20 + aa_v5.0_web"
+    },
+    {
+      "id": "gemini-4-carbon-high",
+      "name": "Gemini 4 Carbon (high)",
+      "provider": "Google",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 60
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 60,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-13"
+      },
+      "cost_in_per_m": 0.534288,
+      "cost_out_per_m": 10.754089,
+      "blended_cost": 3.0892,
+      "openrouter_actual": {
+        "in_per_m": 0.534288,
+        "out_per_m": 10.754089,
+        "blended_per_m": 3.0892,
+        "cache_hit_rate": 0.812,
+        "providers": 7,
+        "permaslug": "google/gemini-4-carbon-20261110",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=google/gemini-4-carbon-20261110&variant=standard&shape=v7",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "google/gemini-4-carbon-20261110",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-13 + aa_v5.0_web"
+    },
+    {
+      "id": "gpt-6.2-astra-high",
+      "name": "GPT-6.2 Astra (high)",
+      "provider": "OpenAI",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 60
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 60,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-17"
+      },
+      "cost_in_per_m": 1.552899,
+      "cost_out_per_m": 40.333784,
+      "blended_cost": 11.2481,
+      "openrouter_actual": {
+        "in_per_m": 1.552899,
+        "out_per_m": 40.333784,
+        "blended_per_m": 11.2481,
+        "cache_hit_rate": 0.8977,
+        "providers": 8,
+        "permaslug": "openai/gpt-6.2-astra-20261117",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.2-astra-20261117&variant=standard&shape=v7",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 8.0,
+        "out_per_m": 40.0,
+        "blended_per_m": 16.0,
+        "permaslug": "openai/gpt-6.2-astra-20261117",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-17 + aa_v5.0_web"
+    },
+    {
+      "id": "gemini-4-neon-high",
+      "name": "Gemini 4 Neon (high)",
+      "provider": "Google",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 60
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 60,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-20"
+      },
+      "cost_in_per_m": 0.505895,
+      "cost_out_per_m": 14.264336,
+      "blended_cost": 3.9455,
+      "openrouter_actual": {
+        "in_per_m": 0.505895,
+        "out_per_m": 14.264336,
+        "blended_per_m": 3.9455,
+        "cache_hit_rate": 0.8654,
+        "providers": 7,
+        "permaslug": "google/gemini-4-neon-20261118",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=google/gemini-4-neon-20261118&variant=standard&shape=v7",
+        "accessed": "2026-11-20 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 3.0,
+        "out_per_m": 15.0,
+        "blended_per_m": 6.0,
+        "permaslug": "google/gemini-4-neon-20261118",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-20 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-20 + aa_v5.0_web"
+    },
+    {
+      "id": "claude-opus-5.5-max-fb",
+      "name": "Claude Opus 5.5 (max, fallback)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 58
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 58,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.738686,
+      "cost_out_per_m": 20.518954,
+      "blended_cost": 5.6838,
+      "openrouter_actual": {
+        "in_per_m": 0.738686,
+        "out_per_m": 20.518954,
+        "blended_per_m": 5.6838,
+        "cache_hit_rate": 0.8927,
+        "providers": 11,
+        "permaslug": "anthropic/claude-opus-5.5-20260921",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-opus-5.5-20260921&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 4.0,
+        "out_per_m": 20.0,
+        "blended_per_m": 8.0,
+        "permaslug": "anthropic/claude-opus-5.5-20260921",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gemini-4-carbon-medium",
+      "name": "Gemini 4 Carbon (medium)",
+      "provider": "Google",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 58
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 58,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-13"
+      },
+      "cost_in_per_m": 0.534288,
+      "cost_out_per_m": 10.754089,
+      "blended_cost": 3.0892,
+      "openrouter_actual": {
+        "in_per_m": 0.534288,
+        "out_per_m": 10.754089,
+        "blended_per_m": 3.0892,
+        "cache_hit_rate": 0.812,
+        "providers": 7,
+        "permaslug": "google/gemini-4-carbon-20261110",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=google/gemini-4-carbon-20261110&variant=standard&shape=v7",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "google/gemini-4-carbon-20261110",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-13 + aa_v5.0_web"
+    },
+    {
+      "id": "claude-opus-5.5-xhigh-fb",
+      "name": "Claude Opus 5.5 (xhigh, fallback)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 57
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 57,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.738686,
+      "cost_out_per_m": 20.518954,
+      "blended_cost": 5.6838,
+      "openrouter_actual": {
+        "in_per_m": 0.738686,
+        "out_per_m": 20.518954,
+        "blended_per_m": 5.6838,
+        "cache_hit_rate": 0.8927,
+        "providers": 11,
+        "permaslug": "anthropic/claude-opus-5.5-20260921",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-opus-5.5-20260921&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 4.0,
+        "out_per_m": 20.0,
+        "blended_per_m": 8.0,
+        "permaslug": "anthropic/claude-opus-5.5-20260921",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gpt-6-astra-max",
+      "name": "GPT-6 Astra (max)",
+      "provider": "OpenAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 57
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 57,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 2.560163,
+      "cost_out_per_m": 50.057746,
+      "blended_cost": 14.4346,
+      "openrouter_actual": {
+        "in_per_m": 2.560163,
+        "out_per_m": 50.057746,
+        "blended_per_m": 14.4346,
+        "cache_hit_rate": 0.8749,
+        "providers": 8,
+        "permaslug": "openai/gpt-6-astra-20260903",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6-astra-20260903&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 10.0,
+        "out_per_m": 50.0,
+        "blended_per_m": 20.0,
+        "permaslug": "openai/gpt-6-astra-20260903",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gpt-6.2-astra-medium",
+      "name": "GPT-6.2 Astra (medium)",
+      "provider": "OpenAI",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 57
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 57,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-17"
+      },
+      "cost_in_per_m": 1.552899,
+      "cost_out_per_m": 40.333784,
+      "blended_cost": 11.2481,
+      "openrouter_actual": {
+        "in_per_m": 1.552899,
+        "out_per_m": 40.333784,
+        "blended_per_m": 11.2481,
+        "cache_hit_rate": 0.8977,
+        "providers": 8,
+        "permaslug": "openai/gpt-6.2-astra-20261117",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.2-astra-20261117&variant=standard&shape=v7",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 8.0,
+        "out_per_m": 40.0,
+        "blended_per_m": 16.0,
+        "permaslug": "openai/gpt-6.2-astra-20261117",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-17 + aa_v5.0_web"
+    },
+    {
+      "id": "gpt-6.2-sol-max",
+      "name": "GPT-6.2 Sol (max)",
+      "provider": "OpenAI",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 57
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 57,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-17"
+      },
+      "cost_in_per_m": 0.373187,
+      "cost_out_per_m": 10.135347,
+      "blended_cost": 2.8137,
+      "openrouter_actual": {
+        "in_per_m": 0.373187,
+        "out_per_m": 10.135347,
+        "blended_per_m": 2.8137,
+        "cache_hit_rate": 0.8998,
+        "providers": 8,
+        "permaslug": "openai/gpt-6.2-sol-20261117",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.2-sol-20261117&variant=standard&shape=v7",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "openai/gpt-6.2-sol-20261117",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-17 + aa_v5.0_web"
+    },
+    {
+      "id": "gpt-6.2-sol-xhigh",
+      "name": "GPT-6.2 Sol (xhigh)",
+      "provider": "OpenAI",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 57
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 57,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-17"
+      },
+      "cost_in_per_m": 0.373187,
+      "cost_out_per_m": 10.135347,
+      "blended_cost": 2.8137,
+      "openrouter_actual": {
+        "in_per_m": 0.373187,
+        "out_per_m": 10.135347,
+        "blended_per_m": 2.8137,
+        "cache_hit_rate": 0.8998,
+        "providers": 8,
+        "permaslug": "openai/gpt-6.2-sol-20261117",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.2-sol-20261117&variant=standard&shape=v7",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "openai/gpt-6.2-sol-20261117",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-17 + aa_v5.0_web"
+    },
+    {
+      "id": "claude-fable-5.2-medium",
+      "name": "Claude Fable 5.2 (medium)",
+      "provider": "Anthropic",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 56
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 56,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-13"
+      },
+      "cost_in_per_m": 1.378207,
+      "cost_out_per_m": 40.155317,
+      "blended_cost": 11.0725,
+      "openrouter_actual": {
+        "in_per_m": 1.378207,
+        "out_per_m": 40.155317,
+        "blended_per_m": 11.0725,
+        "cache_hit_rate": 0.894,
+        "providers": 5,
+        "permaslug": "anthropic/claude-fable-5.2-20261109",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-fable-5.2-20261109&variant=standard&shape=v7",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 8.0,
+        "out_per_m": 40.0,
+        "blended_per_m": 16.0,
+        "permaslug": "anthropic/claude-fable-5.2-20261109",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-13 + aa_v5.0_web"
+    },
+    {
+      "id": "gpt-6.1-sol-max",
+      "name": "GPT-6.1 Sol (max)",
+      "provider": "OpenAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 55
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 55,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.465206,
+      "cost_out_per_m": 10.060426,
+      "blended_cost": 2.864,
+      "openrouter_actual": {
+        "in_per_m": 0.465206,
+        "out_per_m": 10.060426,
+        "blended_per_m": 2.864,
+        "cache_hit_rate": 0.8546,
+        "providers": 9,
+        "permaslug": "openai/gpt-6.1-sol-20260929",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.1-sol-20260929&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "openai/gpt-6.1-sol-20260929",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gemini-4-neon-medium",
+      "name": "Gemini 4 Neon (medium)",
+      "provider": "Google",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 55
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 55,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-20"
+      },
+      "cost_in_per_m": 0.505895,
+      "cost_out_per_m": 14.264336,
+      "blended_cost": 3.9455,
+      "openrouter_actual": {
+        "in_per_m": 0.505895,
+        "out_per_m": 14.264336,
+        "blended_per_m": 3.9455,
+        "cache_hit_rate": 0.8654,
+        "providers": 7,
+        "permaslug": "google/gemini-4-neon-20261118",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=google/gemini-4-neon-20261118&variant=standard&shape=v7",
+        "accessed": "2026-11-20 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 3.0,
+        "out_per_m": 15.0,
+        "blended_per_m": 6.0,
+        "permaslug": "google/gemini-4-neon-20261118",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-20 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-20 + aa_v5.0_web"
+    },
+    {
+      "id": "claude-sonnet-5.5-max-fb",
+      "name": "Claude Sonnet 5.5 (max, fallback)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 54
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 54,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.545699,
+      "cost_out_per_m": 10.013259,
+      "blended_cost": 2.9126,
+      "openrouter_actual": {
+        "in_per_m": 0.545699,
+        "out_per_m": 10.013259,
+        "blended_per_m": 2.9126,
+        "cache_hit_rate": 0.8068,
+        "providers": 10,
+        "permaslug": "anthropic/claude-sonnet-5.5-20260928",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-sonnet-5.5-20260928&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "anthropic/claude-sonnet-5.5-20260928",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gemini-4-carbon-low",
+      "name": "Gemini 4 Carbon (low)",
+      "provider": "Google",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 54
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 54,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-13"
+      },
+      "cost_in_per_m": 0.534288,
+      "cost_out_per_m": 10.754089,
+      "blended_cost": 3.0892,
+      "openrouter_actual": {
+        "in_per_m": 0.534288,
+        "out_per_m": 10.754089,
+        "blended_per_m": 3.0892,
+        "cache_hit_rate": 0.812,
+        "providers": 7,
+        "permaslug": "google/gemini-4-carbon-20261110",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=google/gemini-4-carbon-20261110&variant=standard&shape=v7",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "google/gemini-4-carbon-20261110",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-13 + aa_v5.0_web"
+    },
+    {
+      "id": "gemini-4-hydrogen-xhigh",
+      "name": "Gemini 4 Hydrogen (xhigh)",
+      "provider": "Google",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 54
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 54,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-13"
+      },
+      "cost_in_per_m": 0.370696,
+      "cost_out_per_m": 7.015886,
+      "blended_cost": 2.032,
+      "openrouter_actual": {
+        "in_per_m": 0.370696,
+        "out_per_m": 7.015886,
+        "blended_per_m": 2.032,
+        "cache_hit_rate": 0.7694,
+        "providers": 7,
+        "permaslug": "google/gemini-4-hydrogen-20261112",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=google/gemini-4-hydrogen-20261112&variant=standard&shape=v7",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 1.5,
+        "out_per_m": 7.5,
+        "blended_per_m": 3.0,
+        "permaslug": "google/gemini-4-hydrogen-20261112",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-13 + aa_v5.0_web"
+    },
+    {
+      "id": "claude-fable-5.2-low",
+      "name": "Claude Fable 5.2 (low)",
+      "provider": "Anthropic",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 54
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 54,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-13"
+      },
+      "cost_in_per_m": 1.378207,
+      "cost_out_per_m": 40.155317,
+      "blended_cost": 11.0725,
+      "openrouter_actual": {
+        "in_per_m": 1.378207,
+        "out_per_m": 40.155317,
+        "blended_per_m": 11.0725,
+        "cache_hit_rate": 0.894,
+        "providers": 5,
+        "permaslug": "anthropic/claude-fable-5.2-20261109",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-fable-5.2-20261109&variant=standard&shape=v7",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 8.0,
+        "out_per_m": 40.0,
+        "blended_per_m": 16.0,
+        "permaslug": "anthropic/claude-fable-5.2-20261109",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-13 + aa_v5.0_web"
+    },
+    {
+      "id": "gpt-6.1-sol-xhigh",
+      "name": "GPT-6.1 Sol (xhigh)",
+      "provider": "OpenAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 52
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 52,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.465206,
+      "cost_out_per_m": 10.060426,
+      "blended_cost": 2.864,
+      "openrouter_actual": {
+        "in_per_m": 0.465206,
+        "out_per_m": 10.060426,
+        "blended_per_m": 2.864,
+        "cache_hit_rate": 0.8546,
+        "providers": 9,
+        "permaslug": "openai/gpt-6.1-sol-20260929",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.1-sol-20260929&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "openai/gpt-6.1-sol-20260929",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "claude-opus-5.5-high-fb",
+      "name": "Claude Opus 5.5 (high, fallback)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 52
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 52,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.738686,
+      "cost_out_per_m": 20.518954,
+      "blended_cost": 5.6838,
+      "openrouter_actual": {
+        "in_per_m": 0.738686,
+        "out_per_m": 20.518954,
+        "blended_per_m": 5.6838,
+        "cache_hit_rate": 0.8927,
+        "providers": 11,
+        "permaslug": "anthropic/claude-opus-5.5-20260921",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-opus-5.5-20260921&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 4.0,
+        "out_per_m": 20.0,
+        "blended_per_m": 8.0,
+        "permaslug": "anthropic/claude-opus-5.5-20260921",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gpt-6.2-sol-high",
+      "name": "GPT-6.2 Sol (high)",
+      "provider": "OpenAI",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 52
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 52,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-17"
+      },
+      "cost_in_per_m": 0.373187,
+      "cost_out_per_m": 10.135347,
+      "blended_cost": 2.8137,
+      "openrouter_actual": {
+        "in_per_m": 0.373187,
+        "out_per_m": 10.135347,
+        "blended_per_m": 2.8137,
+        "cache_hit_rate": 0.8998,
+        "providers": 8,
+        "permaslug": "openai/gpt-6.2-sol-20261117",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.2-sol-20261117&variant=standard&shape=v7",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "openai/gpt-6.2-sol-20261117",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-17 + aa_v5.0_web"
+    },
+    {
+      "id": "gpt-6.1-terra-max",
+      "name": "GPT-6.1 Terra (max)",
+      "provider": "OpenAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 51
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 51,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.198417,
+      "cost_out_per_m": 4.776835,
+      "blended_cost": 1.343,
+      "openrouter_actual": {
+        "in_per_m": 0.198417,
+        "out_per_m": 4.776835,
+        "blended_per_m": 1.343,
+        "cache_hit_rate": 0.8928,
+        "providers": 4,
+        "permaslug": "openai/gpt-6.1-terra-20261026",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.1-terra-20261026&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 1.0,
+        "out_per_m": 5.0,
+        "blended_per_m": 2.0,
+        "permaslug": "openai/gpt-6.1-terra-20261026",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gemini-4-hydrogen-high",
+      "name": "Gemini 4 Hydrogen (high)",
+      "provider": "Google",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 51
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 51,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-13"
+      },
+      "cost_in_per_m": 0.370696,
+      "cost_out_per_m": 7.015886,
+      "blended_cost": 2.032,
+      "openrouter_actual": {
+        "in_per_m": 0.370696,
+        "out_per_m": 7.015886,
+        "blended_per_m": 2.032,
+        "cache_hit_rate": 0.7694,
+        "providers": 7,
+        "permaslug": "google/gemini-4-hydrogen-20261112",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=google/gemini-4-hydrogen-20261112&variant=standard&shape=v7",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 1.5,
+        "out_per_m": 7.5,
+        "blended_per_m": 3.0,
+        "permaslug": "google/gemini-4-hydrogen-20261112",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-13 + aa_v5.0_web"
+    },
+    {
+      "id": "gemini-4-argon-high",
+      "name": "Gemini 4 Argon (high)",
+      "provider": "Google",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 50
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 50,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.570972,
+      "cost_out_per_m": 10.102169,
+      "blended_cost": 2.9538,
+      "openrouter_actual": {
+        "in_per_m": 0.570972,
+        "out_per_m": 10.102169,
+        "blended_per_m": 2.9538,
+        "cache_hit_rate": 0.7795,
+        "providers": 6,
+        "permaslug": "google/gemini-4-argon-20261013",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=google/gemini-4-argon-20261013&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "google/gemini-4-argon-20261013",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gpt-6.1-sol-high",
+      "name": "GPT-6.1 Sol (high)",
+      "provider": "OpenAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 50
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 50,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.465206,
+      "cost_out_per_m": 10.060426,
+      "blended_cost": 2.864,
+      "openrouter_actual": {
+        "in_per_m": 0.465206,
+        "out_per_m": 10.060426,
+        "blended_per_m": 2.864,
+        "cache_hit_rate": 0.8546,
+        "providers": 9,
+        "permaslug": "openai/gpt-6.1-sol-20260929",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.1-sol-20260929&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "openai/gpt-6.1-sol-20260929",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "claude-sonnet-5.5-xhigh-fb",
+      "name": "Claude Sonnet 5.5 (xhigh, fallback)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 50
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 50,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.545699,
+      "cost_out_per_m": 10.013259,
+      "blended_cost": 2.9126,
+      "openrouter_actual": {
+        "in_per_m": 0.545699,
+        "out_per_m": 10.013259,
+        "blended_per_m": 2.9126,
+        "cache_hit_rate": 0.8068,
+        "providers": 10,
+        "permaslug": "anthropic/claude-sonnet-5.5-20260928",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-sonnet-5.5-20260928&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "anthropic/claude-sonnet-5.5-20260928",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "claude-fable-5.1-max-fb",
+      "name": "Claude Fable 5.1 (max, fallback)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 49
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 49,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 1.251726,
+      "cost_out_per_m": 50.0,
+      "blended_cost": 13.4388,
+      "openrouter_actual": {
+        "in_per_m": 1.251726,
+        "out_per_m": 50.0,
+        "blended_per_m": 13.4388,
+        "cache_hit_rate": 0.9135,
+        "providers": 4,
+        "permaslug": "anthropic/claude-fable-5.1-20260831",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-fable-5.1-20260831&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 10.0,
+        "out_per_m": 50.0,
+        "blended_per_m": 20.0,
+        "permaslug": "anthropic/claude-fable-5.1-20260831",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "claude-opus-5.5-medium-fb",
+      "name": "Claude Opus 5.5 (medium, fallback)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 48
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 48,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.738686,
+      "cost_out_per_m": 20.518954,
+      "blended_cost": 5.6838,
+      "openrouter_actual": {
+        "in_per_m": 0.738686,
+        "out_per_m": 20.518954,
+        "blended_per_m": 5.6838,
+        "cache_hit_rate": 0.8927,
+        "providers": 11,
+        "permaslug": "anthropic/claude-opus-5.5-20260921",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-opus-5.5-20260921&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 4.0,
+        "out_per_m": 20.0,
+        "blended_per_m": 8.0,
+        "permaslug": "anthropic/claude-opus-5.5-20260921",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gpt-6.2-sol-medium",
+      "name": "GPT-6.2 Sol (medium)",
+      "provider": "OpenAI",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 48
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 48,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-17"
+      },
+      "cost_in_per_m": 0.373187,
+      "cost_out_per_m": 10.135347,
+      "blended_cost": 2.8137,
+      "openrouter_actual": {
+        "in_per_m": 0.373187,
+        "out_per_m": 10.135347,
+        "blended_per_m": 2.8137,
+        "cache_hit_rate": 0.8998,
+        "providers": 8,
+        "permaslug": "openai/gpt-6.2-sol-20261117",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.2-sol-20261117&variant=standard&shape=v7",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "openai/gpt-6.2-sol-20261117",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-17 + aa_v5.0_web"
+    },
+    {
+      "id": "gpt-6.1-sol-medium",
+      "name": "GPT-6.1 Sol (medium)",
+      "provider": "OpenAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 46
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 46,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.465206,
+      "cost_out_per_m": 10.060426,
+      "blended_cost": 2.864,
+      "openrouter_actual": {
+        "in_per_m": 0.465206,
+        "out_per_m": 10.060426,
+        "blended_per_m": 2.864,
+        "cache_hit_rate": 0.8546,
+        "providers": 9,
+        "permaslug": "openai/gpt-6.1-sol-20260929",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.1-sol-20260929&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "openai/gpt-6.1-sol-20260929",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "kimi-k3.1-pro",
+      "name": "Kimi K3.1 Pro",
+      "provider": "MoonshotAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 46
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 46,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.282952,
+      "cost_out_per_m": 10.047665,
+      "blended_cost": 2.7241,
+      "openrouter_actual": {
+        "in_per_m": 0.282952,
+        "out_per_m": 10.047665,
+        "blended_per_m": 2.7241,
+        "cache_hit_rate": 0.9542,
+        "providers": 2,
+        "permaslug": "moonshotai/kimi-k3.1-pro-20261023",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=moonshotai/kimi-k3.1-pro-20261023&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "moonshotai/kimi-k3.1-pro-20261023",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gpt-6.2-astra-low",
+      "name": "GPT-6.2 Astra (low)",
+      "provider": "OpenAI",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 46
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 46,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-17"
+      },
+      "cost_in_per_m": 1.552899,
+      "cost_out_per_m": 40.333784,
+      "blended_cost": 11.2481,
+      "openrouter_actual": {
+        "in_per_m": 1.552899,
+        "out_per_m": 40.333784,
+        "blended_per_m": 11.2481,
+        "cache_hit_rate": 0.8977,
+        "providers": 8,
+        "permaslug": "openai/gpt-6.2-astra-20261117",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.2-astra-20261117&variant=standard&shape=v7",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 8.0,
+        "out_per_m": 40.0,
+        "blended_per_m": 16.0,
+        "permaslug": "openai/gpt-6.2-astra-20261117",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-17 + aa_v5.0_web"
+    },
+    {
+      "id": "gpt-6.1-terra-xhigh",
+      "name": "GPT-6.1 Terra (xhigh)",
+      "provider": "OpenAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 45
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 45,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.198417,
+      "cost_out_per_m": 4.776835,
+      "blended_cost": 1.343,
+      "openrouter_actual": {
+        "in_per_m": 0.198417,
+        "out_per_m": 4.776835,
+        "blended_per_m": 1.343,
+        "cache_hit_rate": 0.8928,
+        "providers": 4,
+        "permaslug": "openai/gpt-6.1-terra-20261026",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.1-terra-20261026&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 1.0,
+        "out_per_m": 5.0,
+        "blended_per_m": 2.0,
+        "permaslug": "openai/gpt-6.1-terra-20261026",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gemini-4-neon-low",
+      "name": "Gemini 4 Neon (low)",
+      "provider": "Google",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 44
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 44,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-20"
+      },
+      "cost_in_per_m": 0.505895,
+      "cost_out_per_m": 14.264336,
+      "blended_cost": 3.9455,
+      "openrouter_actual": {
+        "in_per_m": 0.505895,
+        "out_per_m": 14.264336,
+        "blended_per_m": 3.9455,
+        "cache_hit_rate": 0.8654,
+        "providers": 7,
+        "permaslug": "google/gemini-4-neon-20261118",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=google/gemini-4-neon-20261118&variant=standard&shape=v7",
+        "accessed": "2026-11-20 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 3.0,
+        "out_per_m": 15.0,
+        "blended_per_m": 6.0,
+        "permaslug": "google/gemini-4-neon-20261118",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-20 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-20 + aa_v5.0_web"
+    },
+    {
+      "id": "qwen4-max",
+      "name": "Qwen4 Max",
+      "provider": "Alibaba",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 43
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 43,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-17"
+      },
+      "cost_in_per_m": 0.177745,
+      "cost_out_per_m": 4.274784,
+      "blended_cost": 1.202,
+      "openrouter_actual": {
+        "in_per_m": 0.177745,
+        "out_per_m": 4.274784,
+        "blended_per_m": 1.202,
+        "cache_hit_rate": 0.9234,
+        "providers": 1,
+        "permaslug": "qwen/qwen4-max-20261115",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=qwen/qwen4-max-20261115&variant=standard&shape=v7",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 1.425,
+        "out_per_m": 4.275,
+        "blended_per_m": 2.1375,
+        "permaslug": "qwen/qwen4-max-20261115",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-17 + aa_v5.0_web"
+    },
+    {
+      "id": "gpt-6.1-terra-high",
+      "name": "GPT-6.1 Terra (high)",
+      "provider": "OpenAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 42
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 42,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.198417,
+      "cost_out_per_m": 4.776835,
+      "blended_cost": 1.343,
+      "openrouter_actual": {
+        "in_per_m": 0.198417,
+        "out_per_m": 4.776835,
+        "blended_per_m": 1.343,
+        "cache_hit_rate": 0.8928,
+        "providers": 4,
+        "permaslug": "openai/gpt-6.1-terra-20261026",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.1-terra-20261026&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 1.0,
+        "out_per_m": 5.0,
+        "blended_per_m": 2.0,
+        "permaslug": "openai/gpt-6.1-terra-20261026",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "claude-sonnet-5.5-high-fb",
+      "name": "Claude Sonnet 5.5 (high, fallback)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 41
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 41,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.545699,
+      "cost_out_per_m": 10.013259,
+      "blended_cost": 2.9126,
+      "openrouter_actual": {
+        "in_per_m": 0.545699,
+        "out_per_m": 10.013259,
+        "blended_per_m": 2.9126,
+        "cache_hit_rate": 0.8068,
+        "providers": 10,
+        "permaslug": "anthropic/claude-sonnet-5.5-20260928",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-sonnet-5.5-20260928&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "anthropic/claude-sonnet-5.5-20260928",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gemini-4-hydrogen-medium",
+      "name": "Gemini 4 Hydrogen (medium)",
+      "provider": "Google",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 41
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 41,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-13"
+      },
+      "cost_in_per_m": 0.370696,
+      "cost_out_per_m": 7.015886,
+      "blended_cost": 2.032,
+      "openrouter_actual": {
+        "in_per_m": 0.370696,
+        "out_per_m": 7.015886,
+        "blended_per_m": 2.032,
+        "cache_hit_rate": 0.7694,
+        "providers": 7,
+        "permaslug": "google/gemini-4-hydrogen-20261112",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=google/gemini-4-hydrogen-20261112&variant=standard&shape=v7",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 1.5,
+        "out_per_m": 7.5,
+        "blended_per_m": 3.0,
+        "permaslug": "google/gemini-4-hydrogen-20261112",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-13 + aa_v5.0_web"
+    },
+    {
+      "id": "gpt-6.1-terra-medium",
+      "name": "GPT-6.1 Terra (medium)",
+      "provider": "OpenAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 38
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 38,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.198417,
+      "cost_out_per_m": 4.776835,
+      "blended_cost": 1.343,
+      "openrouter_actual": {
+        "in_per_m": 0.198417,
+        "out_per_m": 4.776835,
+        "blended_per_m": 1.343,
+        "cache_hit_rate": 0.8928,
+        "providers": 4,
+        "permaslug": "openai/gpt-6.1-terra-20261026",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.1-terra-20261026&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 1.0,
+        "out_per_m": 5.0,
+        "blended_per_m": 2.0,
+        "permaslug": "openai/gpt-6.1-terra-20261026",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "claude-haiku-5.5-max",
+      "name": "Claude Haiku 5.5 (max)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 36
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 36,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.076534,
+      "cost_out_per_m": 0.576049,
+      "blended_cost": 0.2014,
+      "openrouter_actual": {
+        "in_per_m": 0.076534,
+        "out_per_m": 0.576049,
+        "blended_per_m": 0.2014,
+        "cache_hit_rate": 0.5901,
+        "providers": 10,
+        "permaslug": "anthropic/claude-haiku-5.5-20261007",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-haiku-5.5-20261007&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 0.1,
+        "out_per_m": 0.5,
+        "blended_per_m": 0.2,
+        "permaslug": "anthropic/claude-haiku-5.5-20261007",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gpt-6.1-sol-low",
+      "name": "GPT-6.1 Sol (low)",
+      "provider": "OpenAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 35
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 35,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.465206,
+      "cost_out_per_m": 10.060426,
+      "blended_cost": 2.864,
+      "openrouter_actual": {
+        "in_per_m": 0.465206,
+        "out_per_m": 10.060426,
+        "blended_per_m": 2.864,
+        "cache_hit_rate": 0.8546,
+        "providers": 9,
+        "permaslug": "openai/gpt-6.1-sol-20260929",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.1-sol-20260929&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "openai/gpt-6.1-sol-20260929",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "claude-opus-5.5-low-fb",
+      "name": "Claude Opus 5.5 (low, fallback)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 35
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 35,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.738686,
+      "cost_out_per_m": 20.518954,
+      "blended_cost": 5.6838,
+      "openrouter_actual": {
+        "in_per_m": 0.738686,
+        "out_per_m": 20.518954,
+        "blended_per_m": 5.6838,
+        "cache_hit_rate": 0.8927,
+        "providers": 11,
+        "permaslug": "anthropic/claude-opus-5.5-20260921",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-opus-5.5-20260921&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 4.0,
+        "out_per_m": 20.0,
+        "blended_per_m": 8.0,
+        "permaslug": "anthropic/claude-opus-5.5-20260921",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gpt-6.2-sol-low",
+      "name": "GPT-6.2 Sol (low)",
+      "provider": "OpenAI",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 35
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 35,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-17"
+      },
+      "cost_in_per_m": 0.373187,
+      "cost_out_per_m": 10.135347,
+      "blended_cost": 2.8137,
+      "openrouter_actual": {
+        "in_per_m": 0.373187,
+        "out_per_m": 10.135347,
+        "blended_per_m": 2.8137,
+        "cache_hit_rate": 0.8998,
+        "providers": 8,
+        "permaslug": "openai/gpt-6.2-sol-20261117",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.2-sol-20261117&variant=standard&shape=v7",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "openai/gpt-6.2-sol-20261117",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-17 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-17 + aa_v5.0_web"
+    },
+    {
+      "id": "claude-haiku-5.5-xhigh",
+      "name": "Claude Haiku 5.5 (xhigh)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 34
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 34,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.076534,
+      "cost_out_per_m": 0.576049,
+      "blended_cost": 0.2014,
+      "openrouter_actual": {
+        "in_per_m": 0.076534,
+        "out_per_m": 0.576049,
+        "blended_per_m": 0.2014,
+        "cache_hit_rate": 0.5901,
+        "providers": 10,
+        "permaslug": "anthropic/claude-haiku-5.5-20261007",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-haiku-5.5-20261007&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 0.1,
+        "out_per_m": 0.5,
+        "blended_per_m": 0.2,
+        "permaslug": "anthropic/claude-haiku-5.5-20261007",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "grok-4.7-xhigh",
+      "name": "Grok 4.7 (xhigh)",
+      "provider": "xAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 34
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 34,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.879367,
+      "cost_out_per_m": 6.377493,
+      "blended_cost": 2.2539,
+      "openrouter_actual": {
+        "in_per_m": 0.879367,
+        "out_per_m": 6.377493,
+        "blended_per_m": 2.2539,
+        "cache_hit_rate": 0.8938,
+        "providers": 5,
+        "permaslug": "x-ai/grok-4.7-20260916",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=x-ai/grok-4.7-20260916&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 6.0,
+        "blended_per_m": 3.0,
+        "permaslug": "x-ai/grok-4.7-20260916",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "deepseek-v4.1-flash-1017",
+      "name": "DeepSeek V4.1 Flash 1017 (max)",
+      "provider": "DeepSeek",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 32
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 32,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.011242,
+      "cost_out_per_m": 0.589377,
+      "blended_cost": 0.1558,
+      "openrouter_actual": {
+        "in_per_m": 0.011242,
+        "out_per_m": 0.589377,
+        "blended_per_m": 0.1558,
+        "cache_hit_rate": 0.9408,
+        "providers": 42,
+        "permaslug": "deepseek/deepseek-v4.1-flash-20261017",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=deepseek/deepseek-v4.1-flash-20261017&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 0.15,
+        "out_per_m": 0.6,
+        "blended_per_m": 0.2625,
+        "permaslug": "deepseek/deepseek-v4.1-flash-20261017",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "glm-5.3-max",
+      "name": "GLM-5.3 (max)",
+      "provider": "Z.ai",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 32
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 32,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.185137,
+      "cost_out_per_m": 3.172698,
+      "blended_cost": 0.932,
+      "openrouter_actual": {
+        "in_per_m": 0.185137,
+        "out_per_m": 3.172698,
+        "blended_per_m": 0.932,
+        "cache_hit_rate": 0.9071,
+        "providers": 48,
+        "permaslug": "z-ai/glm-5.3-20260816",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=z-ai/glm-5.3-20260816&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 0.08,
+        "out_per_m": 3.6,
+        "blended_per_m": 0.96,
+        "permaslug": "z-ai/glm-5.3-20260816",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gemini-3.8-flash-high",
+      "name": "Gemini 3.8 Flash (high)",
+      "provider": "Google",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 31
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 31,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.354904,
+      "cost_out_per_m": 3.850849,
+      "blended_cost": 1.2289,
+      "openrouter_actual": {
+        "in_per_m": 0.354904,
+        "out_per_m": 3.850849,
+        "blended_per_m": 1.2289,
+        "cache_hit_rate": 0.6282,
+        "providers": 7,
+        "permaslug": "google/gemini-3.8-flash-20260902",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=google/gemini-3.8-flash-20260902&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 0.825,
+        "out_per_m": 4.125,
+        "blended_per_m": 1.65,
+        "permaslug": "google/gemini-3.8-flash-20260902",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gpt-6.1-terra-nonreasoning",
+      "name": "GPT-6.1 Terra (non-reasoning)",
+      "provider": "OpenAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 30
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 30,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.198417,
+      "cost_out_per_m": 4.776835,
+      "blended_cost": 1.343,
+      "openrouter_actual": {
+        "in_per_m": 0.198417,
+        "out_per_m": 4.776835,
+        "blended_per_m": 1.343,
+        "cache_hit_rate": 0.8928,
+        "providers": 4,
+        "permaslug": "openai/gpt-6.1-terra-20261026",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.1-terra-20261026&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 1.0,
+        "out_per_m": 5.0,
+        "blended_per_m": 2.0,
+        "permaslug": "openai/gpt-6.1-terra-20261026",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "claude-sonnet-5.5-medium-fb",
+      "name": "Claude Sonnet 5.5 (medium, fallback)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 30
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 30,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.545699,
+      "cost_out_per_m": 10.013259,
+      "blended_cost": 2.9126,
+      "openrouter_actual": {
+        "in_per_m": 0.545699,
+        "out_per_m": 10.013259,
+        "blended_per_m": 2.9126,
+        "cache_hit_rate": 0.8068,
+        "providers": 10,
+        "permaslug": "anthropic/claude-sonnet-5.5-20260928",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-sonnet-5.5-20260928&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "anthropic/claude-sonnet-5.5-20260928",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "claude-haiku-5.5-high",
+      "name": "Claude Haiku 5.5 (high)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 30
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 30,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.076534,
+      "cost_out_per_m": 0.576049,
+      "blended_cost": 0.2014,
+      "openrouter_actual": {
+        "in_per_m": 0.076534,
+        "out_per_m": 0.576049,
+        "blended_per_m": 0.2014,
+        "cache_hit_rate": 0.5901,
+        "providers": 10,
+        "permaslug": "anthropic/claude-haiku-5.5-20261007",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-haiku-5.5-20261007&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 0.1,
+        "out_per_m": 0.5,
+        "blended_per_m": 0.2,
+        "permaslug": "anthropic/claude-haiku-5.5-20261007",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gpt-6.1-terra-low",
+      "name": "GPT-6.1 Terra (low)",
+      "provider": "OpenAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 29
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 29,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.198417,
+      "cost_out_per_m": 4.776835,
+      "blended_cost": 1.343,
+      "openrouter_actual": {
+        "in_per_m": 0.198417,
+        "out_per_m": 4.776835,
+        "blended_per_m": 1.343,
+        "cache_hit_rate": 0.8928,
+        "providers": 4,
+        "permaslug": "openai/gpt-6.1-terra-20261026",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6.1-terra-20261026&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 1.0,
+        "out_per_m": 5.0,
+        "blended_per_m": 2.0,
+        "permaslug": "openai/gpt-6.1-terra-20261026",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gpt-6-luna-max",
+      "name": "GPT-6 Luna (max)",
+      "provider": "OpenAI",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 28
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 28,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.039227,
+      "cost_out_per_m": 0.474213,
+      "blended_cost": 0.148,
+      "openrouter_actual": {
+        "in_per_m": 0.039227,
+        "out_per_m": 0.474213,
+        "blended_per_m": 0.148,
+        "cache_hit_rate": 0.7599,
+        "providers": 7,
+        "permaslug": "openai/gpt-6-luna-20260922",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=openai/gpt-6-luna-20260922&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 0.1,
+        "out_per_m": 0.5,
+        "blended_per_m": 0.2,
+        "permaslug": "openai/gpt-6-luna-20260922",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "glm-5.3-flash",
+      "name": "GLM-5.3-Flash",
+      "provider": "Z.ai",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 28
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 28,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.042007,
+      "cost_out_per_m": 0.425462,
+      "blended_cost": 0.1379,
+      "openrouter_actual": {
+        "in_per_m": 0.042007,
+        "out_per_m": 0.425462,
+        "blended_per_m": 0.1379,
+        "cache_hit_rate": 0.848,
+        "providers": 40,
+        "permaslug": "z-ai/glm-5.3-flash-20260826",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=z-ai/glm-5.3-flash-20260826&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 0.0285,
+        "out_per_m": 0.0923,
+        "blended_per_m": 0.0445,
+        "permaslug": "z-ai/glm-5.3-flash-20260826",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "gemini-4-hydrogen-low",
+      "name": "Gemini 4 Hydrogen (low)",
+      "provider": "Google",
+      "context_window_k": 1000,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 27
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 27,
+        "source": "Artificial Analysis Intelligence Index v5.0",
+        "accessed": "2026-11-13"
+      },
+      "cost_in_per_m": 0.370696,
+      "cost_out_per_m": 7.015886,
+      "blended_cost": 2.032,
+      "openrouter_actual": {
+        "in_per_m": 0.370696,
+        "out_per_m": 7.015886,
+        "blended_per_m": 2.032,
+        "cache_hit_rate": 0.7694,
+        "providers": 7,
+        "permaslug": "google/gemini-4-hydrogen-20261112",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=google/gemini-4-hydrogen-20261112&variant=standard&shape=v7",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 1.5,
+        "out_per_m": 7.5,
+        "blended_per_m": 3.0,
+        "permaslug": "google/gemini-4-hydrogen-20261112",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-13 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-11-13 + aa_v5.0_web"
+    },
+    {
+      "id": "claude-sonnet-5.5-low-fb",
+      "name": "Claude Sonnet 5.5 (low, fallback)",
+      "provider": "Anthropic",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 25
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 25,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.545699,
+      "cost_out_per_m": 10.013259,
+      "blended_cost": 2.9126,
+      "openrouter_actual": {
+        "in_per_m": 0.545699,
+        "out_per_m": 10.013259,
+        "blended_per_m": 2.9126,
+        "cache_hit_rate": 0.8068,
+        "providers": 10,
+        "permaslug": "anthropic/claude-sonnet-5.5-20260928",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=anthropic/claude-sonnet-5.5-20260928&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 2.0,
+        "out_per_m": 10.0,
+        "blended_per_m": 4.0,
+        "permaslug": "anthropic/claude-sonnet-5.5-20260928",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    },
+    {
+      "id": "qwen3.8-27b",
+      "name": "Qwen3.8 27B (xhigh)",
+      "provider": "Alibaba",
+      "context_window_k": 200,
+      "category": "general",
+      "scores": {
+        "artificial_analysis_quality": 20
+      },
+      "aa_evidence": {
+        "index_version": "v5.0",
+        "score": 20,
+        "source": "user screenshot: Artificial Analysis Intelligence Index v5.0 bar chart, 2026-10-28",
+        "accessed": "2026-11-01"
+      },
+      "cost_in_per_m": 0.076091,
+      "cost_out_per_m": 2.027278,
+      "blended_cost": 0.5639,
+      "openrouter_actual": {
+        "in_per_m": 0.076091,
+        "out_per_m": 2.027278,
+        "blended_per_m": 0.5639,
+        "cache_hit_rate": 0.7466,
+        "providers": 22,
+        "permaslug": "qwen/qwen3.8-27b-20260814",
+        "source": "https://openrouter.ai/api/frontend/v1/stats/effective-pricing?permaslug=qwen/qwen3.8-27b-20260814&variant=standard&shape=v7",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter traffic-weighted average price paid (model page Pricing section). Blended 3:1 in/out, USD per 1M tokens."
+      },
+      "openrouter": {
+        "in_per_m": 0.15,
+        "out_per_m": 1.875,
+        "blended_per_m": 0.5813,
+        "permaslug": "qwen/qwen3.8-27b-20260814",
+        "source": "https://openrouter.ai/api/v1/models",
+        "accessed": "2026-11-01 (fresh pull)",
+        "note": "OpenRouter list price, blended 3:1 in/out, USD per 1M tokens. Reference axis only."
+      },
+      "evidence_status": "openrouter_weighted_paid_2026-10-28 + aa_v5.0_user_screenshot"
+    }
+  ],
+  "aa_index_version": "v5.0",
+  "aa_audit": {
+    "date": "2026-10-25",
+    "leaderboard": "https://artificialanalysis.ai/leaderboards/models",
+    "index_version_evidence": "v5.0 is shown on the AA page in the 2026-10-28 screenshot (22 of 715 models). v4.3.2 values are archived per model in aa_v432_archive.",
+    "caveats": [
+      "Leaderboard rows 1-249 were read; row 250 was truncated. No DB model maps to it.",
+      "Entries without an effort tier use the highest AA setting listed unless chat usage states one (Opus and Sonnet: medium).",
+      "'with fallback' rows (Claude Opus, Sonnet) and 'Default Fallback' Haiku pages may not be strictly comparable with GPT and Gemini rows.",
+      "ELO, DeepSWE and LiveCodeBench were not re-audited. The composite still mixes them with AA.",
+      "Pricing tags were not re-audited. Earlier tags are kept under pricing_evidence.previous_tag.",
+      "2026-10-28: the AA index changed from v4.3.2 to v5.0 (9 evaluations). Scores are not comparable across versions. Models without a v5.0 value are unscored until provided.",
+      "2026-10-28: AA cost per task is the default cost axis (cost_basis 'task'). Blended and OpenRouter axes are kept.",
+      "2026-10-28: default cost axis switched to OpenRouter list price (cost_basis 'openrouter') at the user's request. AA per-task values are kept under aa_cost_per_task for reference.",
+      "2026-10-28: default cost axis is OpenRouter's traffic-weighted average price paid (cost_basis 'openrouter_actual'), at the user's request. List prices are kept under openrouter.",
+      "2026-11-01: model list replaced with the 36-row AA Intelligence Index v5.0 screenshot supplied by the user. Cost axis re-pulled directly from OpenRouter (traffic-weighted price paid); Gemini 4 Carbon has no public API and stays unpriced."
+    ],
+    "views": {
+      "aa": "Artificial Analysis Intelligence Index only (default).",
+      "elo-dswe-lcb": "Composite of LMSYS ELO, DeepSWE and LiveCodeBench. These inputs are not audited. Opus 5.5 and Sonnet 5.5 are left out because those inputs are not setting-specific.",
+      "composite-legacy": "Previous weights including AA. Not rendered."
+    },
+    "pins": "Opus 5.5 and Sonnet 5.5 split into medium and high. GPT-6.1 Sol low, medium and high kept; xhigh and max excluded.",
+    "index_version": "v5.0",
+    "model_list_source": "AA Intelligence Index v5.0 bar chart screenshot, 36 rows, supplied 2026-11-01",
+    "price_pull": {
+      "source": "OpenRouter model pages: /api/frontend/v1/stats/effective-pricing (weighted avg paid) and /api/v1/models (list)",
+      "accessed": "2026-11-01",
+      "models_priced": 16,
+      "models_unpriced": [
+        "gemini-4-carbon-high"
+      ]
+    }
+  },
+  "metric_weights": {
+    "aa": {
+      "artificial_analysis_quality": 1.0,
+      "lmsys_elo": 0.0,
+      "deepswe_or_swebench": 0.0,
+      "livecodebench": 0.0
+    },
+    "elo-dswe-lcb": {
+      "artificial_analysis_quality": 0.0,
+      "lmsys_elo": 0.3,
+      "deepswe_or_swebench": 0.2,
+      "livecodebench": 0.15
+    },
+    "composite-legacy": {
+      "artificial_analysis_quality": 0.35,
+      "lmsys_elo": 0.3,
+      "deepswe_or_swebench": 0.2,
+      "livecodebench": 0.15
+    }
+  },
+  "composite_sources": {
+    "accessed": "2026-10-25",
+    "deepswe": {
+      "url": "https://deepswe.datacurve.ai/",
+      "version": "v1.1",
+      "updated": "September 22, 2026 (as stated on the page)",
+      "metric": "Pass@1 (percent) with confidence interval",
+      "coverage_note": "21 rows, one effort setting per model as shown; the 'All effort levels' view was not reachable. Names differ from DB names for most DB models (see status).",
+      "rows": [
+        {
+          "model": "gpt-6-astra",
+          "effort": "xhigh",
+          "score": 74,
+          "ci_pm": 3,
+          "avg_cost_per_task_usd": 4.43
+        },
+        {
+          "model": "gemini-3.8-flash",
+          "effort": "high",
+          "score": 74,
+          "ci_pm": 1,
+          "avg_cost_per_task_usd": 2.36
+        },
+        {
+          "model": "claude-opus-5",
+          "effort": "max",
+          "score": 74,
+          "ci_pm": 4,
+          "avg_cost_per_task_usd": 11.84
+        },
+        {
+          "model": "gpt-5.6-sol",
+          "effort": "max",
+          "score": 73,
+          "ci_pm": 3,
+          "avg_cost_per_task_usd": 6.46
+        },
+        {
+          "model": "claude-fable-5",
+          "effort": "xhigh",
+          "score": 70,
+          "ci_pm": 3,
+          "avg_cost_per_task_usd": 13.41
+        },
+        {
+          "model": "glm-5.3",
+          "effort": "max",
+          "score": 69,
+          "ci_pm": 3,
+          "avg_cost_per_task_usd": 3.99
+        },
+        {
+          "model": "kimi-k3",
+          "effort": "max",
+          "score": 69,
+          "ci_pm": 5,
+          "avg_cost_per_task_usd": 4.65
+        },
+        {
+          "model": "grok-4.6",
+          "effort": "medium",
+          "score": 67,
+          "ci_pm": 2,
+          "avg_cost_per_task_usd": 3.45
+        },
+        {
+          "model": "gpt-5.6-luna",
+          "effort": "max",
+          "score": 67,
+          "ci_pm": 4,
+          "avg_cost_per_task_usd": 0.61
+        },
+        {
+          "model": "gpt-5.5",
+          "effort": "xhigh",
+          "score": 67,
+          "ci_pm": 6,
+          "avg_cost_per_task_usd": 7.23
+        },
+        {
+          "model": "gemini-3.7-flash",
+          "effort": "medium",
+          "score": 65,
+          "ci_pm": 3,
+          "avg_cost_per_task_usd": 2.03
+        },
+        {
+          "model": "glm-5.3-flash",
+          "effort": "max",
+          "score": 63,
+          "ci_pm": 4,
+          "avg_cost_per_task_usd": 0.24
+        },
+        {
+          "model": "deepseek-v4-pro",
+          "effort": "max",
+          "score": 63,
+          "ci_pm": 6,
+          "avg_cost_per_task_usd": 1.67
+        },
+        {
+          "model": "claude-opus-4.8",
+          "effort": "max",
+          "score": 59,
+          "ci_pm": 2,
+          "avg_cost_per_task_usd": 13.22
+        },
+        {
+          "model": "qwen3.8-max",
+          "effort": "xhigh",
+          "score": 57,
+          "ci_pm": 3,
+          "avg_cost_per_task_usd": 3.73
+        },
+        {
+          "model": "muse-spark-1.2",
+          "effort": "xhigh",
+          "score": 55,
+          "ci_pm": 2,
+          "avg_cost_per_task_usd": 3.7
+        },
+        {
+          "model": "claude-sonnet-5",
+          "effort": "max",
+          "score": 54,
+          "ci_pm": 4,
+          "avg_cost_per_task_usd": 26.4
+        },
+        {
+          "model": "deepseek-v4-flash",
+          "effort": "max",
+          "score": 53,
+          "ci_pm": 4,
+          "avg_cost_per_task_usd": 0.46
+        },
+        {
+          "model": "gemini-3.6-flash",
+          "effort": "high",
+          "score": 47,
+          "ci_pm": 4,
+          "avg_cost_per_task_usd": 2.21
+        },
+        {
+          "model": "glm-5.2",
+          "effort": "max",
+          "score": 44,
+          "ci_pm": 2,
+          "avg_cost_per_task_usd": 3.92
+        },
+        {
+          "model": "gemini-3.5-flash",
+          "effort": "high",
+          "score": 36,
+          "ci_pm": 4,
+          "avg_cost_per_task_usd": 3.45
+        }
+      ],
+      "db_exact_name_matches": [
+        "gemini-3.8-flash -> gemini-3.8-flash-high (high, 74)",
+        "gpt-6-astra -> GPT-6 Astra (xhigh, 74)",
+        "glm-5.3 -> glm-5.3 (max, 69)",
+        "glm-5.3-flash -> glm-5.3-flash (max, 63)",
+        "gpt-5.6-sol -> GPT-5.6 Sol (Legacy) (max, 73)"
+      ],
+      "unresolved_name_differences": [
+        "claude-opus-5 vs DB Claude Opus 5.5",
+        "claude-sonnet-5 vs DB Claude Sonnet 5.5",
+        "kimi-k3 vs DB Kimi K3.1 Pro",
+        "grok-4.6 vs DB Grok 4.7",
+        "gpt-5.6-luna vs DB GPT-6 Luna",
+        "deepseek-v4-flash vs DB DeepSeek V4.1 Flash",
+        "qwen3.8-max vs DB Qwen3.8-27B",
+        "muse-spark-1.2 vs DB Meta Muse Wonder"
+      ],
+      "not_on_board": [
+        "GPT-6.1 Sol (all tiers)",
+        "Claude Haiku 5.5 (all tiers)",
+        "MiMo-V2.6 (Pro and Flash)",
+        "DeepSeek V3",
+        "Qwen3.8-72B",
+        "Compact-Eval-8B",
+        "Legacy Enterprise 4.x",
+        "Gemini 4 Argon (all tiers)"
+      ]
+    },
+    "lmsys_elo": {
+      "url": "https://arena.ai/leaderboard/text",
+      "status": "blocked: HTTP 403 on fetch 2026-10-25 (lmarena.ai redirects here). No primary ELO snapshot was readable.",
+      "third_party_snippets": [
+        "Gemini 4 Argon (High) 1524 +/-9, preliminary, as of October 17 (tracking site; not checked against arena.ai)",
+        "claude-fable-5 1507 +/-5, August 12 snapshot (prediction-market page)"
+      ]
+    },
+    "livecodebench": {
+      "url": "https://benchlm.ai/benchmarks/livecodebenchpass1cot",
+      "status": "no current board covers the DB models with one consistent metric. BenchLM (updated 2026-10-25) lists only DeepSeek V4 Pro 0813 (93.5) and V4 Flash 0731 (91.6), both Pass@1-COT. The official Berkeley board was last updated August 2025."
+    },
+    "conclusion": "Composite of ELO, DeepSWE and LiveCodeBench is not yet apples to apples: ELO is blocked, LiveCodeBench has no coverage, and DeepSWE matches only 5 DB models by exact name."
+  },
+  "manual_inputs_2026-10-26": {
+    "source": "user-provided manual reading of AA pages (2026-10-26)",
+    "assumption": "Prices are read as Artificial Analysis blended 3:1 $/M, the basis of the chart's x-axis.",
+    "check_against_leaderboard_read": "17 of 20 user values match the 2026-10-25 leaderboard read. New: MiniMax-M3.1-Flash, Step 5 Preview. GPT-5.6 Sol xhigh 44 needs its exact AA label.",
+    "dropped_by_user": [
+      "Qwen3.8 Max (0902)",
+      "GPT-5.6 Terra",
+      "Qwen3.8-Flash-Next",
+      "Ling 3.1 Flash",
+      "DeepSeek-V3",
+      "Compact-Eval-8B"
+    ],
+    "pending": [
+      "Prices for GPT-6 Astra, Gemini 4 Argon, Opus 5.5, Sonnet 5.5, GPT-6.1 Sol and Grok 4.7 are still the unverified DB values"
+    ],
+    "prices_added_2026-10-26": {
+      "Claude Fable 5.1 (max)": 7.17,
+      "GPT-5.6 Sol (xhigh), baseline": 3.08,
+      "GLM-5.3-Flash (Promo/Batch) blended": 0.08,
+      "Claude Haiku 5.5 (all effort tiers) blended": 0.08,
+      "Claude Haiku 5.5 (max, high, base) blended": 0.08,
+      "MiMo-V2.6-Pro blended": 0.18
+    },
+    "batch_3_full_list_2026-10-26": {
+      "source": "user-provided manual reading of AA pages (2026-10-26)",
+      "points": "26 price and score updates to existing entries, plus new point Claude Opus 5.5 (Low) (42, $2.94).",
+      "watermarks": [
+        "GPT-5.6 Sol (high): AA 42, $3.08 (reference line, not a point)",
+        "Claude Opus 5.5 (max): AA 58, $2.94 (peak reference, not a point)"
+      ],
+      "conflicts": [
+        "GLM-5.3-Flash: $0.08 earlier, $0.10 in batch 3. The $0.10 is used. Confirm."
+      ],
+      "unchanged_not_in_batch": [
+        "Claude Haiku 5.5 (High Effort) at $0.08 and AA 38",
+        "GLM-5.3-Flash (List) row at list price (duplicate of the promo row)"
+      ]
+    },
+    "batch_4_v5_screenshot_2026-10-28": {
+      "source": "user screenshot of AA Intelligence Index v5.0 (22 of 715 models view, 2026-10-28)",
+      "scored_v5": [
+        "claude-fable-5.1-max",
+        "claude-haiku-5.5-max",
+        "claude-opus-5.5-low",
+        "claude-opus-5.5-max",
+        "claude-opus-5.5-medium",
+        "claude-sonnet-5.5-high",
+        "claude-sonnet-5.5-medium",
+        "deepseek-v4.1-flash-1017",
+        "gemini-3.8-flash-high",
+        "gemini-4-argon-high",
+        "gpt-6-astra",
+        "gpt-6.1-sol-high",
+        "gpt-6.1-sol-low",
+        "gpt-6.1-sol-max",
+        "gpt-6.1-sol-med",
+        "grok-4.7",
+        "kimi-k3.1-pro",
+        "mimo-v2.6-pro",
+        "qwen3.8-27b"
+      ],
+      "unscored_pending": [
+        "claude-opus-5.5-high",
+        "claude-haiku-5.5-high",
+        "minimax-m3.1-flash",
+        "step-5-preview",
+        "glm-5.3-flash",
+        "glm-5.3-flash-promo",
+        "glm-5.3",
+        "gpt-6-luna",
+        "mimo-v2.6-flash",
+        "mistral-large-4",
+        "muse-wonder",
+        "gpt-5.6-sol"
+      ],
+      "new_model_price_pending": [
+        "Gemini 4 Carbon (High), v5.0 59",
+        "Claude Sonnet 5.5 (Max), v5.0 54"
+      ],
+      "notes": [
+        "GPT-6.1 Sol (High) and Gemini 4 Argon (High) tie at $1.47/M and 50 in v5.0; the chart draws them as one callout.",
+        "GPT-5.6 Sol (high) has no v5.0 value in the screenshot, so its reference line is off.",
+        "GPT-6.1 Sol (xhigh) is not a pinned setting; its v4.3.2 score is archived in aa_v432_archive."
+      ]
+    },
+    "batch_5_cost_per_task_2026-10-28": {
+      "source": "user screenshot: AA 'Cost per Intelligence Index Task' (weighted average USD per task), 26 of 715 models view, 2026-10-28",
+      "index_source": "user screenshot: AA Intelligence Index v5.0 (26 of 715 models view), 2026-10-28",
+      "priced_on_task_axis": [
+        "claude-fable-5.1-max",
+        "claude-haiku-5.5-high",
+        "claude-haiku-5.5-max",
+        "claude-opus-5.5-high",
+        "claude-opus-5.5-low",
+        "claude-opus-5.5-max",
+        "claude-opus-5.5-medium",
+        "claude-sonnet-5.5-high",
+        "claude-sonnet-5.5-low",
+        "claude-sonnet-5.5-max",
+        "claude-sonnet-5.5-medium",
+        "deepseek-v4.1-flash-1017",
+        "gemini-3.8-flash-high",
+        "gemini-4-argon-high",
+        "gemini-4-carbon-high",
+        "gpt-6-astra",
+        "gpt-6.1-sol-high",
+        "gpt-6.1-sol-low",
+        "gpt-6.1-sol-max",
+        "gpt-6.1-sol-med",
+        "grok-4.7",
+        "kimi-k3.1-pro",
+        "mimo-v2.6-flash",
+        "mimo-v2.6-pro",
+        "qwen3.8-27b"
+      ],
+      "notes": [
+        "Claude Opus 5.5 (high) has an AA cost per task but no v5.0 index bar; it stays off the chart.",
+        "GPT-6.1 Sol (max) is recorded at $1.27 and index 55, but it stays excluded as a non-pinned setting.",
+        "Screenshot headers say 26 models; 24 index bars and 25 cost bars are visible.",
+        "OpenRouter list prices (3:1 blend) are about 2.7x the earlier blended values for Opus 5.5, Sonnet 5.5, GPT-6.1 Sol and Gemini 4 Argon.",
+        "2026-10-28: the default x-axis moved from AA cost per task to OpenRouter list price, blended 3:1, at the user's request. AA per-task values remain stored but are not plotted by default.",
+        "2026-10-28: default x-axis is OpenRouter's traffic-weighted average price paid (openrouter_actual). The DeepSeek entry was renamed because its price no longer comes from inference.net."
+      ]
+    }
+  },
+  "cost_basis": "openrouter_actual",
+  "cost_bases": {
+    "openrouter_actual": "Default. OpenRouter traffic-weighted average price paid (model page Pricing section), blended 3:1 in/out $/M. Fresh pull 2026-10-28.",
+    "openrouter": "OpenRouter catalog list price, blended 3:1 in/out $/M. Fresh pull 2026-10-28. Reference axis.",
+    "task": "AA cost per Intelligence Index task (USD). Historical, not maintained for the v5.0 list.",
+    "blended": "Legacy 3:1 blended $/M from earlier AA/manual batches. Historical only."
+  },
+  "performance_bands": [
+    {
+      "model_id": "claude-fable-5.2-max",
+      "role": "top",
+      "half_width": 0.5,
+      "note": "Top performance band, anchored to the highest AA score in the model list."
+    },
+    {
+      "model_id": "gpt-6.2-sol-medium",
+      "role": "middle",
+      "half_width": 0.5,
+      "method": "kmeans",
+      "k": 3,
+      "centroid": 47.35,
+      "cluster_min": 41.0,
+      "cluster_max": 52.0,
+      "cluster_size": 20,
+      "note": "Middle performance band: 1-D k-means tier over the plotted AA scores, centroid 47.35; nearest model is GPT-6.2 Sol (medium) at AA 48."
+    },
+    {
+      "model_id": "qwen3.8-27b",
+      "role": "bottom",
+      "half_width": 0.5,
+      "note": "Bottom performance band, anchored to the lowest AA score in the model list."
+    }
+  ],
+  "performance_bands_meta": {
+    "k": 3,
+    "iterations": 2,
+    "centers": [
+      58.1304,
+      47.35,
+      31.0
+    ],
+    "clusters": [
+      {
+        "n": 23,
+        "min": 54.0,
+        "max": 65.0,
+        "center": 58.1304
+      },
+      {
+        "n": 20,
+        "min": 41.0,
+        "max": 52.0,
+        "center": 47.35
+      },
+      {
+        "n": 19,
+        "min": 20.0,
+        "max": 38.0,
+        "center": 31.0
+      }
+    ],
+    "metric": "artificial_analysis_quality",
+    "method": "1-D k-means (quantile seeds, Lloyd updates)"
+  }
+}

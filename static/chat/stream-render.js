@@ -48,15 +48,18 @@ function _startStreamWaitingTicker() {
         if (!animEl || !textEl) { _stopStreamWaitingTicker(); return; }
         animEl.textContent = _CLOTHO_SPINNER_FRAMES[_streamWaitingFrame];
         _streamWaitingFrame = (_streamWaitingFrame + 1) % _CLOTHO_SPINNER_FRAMES.length;
-        const secs = Math.floor((Date.now() - start) / 1000);
         const status = textEl.dataset.statusText || 'Waiting for first token…';
-        if (secs > 10 && /waiting for first token/i.test(status)) {
-            textEl.textContent = `${status} (${secs}s — large context can take 30–90s)`;
-        } else if (secs > 4) {
-            textEl.textContent = `${status} (${secs}s)`;
-        } else {
-            textEl.textContent = status;
-        }
+        // The elapsed clock belongs to .gen-timer. This line carries observed
+        // facts only: a second, reconnect-local clock read as a different
+        // duration beside the turn timer.
+        const context = typeof State !== 'undefined' ? Number(State?._lastContextInfo?.total_tokens || 0) : 0;
+        const started = typeof _streamStartTime === 'number' && _streamStartTime
+            ? _streamStartTime : start;
+        const elapsed = Math.floor((Date.now() - started) / 1000);
+        const detail = [];
+        if (context) detail.push(`${Math.round(context / 1000)}k ctx`);
+        if (elapsed > 4 && /waiting for first token/i.test(status)) detail.push('no provider ETA');
+        textEl.textContent = detail.length ? `${status} · ${detail.join(' · ')}` : status;
     };
     paint();
     _streamWaitingTicker = setInterval(paint, _CLOTHO_SPINNER_INTERVAL_MS);
@@ -237,7 +240,9 @@ function _streamingMessageHasContent() {
     const clone = contentEl.cloneNode(true);
     clone.querySelectorAll('.stream-waiting, .stream-waiting-anim, .typing-cursor')
         .forEach(el => el.remove());
-    return clone.textContent.trim().length > 0 || !!clone.querySelector('.tool-block, .cc-thinking, .ask-question-block');
+    return clone.textContent.trim().length > 0
+        || !!clone.querySelector('.tool-block, .cc-thinking, .ask-question-block')
+        || !!streamingDiv.querySelector('.permission-prompt');
 }
 
 function markStreamingMessageInterrupted(errorMsg) {
@@ -340,9 +345,7 @@ function finalizeToolBlock(result, toolId, imageUrl, isError) {
         img.alt = filename;
         img.className = 'generated-image';
         img.addEventListener('click', () => {
-            const body = document.getElementById('preview-modal-body');
-            body.innerHTML = '<img src="' + imageUrl + '" style="max-width:100%;max-height:80vh;">';
-            document.getElementById('modal-preview').classList.remove('hidden');
+            openImagePreviewModal(imageUrl, filename);
         });
         const caption = document.createElement('figcaption');
         caption.textContent = filename;

@@ -94,7 +94,8 @@ function resolveBranchPath(value) {
     const parts = raw.split(/\s*(?:>|›|\/)\s*/).filter(Boolean);
     const targetLabel = (parts[parts.length - 1] || '').trim();
     if (targetLabel.toLowerCase() === 'root') {
-        return State.messages?.[0]?.id || null; // compatibility with older copies
+        const path = typeof branchPathFromRoot === 'function' ? branchPathFromRoot() : State.messages;
+        return path?.[0]?.id || null; // compatibility with older copies
     }
     for (const [messageId, label] of Object.entries(State.branchNames || {})) {
         if (String(label).trim() === targetLabel) return parseInt(messageId);
@@ -305,7 +306,7 @@ async function startNewConversationThread() {
     const convId = State.currentConvId;
     const requestSeq = ++_conversationLoadRequestSeq;
     const generationContinues = !!State.isStreaming;
-    showLoading();
+    showLoading('Starting a new thread...');
     try {
         await createServerLoomThreadCursor(convId);
     } catch (err) {
@@ -333,6 +334,9 @@ async function startNewConversationThread() {
     hideLoading();
     if (typeof renderMessages === 'function') renderMessages();
     updateBranchNavigation();
+    if (typeof updateInlineCCControls === 'function' && State.currentConv) {
+        void updateInlineCCControls(State.currentConv).catch(() => {});
+    }
     const input = document.getElementById('user-input');
     if (input) {
         restoreComposerDraft(convId, State.loomCursor);

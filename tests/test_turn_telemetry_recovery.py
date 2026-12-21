@@ -1,4 +1,5 @@
 """Exact-draft liveness recovery and persisted provider measurements."""
+from exo.workspace import turn_preparation
 import asyncio
 import time
 from types import SimpleNamespace
@@ -9,6 +10,238 @@ import pytest
 from exo.core import database as db
 import server
 from exo.runtime.event_router import SubscriptionRouter
+from exo.runtime.generation_timing import (
+    GenerationTiming, get_current_timing, mark_current, use_generation_timing,
+)
+
+
+async def test_generation_timings_follow_real_snapshot_draft_and_lease(monkeypatch, tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    document = workspace / "example.txt"
+    document.write_text("before", encoding="utf-8")
+    monkeypatch.setenv("LOOM_WORKSPACE_RECOVERY_DIR", str(tmp_path / "recovery"))
+    conv = await db.create_conversation("Timing integration", mode="claude", project_dir=str(workspace))
+    user = await db.add_message(conv["id"], "user", "private prompt")
+    records, snapshots = [], []
+    real_capture = turn_preparation.capture_workspace_snapshot
+
+    def capture(*args, **kwargs):
+        snapshot = real_capture(*args, **kwargs)
+        snapshots.append(snapshot)
+        return snapshot
+
+    def timing(conv_id, parent_id, generation_id, thread_id):
+        return GenerationTiming({"conversation_id": conv_id, "parent_id": parent_id,
+                                 "run_id": f"gen:{generation_id}", "loom_thread_id": thread_id},
+                                sink=records.append)
+
+    async def provider(websocket, conv_id, payload):
+        assert snapshots and snapshots[0] is not None
+        assert await db.get_live_generation_lease(conv_id)
+        draft = await server._create_generation_draft(conv_id, await db.get_conversation(conv_id), user["id"])
+        # Adapters mark through the task binding, without a reference to Main.
+        mark_current("turn_submitted")
+        await db.update_message_content(draft["id"], content="retained answer", turn_lifecycle_state="completed")
+        first = await server._record_first_response(conv_id, draft["id"], asyncio.current_task()._gen_key,
+                                                    time.time(), None)
+        await server._record_first_response(conv_id, draft["id"], None, time.time(), first)
+        document.write_text("after", encoding="utf-8")
+
+    monkeypatch.setattr(server, "_new_generation_timing", timing)
+    monkeypatch.setattr(server.config, "turn_start_snapshot", True)
+    monkeypatch.setattr(turn_preparation, "capture_workspace_snapshot", capture)
+    monkeypatch.setattr(server, "_handle_generation", provider)
+    monkeypatch.setattr(server, "_ws_send", AsyncMock())
+    previous_background = set(server._application_tasks.tasks)
+    key, task = await server._launch_generation_task(None, conv["id"], {"parent_id": user["id"], "loom_thread_id": "timing-thread"})
+    try:
+        await task
+    finally:
+        # Done callbacks schedule idle/queue work. Drain this run's real work
+        # before fixture DB teardown, including when an assertion later fails.
+        await asyncio.sleep(0)
+        owned = server._application_tasks.tasks - previous_background
+        if owned:
+            await asyncio.wait_for(asyncio.gather(*owned), timeout=5)
+    stages = [r["stage"] for r in records]
+    assert stages == ["launch_admitted", "task_started", "safety_capture", "turn_submitted",
+                      "first_provider_event", "provider_handler", "finalize",
+                      "provider_exit_acknowledged", "lease_released"]
+    assert get_current_timing() is None
+    assert all(r["identity"] == {"conversation_id": conv["id"], "parent_id": user["id"],
+                                 "run_id": f"gen:{key[2]}", "loom_thread_id": "timing-thread"} for r in records)
+    assert all(r["status"] == "ok" and r["elapsed_ms"] >= 0 for r in records)
+    assert not await db.get_live_generation_lease(conv["id"])
+    assert (await db.get_message(task._draft_msg_id))["content"] == "retained answer"
+    assert document.read_text(encoding="utf-8") == "after"
+    reports = [call.args[1] for call in server._ws_send.call_args_list if call.args[1].get("changed_count")]
+    assert reports, "Production recovery finalization must observe the actual file change"
+    import json
+    serialized = json.dumps(records)
+    assert all(secret not in serialized for secret in ["private prompt", "retained answer", str(workspace), "example.txt"])
+
+
+@pytest.mark.parametrize("failure,status", [(RuntimeError("private"), "error"), (asyncio.CancelledError(), "cancelled")])
+async def test_timed_await_preserves_failure_and_cancellation(failure, status):
+    records = []
+    task = asyncio.current_task()
+    task._generation_timing = GenerationTiming({"run_id": "gen:failure"}, sink=records.append)
+    async def operation():
+        raise failure
+    try:
+        with pytest.raises(type(failure)) as error:
+            await server._generation_timed_await("safety_capture", operation())
+        assert error.value is failure
+        assert records[0]["status"] == status
+    finally:
+        del task._generation_timing
+
+
+def test_generation_timing_monotonic_independent_spans_and_milestones(monkeypatch):
+    import json
+
+    records = []
+    now = [100.0]
+    monkeypatch.setattr(time, "time", lambda: pytest.fail("timing must not use wall clock"))
+    timing = GenerationTiming({"run_id": "gen:7"}, clock=lambda: now[0], sink=records.append)
+    timing.mark("launch_admitted")
+    now[0] = 101.0
+    with timing.span("provider_handler"):
+        now[0] = 102.0
+        with timing.span("finalize"):
+            now[0] = 103.0
+        timing.mark("first_provider_event")
+        now[0] = 104.0
+    assert [r["stage"] for r in records] == [
+        "launch_admitted", "finalize", "first_provider_event", "provider_handler",
+    ]
+    assert records[0]["elapsed_ms"] == 0
+    assert records[0]["kind"] == "milestone" and "duration_ms" not in records[0]
+    assert records[1]["duration_ms"] == 1000
+    assert records[3]["duration_ms"] == 3000  # Includes the nested span, not their sum.
+    assert records[3]["elapsed_ms"] == 4000
+    assert records[3]["kind"] == "span"
+    assert all(r["status"] == "ok" for r in records)
+    assert json.loads(json.dumps(records)) == records
+    assert not any(r["stage"] == "provider_exit_acknowledged" for r in records)
+
+
+@pytest.mark.parametrize("exception,status", [
+    (RuntimeError("private failure text"), "error"),
+    (asyncio.CancelledError("private cancellation text"), "cancelled"),
+    (KeyboardInterrupt("private interruption text"), "error"),
+])
+def test_generation_timing_preserves_original_baseexception(exception, status):
+    import json
+
+    records = []
+    ticks = iter([0.0, 2.0, 5.0])
+    timing = GenerationTiming({"run_id": "gen:7"}, clock=lambda: next(ticks), sink=records.append)
+    with pytest.raises(type(exception)) as caught:
+        with timing.span("provider_handler"):
+            raise exception
+    assert caught.value is exception
+    assert records[0]["status"] == status
+    assert records[0]["duration_ms"] == 3000
+    assert records[0]["elapsed_ms"] == 5000
+    assert "private" not in json.dumps(records)
+
+
+@pytest.mark.parametrize("sink_exception", [RuntimeError("sink failed"), asyncio.CancelledError()])
+def test_generation_timing_sink_failure_does_not_change_generation(sink_exception):
+    def broken_sink(record):
+        raise sink_exception
+
+    timing = GenerationTiming({"run_id": "gen:7"}, clock=lambda: 0.0, sink=broken_sink)
+    timing.mark("task_started")
+    with timing.span("safety_capture"):
+        pass
+    original = asyncio.CancelledError("original cancellation")
+    with pytest.raises(asyncio.CancelledError) as caught:
+        with timing.span("provider_handler"):
+            raise original
+    assert caught.value is original
+
+
+def test_generation_timing_identity_is_immutable_and_records_are_detached():
+    import json
+    from dataclasses import FrozenInstanceError
+
+    identity = {"instance_id": "loom-fixture", "conversation_id": 42,
+                "run_id": "gen:7", "parent_id": None, "loom_thread_id": "thread-8"}
+    expected = dict(identity)
+    records = []
+    timing = GenerationTiming(identity, clock=lambda: 0.0, sink=records.append)
+    identity["run_id"] = "gen:other"
+    with pytest.raises(TypeError):
+        timing.identity["run_id"] = "gen:other"
+    with pytest.raises(FrozenInstanceError):
+        timing.identity = {}
+    timing.mark("task_started")
+    assert json.loads(json.dumps(records[0]["identity"])) == expected
+    records[0]["identity"]["run_id"] = "gen:mutated-by-sink"
+    timing.mark("lease_released")
+    assert records[1]["identity"] == expected
+    assert set(records[1]) == {"event", "kind", "identity", "stage", "status", "elapsed_ms"}
+
+
+@pytest.mark.parametrize("identity", [
+    {"prompt": "private"}, {"model_output": "private"}, {"path": "C:/private"},
+    {"run_id": "a prompt with spaces"}, {"run_id": "C:/private"},
+    {"run_id": "x" * 129}, {"conversation_id": True}, {"parent_id": -1},
+    {"run_id": {"text": "private"}},
+])
+def test_generation_timing_rejects_non_identity_payload(identity):
+    with pytest.raises(ValueError):
+        GenerationTiming(identity)
+
+
+def test_generation_timing_rejects_arbitrary_stage_status_and_payload():
+    records = []
+    timing = GenerationTiming({}, sink=records.append)
+    with pytest.raises(ValueError):
+        timing.mark("private prompt text")
+    with pytest.raises(ValueError):
+        timing.mark("task_started", status="exception text")
+    with pytest.raises(ValueError):
+        with timing.span("private model output"):
+            pytest.fail("invalid stage must not enter body")
+    with pytest.raises(TypeError):
+        timing.mark("task_started", prompt="private")
+    assert records == []
+
+
+async def test_generation_timing_context_isolation_for_concurrent_runs():
+    records = []
+    release = asyncio.Event()
+    entered = [asyncio.Event(), asyncio.Event()]
+    timings = [GenerationTiming({"run_id": f"gen:{i}"}, clock=lambda: 0.0, sink=records.append)
+               for i in range(2)]
+    assert get_current_timing() is None
+
+    async def run(index):
+        timing = timings[index]
+        with use_generation_timing(timing):
+            entered[index].set()
+            await release.wait()
+            assert get_current_timing() is timing
+            get_current_timing().mark("first_provider_event")
+            with use_generation_timing(timings[1 - index]):
+                assert get_current_timing() is timings[1 - index]
+            assert get_current_timing() is timing
+        assert get_current_timing() is None
+
+    tasks = [asyncio.create_task(run(i)) for i in range(2)]
+    await asyncio.gather(*(event.wait() for event in entered))
+    assert get_current_timing() is None
+    release.set()
+    await asyncio.gather(*tasks)
+    assert {r["identity"]["run_id"] for r in records} == {"gen:0", "gen:1"}
+    with pytest.raises(RuntimeError):
+        with use_generation_timing(timings[0]):
+            raise RuntimeError("fixture")
+    assert get_current_timing() is None
 
 
 @pytest.mark.parametrize("state", ["completed", "interrupted", "cancelled", "failed", None])

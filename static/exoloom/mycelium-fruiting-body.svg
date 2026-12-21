@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Mycelium fruiting body">
+  <defs>
+    <linearGradient id="capsule-edge" x1="0" y1="4" x2="0" y2="28" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#efffff"/>
+      <stop offset=".36" stop-color="#4af4ff"/>
+      <stop offset=".68" stop-color="#21c9fa"/>
+      <stop offset="1" stop-color="#a67bff"/>
+    </linearGradient>
+    <linearGradient id="satellite-edge" x1="-6" y1="3" x2="5" y2="24" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#d5fdff"/>
+      <stop offset=".31" stop-color="#59e4ff"/>
+      <stop offset=".72" stop-color="#667bff"/>
+      <stop offset="1" stop-color="#c39aff"/>
+    </linearGradient>
+    <linearGradient id="capsule-shadow" x1="-6" y1="0" x2="6" y2="0" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#255a78"/>
+      <stop offset=".44" stop-color="#0b1428"/>
+      <stop offset=".77" stop-color="#030611"/>
+      <stop offset="1" stop-color="#242450"/>
+    </linearGradient>
+    <linearGradient id="filament" x1="0" y1="26" x2="0" y2="55" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9a8dff"/>
+      <stop offset=".63" stop-color="#63faff"/>
+      <stop offset="1" stop-color="#9568ff" stop-opacity=".3"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="10" y1="50" x2="54" y2="46" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9a6bff" stop-opacity=".06"/>
+      <stop offset=".31" stop-color="#52ddff" stop-opacity=".78"/>
+      <stop offset=".53" stop-color="#c0ffff"/>
+      <stop offset=".77" stop-color="#7a83ff" stop-opacity=".56"/>
+      <stop offset="1" stop-color="#a17aff" stop-opacity=".06"/>
+    </linearGradient>
+    <filter id="glow" x="-35%" y="-30%" width="170%" height="160%">
+      <feGaussianBlur stdDeviation="2.3"/>
+    </filter>
+    <path id="center-capsule" d="M0 4.5C-3.8 4.5-6 9-6 16c0 7.1 2.4 11.9 6 11.9S6 23.1 6 16C6 9 3.8 4.5 0 4.5Z"/>
+    <path id="side-capsule" d="M0 5C-3.2 5-5.3 8.6-5.3 14.1c0 5.8 2 9.8 5.3 9.8s5.3-4 5.3-9.8C5.3 8.6 3.2 5 0 5Z"/>
+    <path id="stalks" d="M19.9 32.6c1.5 6.4 5.5 9.8 12.1 13.4m0-18.1V46m12-14.8c-1.7 6.7-5.4 10.6-12 14.8m0 0v9.2m0-9.2c-4.9 2.8-7.9 3.8-13.3 4.7M32 46c4.9 2.8 7.9 3.8 13.3 4.7"/>
+    <path id="disk-arc" d="M12.7 48.2c2.7 3.2 11.2 5.1 19.3 5.1s16.6-1.9 19.3-5.1"/>
+  </defs>
+
+  <g filter="url(#glow)" fill="none" stroke-linecap="round" opacity=".66">
+    <use href="#side-capsule" transform="translate(12.9 9.7) rotate(-17)" stroke="#8a7bff" stroke-width="3.4"/>
+    <use href="#side-capsule" transform="translate(50.2 8.4) rotate(15)" stroke="#7073ff" stroke-width="3.4"/>
+    <use href="#center-capsule" transform="translate(32 1.5)" stroke="#2ef5ff" stroke-width="3.6"/>
+    <use href="#stalks" stroke="#38e5ff" stroke-width="2.5"/>
+    <use href="#disk-arc" stroke="#8078ff" stroke-width="3.3"/>
+  </g>
+
+  <ellipse cx="32" cy="47.5" rx="20" ry="5.8" fill="none" stroke="#8a79ff" stroke-width=".8" opacity=".25"/>
+  <use href="#stalks" fill="none" stroke="url(#filament)" stroke-width="1.65" stroke-linecap="round"/>
+
+  <g transform="translate(12.9 9.7) rotate(-17)">
+    <use href="#side-capsule" fill="url(#capsule-shadow)" stroke="url(#satellite-edge)" stroke-width="1.75"/>
+    <path d="M-2.4 10.3c-.8 1.8-.9 4-.6 5.8" fill="none" stroke="#8ce8ff" stroke-width=".8" stroke-linecap="round" opacity=".64"/>
+  </g>
+  <g transform="translate(50.2 8.4) rotate(15)">
+    <use href="#side-capsule" fill="url(#capsule-shadow)" stroke="url(#satellite-edge)" stroke-width="1.75"/>
+    <path d="M-2.4 10.3c-.8 1.8-.9 4-.6 5.8" fill="none" stroke="#8ce8ff" stroke-width=".8" stroke-linecap="round" opacity=".64"/>
+  </g>
+  <g transform="translate(32 1.5)">
+    <use href="#center-capsule" fill="url(#capsule-shadow)" stroke="url(#capsule-edge)" stroke-width="2.15"/>
+    <path d="M-2.7 9.4c-.9 2.2-1 5.9-.5 8.7" fill="none" stroke="#b3faff" stroke-width=".9" stroke-linecap="round" opacity=".72"/>
+  </g>
+
+  <use href="#disk-arc" fill="none" stroke="url(#rim)" stroke-width="1.3" stroke-linecap="round"/>
+  <circle cx="32" cy="46" r="1.7" fill="#deffff"/>
+</svg>

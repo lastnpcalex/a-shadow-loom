@@ -1,0 +1,22 @@
+{"theorems_verified":
+ ["blendedCost_monotone",
+  "clampElo_bounds",
+  "strictlyDominates_irrefl",
+  "strictlyDominates_asymm",
+  "strictlyDominates_trans",
+  "dominance_preserves_floor",
+  "subfloor_cannot_dominate_feasible",
+  "primal_dual_dominance_improvement",
+  "router_blend_cost_identity",
+  "router_blend_strictly_beats_dent",
+  "dent_inflates_marginal_roi"],
+ "checks":
+ {"sonnet_survives_argon_hull": true,
+  "sonnet_dominates_sol": true,
+  "sol_would_be_concave_dent_under_argon": true,
+  "haiku_is_concave_dent": true,
+  "grok47_is_concave_dent": true,
+  "glm_flash_dominates_luna": true,
+  "compact8b_satisfies_floor": false,
+  "argon_high_dominates_med": true,
+  "argon_high_dominates_low": true}}

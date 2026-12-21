@@ -278,12 +278,19 @@ def _effect_for_request(
         return ActionEffect.NETWORK
     if names & {"write", "edit", "apply_patch", "patch", "create_file", "mkdir",
                 "write_file", "edit_file", "notebookedit", "replace",
-                "todowrite", "write_todos", "taskcreate", "taskupdate"}:
+                "todowrite", "write_todos", "taskcreate", "taskupdate", "update_steps",
+                "generate_image"}:
         return ActionEffect.WORKSPACE_WRITE
+    if "invoke_subagent" in names:
+        subagent_type = _first_value(tool_input, ("TypeName", "type_name", "typeName"))
+        if isinstance(subagent_type, str) and subagent_type.strip().lower() == "image-generator":
+            return ActionEffect.WORKSPACE_WRITE
     if names & {"read", "glob", "grep", "search", "list", "tree", "stat",
                 "read_file", "read_text_file", "read_many_files", "list_dir", "list_directory",
                 "grep_search", "find_by_name", "taskget", "tasklist", "taskoutput", "toolsearch", "cronlist",
-                "skill", "cli_help", "get_internal_docs"}:
+                "skill", "cli_help", "get_internal_docs",
+                "list_resources", "read_resource", "listmcpresources", "readmcpresource",
+                "agysubagentreply"}:
         return ActionEffect.READ
     return ActionEffect.UNKNOWN
 
@@ -339,6 +346,7 @@ def request_paths(tool_input) -> list[str]:
     paths = []
     for item in _iter_mappings(tool_input):
         for key in ("file_path", "filePath", "path", "paths", "files", "notebook_path",
+                    "image_path", "image_paths", "ImagePaths",
                     "destination", "destination_path", "dst", "source", "src",
                     "AbsolutePath", "TargetFile", "DirectoryPath", "SearchDirectory"):
             value = item.get(key)
@@ -379,6 +387,85 @@ def once_option(options: list, allow: bool) -> str | None:
     return None
 
 
+_PUSH_AIRLOCK_TOOLS = frozenset(
+    prefix + name
+    for prefix in (
+        "mcp__loom-agent-control__",
+        "mcp__loom_agent_control__",
+        "mcp_loom-agent-control_",
+        "loom-agent-control.",
+        "loom-agent-control__",
+    )
+    for name in ("list_push_destinations", "push_files")
+)
+
+
+def is_push_airlock_tool(tool_name: str) -> bool:
+    return isinstance(tool_name, str) and tool_name in _PUSH_AIRLOCK_TOOLS
+
+
+def is_native_image_gen_tool(tool_name: str, tool_input=None) -> bool:
+    """Return True for Antigravity's built-in image-generator subagent or generate_image tool."""
+    normalized_names = _tool_names(tool_name, tool_input)
+    if "generate_image" in normalized_names:
+        return True
+    if "invoke_subagent" in normalized_names:
+        subagent_type = _first_value(tool_input, ("TypeName", "type_name", "typeName"))
+        return isinstance(subagent_type, str) and subagent_type.strip().lower() == "image-generator"
+    return False
+
+
+def _mcp_tool_variants(server: str, names: Iterable[str]) -> frozenset[str]:
+    under = server.replace("-", "_")
+    prefixes = (
+        f"mcp__{server}__",
+        f"mcp__{under}__",
+        f"mcp_{server}_",
+        f"{server}.",
+        f"{server}__",
+    )
+    return frozenset(prefix + name for prefix in prefixes for name in names)
+
+
+LOOM_AGENT_CONTROL_READ_ONLY_TOOLS = frozenset({
+    "loom_man",
+    "retrieve_context",
+    "search_conversations",
+    "read_conversation_context",
+    "get_conversation_details",
+    "list_workspace_extensions",
+    "inspect_extension_ports",
+    "read_board",
+    "swarm_wait",
+    "list_push_destinations",
+    "list_secrets",
+    "list_ssh_aliases",
+    "list_subagent_models",
+    "list_agents",
+    "get_agent",
+    "wait_agent",
+    "list_media_models",
+    "get_media_model",
+    "estimate_media_job",
+    "get_media_job",
+    "list_media_jobs",
+    "wait_media_job",
+    "get_media_pin",
+    "list_media_pins",
+    "register_media_asset",
+})
+
+LOOM_IMAGE_TOOLS_READ_ONLY_TOOLS = frozenset({
+    "describe_image",
+})
+
+_LOOM_READ_ONLY_MCP_NAMES = (
+    {"LoomContextRead"}
+    | _mcp_tool_variants("loom-agent-control", LOOM_AGENT_CONTROL_READ_ONLY_TOOLS)
+    | _mcp_tool_variants("loom-image-tools", LOOM_IMAGE_TOOLS_READ_ONLY_TOOLS)
+)
+
+
 def normalize_permission_request(
     *,
     tool_name: str,
@@ -395,15 +482,31 @@ def normalize_permission_request(
     only from its own workspace, branch-ancestry, and action-shape checks.
     """
     effect = _effect_for_request(tool_name, tool_input, approval_method)
-    if tool_name in {"LoomContextRead", "mcp__loom-agent-control__retrieve_context",
-                     "mcp__loom-agent-control__search_conversations",
-                     "mcp__loom-agent-control__read_conversation_context",
-                     "mcp__loom-agent-control__get_conversation_details",
-                     "loom-agent-control.search_conversations",
-                     "loom-agent-control.read_conversation_context",
-                     "loom-agent-control.get_conversation_details"}:
-        # Scope ownership and revision are enforced by the retrieval endpoint,
-        # independently of permission profiles. This grants no arbitrary DB read.
+    if tool_name in _LOOM_READ_ONLY_MCP_NAMES:
+        # Read-only Loom documentation, retrieval, model/job/pin inspection,
+        # and scoped image description. Any supplied path/image_path still goes
+        # through workspace-boundary and child-access checks below.
+        effect = ActionEffect.READ
+    if tool_name in _mcp_tool_variants("loom-agent-control", ("manage_workspace_extension",)):
+        action = str((tool_input or {}).get("action") or "").strip().lower()
+        effect = ActionEffect.READ if action == "logs" else ActionEffect.EXECUTE
+    swarm_board_write = False
+    if tool_name in _mcp_tool_variants("loom-agent-control", ("post_message",)):
+        effect = ActionEffect.WORKSPACE_WRITE
+        swarm_board_write = True
+    elif tool_name in _mcp_tool_variants("loom-agent-control", ("swarm", "mycelium")):
+        swarm_act = str(_first_value(tool_input, ("action",)) or "status").strip().lower()
+        if swarm_act in {"", "status", "models", "list"}:
+            effect = ActionEffect.READ
+        elif swarm_act in {"title", "channel"}:
+            effect = ActionEffect.WORKSPACE_WRITE
+            swarm_board_write = True
+        else:
+            effect = ActionEffect.EXECUTE
+    push_airlock = is_push_airlock_tool(tool_name)
+    if push_airlock:
+        # Listing destinations is read-only. Copying files is authorized by
+        # the mandatory server-side Push Airlock after MCP dispatch.
         effect = ActionEffect.READ
     destructive_reason = _known_destructive_reason(tool_name, tool_input, approval_method, effect)
     if effect is ActionEffect.EXECUTE:
@@ -417,11 +520,23 @@ def normalize_permission_request(
             tool_input = {"paths": request_paths(tool_input) + paths,
                           "cwd": _first_value(tool_input, ("cwd", "workdir", "working_directory"))}
     boundary = _boundary_for_request(effect, tool_input, workspace_root)
+    if push_airlock:
+        boundary = ActionBoundary.WORKSPACE
+    normalized_names = _tool_names(tool_name, tool_input)
+    is_native_image_gen = is_native_image_gen_tool(tool_name, tool_input)
+    cwd_in_workspace = (
+        _path_within(str(_first_value(tool_input, ("cwd", "workdir", "working_directory")) or workspace_root), workspace_root) is True
+        if workspace_root else False
+    )
     if (effect is ActionEffect.WORKSPACE_WRITE and workspace_root
-            and _tool_names(tool_name, tool_input) & {"todowrite", "write_todos", "taskcreate", "taskupdate"}
+            and (
+                (swarm_board_write and cwd_in_workspace)
+                or (is_native_image_gen and cwd_in_workspace)
+                or (normalized_names & {"todowrite", "write_todos", "taskcreate", "taskupdate", "update_steps"})
+            )
             and not request_paths(tool_input)):
-        # Native task/todo bookkeeping is session state, not an arbitrary
-        # file write whose destination may be inferred from text content.
+        # Native task/todo, workspace swarm board bookkeeping, and native image
+        # generation with no outside-workspace reference paths stay within workspace scope.
         boundary = ActionBoundary.WORKSPACE
     return NormalizedPermissionAction(
         effect=effect,
@@ -438,12 +553,26 @@ def normalize_permission_request(
     )
 
 
+def _truthy(value) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return bool(value)
+
+
 def _known_destructive_reason(tool_name, tool_input, approval_method, effect):
     """Evidence comes from operation/arguments, never a provider risk label."""
     from exo.permissions.permission_risk import destructive_command_reason
     names = _tool_names(tool_name, tool_input)
     if names & {"delete_file", "remove_file", "delete_directory", "remove_directory"}:
         return "Explicit file/directory deletion tool requires one-time review."
+    if tool_name in _mcp_tool_variants("loom-agent-control", ("swarm", "mycelium")):
+        swarm_act = str(_first_value(tool_input, ("action",)) or "").strip().lower()
+        if swarm_act == "delete":
+            return "Permanently deleting an archived Mycelium swarm cannot be undone."
+        if swarm_act == "land" and _truthy((tool_input or {}).get("apply")):
+            return "Landing with apply=true fast-forwards the workspace's checked-out branch."
+        if swarm_act in {"kill", "archive", "clear", "reset"} and _truthy((tool_input or {}).get("force")):
+            return "force=true discards swarm worker commits and edits that were never landed."
     if effect is ActionEffect.EXECUTE or "commandexecution" in str(approval_method).lower() or names & {
         "bash", "powershell", "shell", "terminal", "execute", "run_command", "exec_command",
     }:

@@ -295,7 +295,7 @@ def test_canvas_assets_do_not_displace_dirty_source_at_snapshot_cap(workspace, m
 
 
 @pytest.mark.parametrize("harness", HARNESSES)
-@pytest.mark.parametrize("profile", ["balanced", "trusted", "trust_review"])
+@pytest.mark.parametrize("profile", ["balanced", "trusted"])
 async def test_native_normalizers_require_one_time_overwrite_review(harness, profile, workspace, monkeypatch):
     path = seed(workspace)
     before = path.read_bytes()
@@ -379,3 +379,141 @@ async def test_remembered_write_rule_cannot_bypass_overwrite_review(workspace, m
             await asyncio.gather(task, return_exceptions=True)
     assert len(server._permission_rules) == 1
     assert path.read_bytes().startswith(b"existing tool")
+
+
+@pytest.mark.parametrize("harness", HARNESSES)
+@pytest.mark.parametrize("kind", ["write", "large_edit"])
+async def test_full_trust_auto_allows_edit_and_write_while_saving_recovery(harness, kind, workspace, monkeypatch):
+    path = seed(workspace)
+    before = path.read_bytes()
+    monkeypatch.setattr(server, "_pending_hook_permissions", {})
+    monkeypatch.setattr(server, "_permission_rules", {})
+    conv = await db.create_conversation("Full trust write fixture", mode="goose", project_dir=str(workspace))
+    await db.update_conversation_fields(conv["id"], permission_profile="trust_review")
+    if kind == "write":
+        payload = {**wire(harness, "write", workspace, path="canvas/index.html"), "loom_conv_id": conv["id"]}
+    else:
+        payload = {
+            "source": harness,
+            "tool_name": "Edit",
+            "tool_input": {
+                "path": "canvas/index.html",
+                "file_path": "canvas/index.html",
+                "old_string": "line\n" * 26,
+                "new_string": "replacement",
+                "cwd": str(workspace),
+            },
+            "approval_method": "item/fileChange/requestApproval" if harness == "codex_app_server" else "",
+            "loom_conv_id": conv["id"],
+        }
+    response = await asyncio.wait_for(server.handle_cc_permission(payload), 2)
+    assert response["allow"] is True and response["decision_source"] == "loom_policy"
+    assert not response["always"] and not server._pending_hook_permissions
+    audit = (await db.get_permission_policy_audits(conv["id"]))[-1]["action"]
+    assert audit["effective_decision"] == "auto_allow" and not audit["integrity_review"]
+    manifests = list((workspace.parent / "recovery" / "writes" / f"conversation-{conv['id']}").glob("*.json"))
+    assert len(manifests) == 1
+    entry = json.loads(manifests[0].read_text())["files"][0]
+    assert Path(entry["recovery_blob"]).read_bytes() == before
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("tool_name,tool_input,approval_method", [
+    ("delete_file", {"path": "canvas/index.html"}, ""),
+    ("apply_patch", {"patch": "--- a/canvas/index.html\n+++ /dev/null\n@@ -1 +0,0 @@\n-existing tool\n"}, ""),
+    ("apply_patch", {"patch": "--- a/keep.txt\n+++ b/keep.txt\n@@ -1 +1 @@\n-keep\n+updated\n--- a/canvas/index.html\n+++ /dev/null\n@@ -1 +0,0 @@\n-existing tool\n"}, ""),
+    ("Edit", {"changes": [{"path": "canvas/index.html", "kind": {"type": "delete"}}]}, "item/fileChange/requestApproval"),
+    ("Bash", {"command": "find . -name '*.tmp' -delete"}, ""),
+])
+async def test_full_trust_still_prompts_on_deletes_and_unbacked_shell(tool_name, tool_input, approval_method, workspace, monkeypatch):
+    seed(workspace)
+    (workspace / "keep.txt").write_text("keep\n", encoding="utf-8")
+    monkeypatch.setattr(server, "_pending_hook_permissions", {})
+    monkeypatch.setattr(server, "_permission_rules", {})
+    conv = await db.create_conversation("Full trust delete fixture", mode="goose", project_dir=str(workspace))
+    await db.update_conversation_fields(conv["id"], permission_profile="trust_review")
+    payload = {"loom_conv_id": conv["id"], "tool_name": tool_name, "tool_input": {**tool_input, "cwd": str(workspace)},
+               "approval_method": approval_method, "source": "claude_code"}
+    task = asyncio.create_task(server.handle_cc_permission(payload))
+    try:
+        async with asyncio.timeout(5):
+            while not server._pending_hook_permissions and not task.done():
+                await asyncio.sleep(.01)
+            assert server._pending_hook_permissions, f"{tool_name} was not reviewed under trust_review"
+            rid, pending = next(iter(server._pending_hook_permissions.items()))
+            assert pending["supports_allow_all"] is False
+            await server._answer_pending_permission(rid, {"allow": True, "always": True})
+            response = await task
+        assert response["allow"] is True and not response["always"]
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_full_trust_still_blocks_symlink_integrity_error(workspace, monkeypatch):
+    real = workspace / "real.txt"
+    real.write_text("preserve", encoding="utf-8")
+    original = Path.is_symlink
+    monkeypatch.setattr(Path, "is_symlink", lambda p: p == workspace / "link.txt" or original(p))
+    conv = await db.create_conversation("Full trust symlink fixture", mode="goose", project_dir=str(workspace))
+    await db.update_conversation_fields(conv["id"], permission_profile="trust_review")
+    response = await server.handle_cc_permission({
+        "loom_conv_id": conv["id"], "tool_name": "Write",
+        "tool_input": {"path": "link.txt", "content": "erase", "cwd": str(workspace)},
+    })
+    assert response["allow"] is False and response["decision_source"] == "loom_policy"
+    assert "symlink" in response["message"]
+
+
+@pytest.mark.parametrize("command", [
+    'C:\\Python314\\python.exe -c "import json; d=json.load(open(\'a.json\'))[\'desktop\'];\nprint(\'unclosed)',
+    'cd $MISSING_DIR && pytest -q',
+])
+async def test_full_trust_auto_allows_non_destructive_scripts_even_with_unclosed_quotes_or_cd_vars(
+    command, workspace, monkeypatch
+):
+    monkeypatch.setattr(server, "_pending_hook_permissions", {})
+    monkeypatch.setattr(server, "_permission_rules", {})
+    conv = await db.create_conversation("Full trust script fixture", mode="goose", project_dir=str(workspace))
+    await db.update_conversation_fields(conv["id"], permission_profile="trust_review")
+    response = await asyncio.wait_for(server.handle_cc_permission({
+        "loom_conv_id": conv["id"], "tool_name": "Bash",
+        "tool_input": {"command": command, "cwd": str(workspace)}, "source": "claude_code",
+    }), 2)
+    assert response["allow"] is True and response["decision_source"] == "loom_policy"
+    assert not server._pending_hook_permissions
+    audit = (await db.get_permission_policy_audits(conv["id"]))[-1]["action"]
+    assert audit["effective_decision"] == "auto_allow" and not audit["integrity_review"]
+
+
+@pytest.mark.parametrize("command", [
+    'del "unclosed quote',
+    'cmd.exe /c "del \'unclosed',
+    'rm -rf sub && echo "unclosed',
+])
+async def test_full_trust_still_prompts_on_broken_or_partial_destructive_commands(command, workspace, monkeypatch):
+    (workspace / "sub").mkdir()
+    (workspace / "sub" / "a.txt").write_text("keep\n", encoding="utf-8")
+    monkeypatch.setattr(server, "_pending_hook_permissions", {})
+    monkeypatch.setattr(server, "_permission_rules", {})
+    conv = await db.create_conversation("Full trust broken delete fixture", mode="goose", project_dir=str(workspace))
+    await db.update_conversation_fields(conv["id"], permission_profile="trust_review")
+    task = asyncio.create_task(server.handle_cc_permission({
+        "loom_conv_id": conv["id"], "tool_name": "Bash",
+        "tool_input": {"command": command, "cwd": str(workspace)}, "source": "claude_code",
+    }))
+    try:
+        async with asyncio.timeout(5):
+            while not server._pending_hook_permissions and not task.done():
+                await asyncio.sleep(.01)
+            assert server._pending_hook_permissions, f"{command} did not prompt under trust_review"
+            rid, pending = next(iter(server._pending_hook_permissions.items()))
+            assert pending["supports_allow_all"] is False
+            await server._answer_pending_permission(rid, {"allow": False})
+            response = await task
+        assert response["allow"] is False
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

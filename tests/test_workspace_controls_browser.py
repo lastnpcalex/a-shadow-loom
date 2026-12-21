@@ -12,7 +12,7 @@ async def test_flanking_agents_and_toggle_indicators(activity_browser, tmp_path)
     await page.locator('#btn-agent-manager').click()
     await page.wait_for_selector('#agent-manager-panel')
     assert await page.locator('#btn-agent-manager').get_attribute('aria-expanded') == 'true'
-    assert await page.locator('#agent-manager-anchor').evaluate('(el) => el.parentNode.id') == 'cc-inline-controls'
+    assert await page.locator('#agent-manager-anchor').evaluate('(el) => el.parentNode.id') == 'workspace-controls-right'
     assert not await page.locator('#workspace-right').is_visible()
     await page.locator('#workspace-branch-heading').click()
     assert await page.locator('#agent-manager-panel').is_visible()
@@ -29,8 +29,10 @@ async def test_flanking_agents_and_toggle_indicators(activity_browser, tmp_path)
     controls = await page.locator('#workspace-controls-left').bounding_box()
     composer = await page.locator('#input-area').bounding_box()
     panel = await page.locator('#workspace-left').bounding_box()
-    assert abs(controls['y'] - composer['y']) < 2
-    assert panel['y'] + panel['height'] <= controls['y'] + 2
+    # The group bar is at the top, so the left group sits above the left panel.
+    toolbar_top = await page.locator('#chat-workspace-toolbar').bounding_box()
+    assert toolbar_top['y'] <= controls['y'] <= toolbar_top['y'] + toolbar_top['height']
+    assert controls['y'] + controls['height'] <= panel['y'] + 2
     await page.screenshot(path=str(tmp_path / 'flanking-controls.png'))
     await page.set_viewport_size({'width': 1000, 'height': 800})
     await page.wait_for_function("!document.getElementById('view-chat').classList.contains('workspace-controls-flanking')")
@@ -41,7 +43,7 @@ async def test_flanking_agents_and_toggle_indicators(activity_browser, tmp_path)
     await page.wait_for_selector('#agent-manager-panel')
     agent_panel = await page.locator('#agent-manager-panel').bounding_box()
     assert agent_panel['y'] >= toolbar['y'] + toolbar['height']
-    assert await page.locator('#workspace-toggle-canvas').evaluate('(el) => el.parentNode.id') == 'workspace-controls-right'
+    assert await page.locator('#agent-manager-anchor').evaluate('(el) => el.parentNode.id') == 'workspace-controls-right'
 
 
 async def test_agents_counter_stays_visible_with_closed_panel(activity_browser):
@@ -153,25 +155,38 @@ async def test_compact_composer_statuses_and_mobile_fit(activity_browser):
     }""")
     assert await page.locator('.agent-dock-completed').inner_text() == '1'
     assert await page.locator('.agent-dock-failed').inner_text() == '1'
-    assert await page.locator('#agent-dock-attention').inner_text() == '! 1'
-    assert await page.locator('#agent-dock-attention').get_attribute('aria-label') == '1 agents need attention (0 pending approvals)'
+    # A stopped child waits for a resume, not an answer: it must not look like
+    # a permission request.
+    attention = page.locator('#agent-dock-attention')
+    assert await attention.inner_text() == '⏸ 1'
+    assert await attention.get_attribute('aria-label') == '1 paused or stopped'
+    assert 'has-approvals' not in (await attention.get_attribute('class') or '')
+    await page.evaluate("State.agentRuns[0]._permissionPending = true; renderAgentActivity()")
+    assert await attention.inner_text() == '\u2691 1'
+    assert await attention.get_attribute('aria-label') == '1 waiting for approval (0 pending requests); 1 paused or stopped'
+    assert 'has-approvals' in await attention.get_attribute('class')
+    await page.evaluate("State.agentRuns[0]._permissionPending = false; renderAgentActivity()")
+    harness = await page.locator('#cc-harness-inline').bounding_box()
     model = await page.locator('#cc-model-inline').bounding_box()
     agents = await page.locator('#btn-agent-manager').bounding_box()
     canvas = await page.locator('#btn-canvas-toggle').bounding_box()
-    assert abs(model['y'] - agents['y']) < 5
-    assert model['height'] == agents['height']
-    assert model['height'] == canvas['height']
-    assert await page.locator('#cc-model-inline').evaluate('(el) => getComputedStyle(el).borderRadius') == await page.locator('#btn-agent-manager').evaluate('(el) => getComputedStyle(el).borderRadius')
-    assert model['x'] < agents['x'] < canvas['x']
+    assert abs(harness['y'] - model['y']) < 5
+    assert abs(model['y'] - canvas['y']) < 5
+    assert harness['height'] == model['height'] == canvas['height']
+    assert harness['x'] < model['x'] < canvas['x']
+    assert await page.locator('#agent-manager-anchor').evaluate('(el) => el.parentNode.id') == 'workspace-controls-right'
+    assert await attention.evaluate('(el) => Boolean(el.closest("#workspace-controls-right"))')
     for width in [1920, 1000]:
         await page.set_viewport_size({'width': width, 'height': 1080})
         await page.locator('#btn-agent-manager').click()
+        await page.locator('#workspace-agents-pane').wait_for(state='visible')
         await page.locator('#agent-manager-panel').wait_for(state='visible')
-        panel = await page.locator('#agent-manager-panel').bounding_box()
+        panel = await page.locator('#workspace-agents-pane').bounding_box()
         message = await page.locator('#messages > .message').first.bounding_box()
-        assert panel and message and abs(panel['width'] - message['width']) < 2
-        assert abs(panel['x'] - message['x']) < 2
+        assert panel and message and panel['width'] >= 320
+        assert panel['x'] >= message['x'] + message['width'] - 1
         await page.locator('#agent-manager-close').click()
+        await page.locator('#workspace-agents-pane').wait_for(state='hidden')
     async with await page.context.browser.new_context(is_mobile=True, has_touch=True, viewport={'width': 320, 'height': 844}) as mobile:
         phone = await mobile.new_page()
         await phone.goto(page.url, wait_until='domcontentloaded')
@@ -182,19 +197,19 @@ async def test_compact_composer_statuses_and_mobile_fit(activity_browser):
             await phone.evaluate('syncWorkspaceLayout(); renderAgentActivity()')
             assert await phone.evaluate('isMobileDevice()')
             assert await phone.locator('#btn-canvas-toggle').evaluate('(el) => el.parentNode.id') == 'cc-inline-controls'
-            for selector in ['#cc-model-inline', '#cc-effort-inline', '#btn-agent-manager', '#agent-dock-attention', '#btn-canvas-toggle']:
+            for selector in ['#cc-harness-inline', '#cc-model-inline', '#cc-effort-inline', '#btn-canvas-toggle']:
                 box = await phone.locator(selector).bounding_box()
                 assert box and box['x'] >= 0 and box['x'] + box['width'] <= width, (width, selector, box)
+            await phone.locator('#btn-agent-manager').scroll_into_view_if_needed()
             await phone.locator('#btn-agent-manager').click()
+            await phone.locator('#workspace-agents-pane').wait_for(state='visible', timeout=5000)
             await phone.locator('#agent-manager-panel').wait_for(state='visible', timeout=5000)
-            box = await phone.locator('#agent-manager-panel').bounding_box()
+            box = await phone.locator('#workspace-agents-pane').bounding_box()
             assert box and box['x'] >= 0 and box['x'] + box['width'] <= width and box['y'] >= 0
-            composer = await phone.locator('#input-area').bounding_box()
-            assert abs(box['width'] - composer['width']) < 2
-            heights = [await phone.locator(selector).bounding_box() for selector in ['#cc-model-inline', '#cc-effort-inline', '#btn-agent-manager', '#btn-canvas-toggle']]
+            heights = [await phone.locator(selector).bounding_box() for selector in ['#cc-harness-inline', '#cc-model-inline', '#cc-effort-inline', '#btn-canvas-toggle']]
             assert all(item['height'] == heights[0]['height'] for item in heights)
             await phone.locator('#agent-manager-close').click()
-            await phone.locator('#agent-manager-panel').wait_for(state='hidden', timeout=5000)
+            await phone.locator('#workspace-agents-pane').wait_for(state='hidden', timeout=5000)
 
 
 async def test_branch_header_fixed_and_panel_modes_exclusive(activity_browser, tmp_path):
@@ -233,10 +248,16 @@ async def test_usage_warning_stays_dismissed_until_reload(activity_browser):
             'observed_at': time.time(), 'windows': [{'label': '5-hour', 'used_percent': 98,
                 'resets_at': time.time()+3600}]}]})
     await page.route('**/api/provider-usage', quota)
+    # The warning sits at the top of the Usage panel; the header's Usage icon carries the dot.
     await page.reload()
+    await page.wait_for_selector('#btn-usage.usage-alert')
+    await page.click('#btn-usage')
     await page.wait_for_selector('#provider-usage-warning')
     await page.get_by_role('button', name='Dismiss usage warning until refresh').click()
     await page.evaluate('loadProviderUsage(true)')
     assert not await page.locator('#provider-usage-warning').is_visible()
+    assert await page.locator('#btn-usage.usage-alert').count() == 0
     await page.reload()
+    await page.wait_for_selector('#btn-usage.usage-alert')
+    await page.click('#btn-usage')
     await page.wait_for_selector('#provider-usage-warning')

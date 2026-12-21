@@ -291,6 +291,22 @@ function permissionSupportsAllowAll(toolName) {
     return name !== 'ExitPlanMode' && name !== 'exit_plan_mode';
 }
 
+function _isSubagentNotification(n) {
+    return !!(n && (n.agentRunId || n.agent_run_id || String(n.runId || '').startsWith('agent:')));
+}
+
+function _subagentRunForNotification(n) {
+    const runId = String(n?.agentRunId || n?.agent_run_id || n?.runId || '').replace(/^agent:/, '');
+    if (!runId) return null;
+    return (State.agentRuns || []).find(r => String(r.run_id) === runId) || null;
+}
+
+function _convTitleForNotification(n) {
+    if (!n?.convId) return '';
+    const conv = (State.conversations || []).find(c => _sameConvId(c.id, n.convId));
+    return conv?.title || `Conversation #${n.convId}`;
+}
+
 function addPermissionNotification(data) {
     // Replace the metadata notice when this page receives the owning prompt.
     const noticeIndex = _notifications.findIndex(n => n.type === 'permission-notice' && n.requestId === data.request_id);
@@ -314,14 +330,18 @@ function addPermissionNotification(data) {
         riskLevel: data.risk_level || '',
         riskReason: data.risk_reason || '',
         rulePreview: data.rule_preview || '',
+        pushRequest: data.push_request || data.tool_input?.push_request || null,
         supportsAllowAll: data.supports_allow_all !== false && permissionSupportsAllowAll(data.tool_name),
         resolved: false,
         time: new Date(),
     });
     _renderNotifBell();
+    window.syncBrowserTabState?.();
+    window.renderSubagentAttentionBar?.();
 }
 
 function resolvePermissionNotification(requestId, allowed, feedback = '', decisionSource = 'user') {
+    window._markAgentPermissionResolved?.(requestId);
     const n = _notifications.find(n => n.type === 'permission' && n.requestId === requestId);
     if (n) {
         n.resolved = true;
@@ -331,11 +351,15 @@ function resolvePermissionNotification(requestId, allowed, feedback = '', decisi
         // Re-render if dropdown is visible
         const dropdown = document.getElementById('notif-dropdown');
         if (dropdown && !dropdown.classList.contains('hidden')) _renderNotifDropdown();
+        window.syncBrowserTabState?.();
+        window.renderSubagentAttentionBar?.();
         // Remove after a short delay
         setTimeout(() => {
             const idx = _notifications.indexOf(n);
             if (idx !== -1) _notifications.splice(idx, 1);
             _renderNotifBell();
+            window.syncBrowserTabState?.();
+            window.renderSubagentAttentionBar?.();
         }, 2000);
     }
 }
@@ -346,10 +370,15 @@ function _renderNotifBell() {
     const badge = document.getElementById('notif-badge');
     if (!bell) return;
     bell.classList.remove('hidden');
-    const pendingPerms = _notifications.filter(n => (n.type === 'permission' || n.type === 'permission-notice') && !n.resolved).length;
+    const pendingPermItems = _notifications.filter(n => (n.type === 'permission' || n.type === 'permission-notice') && !n.resolved);
+    const pendingPerms = pendingPermItems.length;
+    const pendingSubagentPerms = pendingPermItems.filter(_isSubagentNotification).length;
+    const pendingParentPerms = pendingPerms - pendingSubagentPerms;
     const total = _notifications.length;
     const activeCount = _parallelBranchActivity.length;
     bell.classList.toggle('notif-running', activeCount > 0);
+    bell.classList.toggle('notif-has-subagent', pendingSubagentPerms > 0);
+    bell.classList.toggle('notif-subagent-only', pendingSubagentPerms > 0 && pendingParentPerms === 0);
     if (total > 0) {
         badge.textContent = total;
         badge.classList.remove('hidden');
@@ -357,12 +386,18 @@ function _renderNotifBell() {
         // Pulse the bell for pending permissions
         if (pendingPerms > 0) {
             bell.classList.add('notif-urgent');
+            const parts = [];
+            if (pendingParentPerms > 0) parts.push(`${pendingParentPerms} main`);
+            if (pendingSubagentPerms > 0) parts.push(`${pendingSubagentPerms} subagent`);
+            bell.title = `Notifications (${parts.join(', ')} pending approval)`;
         } else {
             bell.classList.remove('notif-urgent');
+            bell.title = 'Notifications';
         }
     } else {
         badge.classList.add('hidden');
-        bell.classList.remove('notif-active', 'notif-urgent');
+        bell.classList.remove('notif-active', 'notif-urgent', 'notif-has-subagent', 'notif-subagent-only');
+        bell.title = 'Notifications';
     }
 }
 
@@ -429,7 +464,6 @@ function _renderParallelActivityItem(activity) {
 
 async function _loadPermissionNoticeForReview(n, { showErrorToast = false } = {}) {
     if (!n || n.loadingReview || _resolvedPermissionNoticeIds.has(n.requestId)) return;
-    if (typeof _loomRouteBase !== 'undefined' && _loomRouteBase === '/app/') return;
     n.loadingReview = true;
     try {
         const data = await API.get(`/api/notification-permissions/${encodeURIComponent(n.requestId)}`);
@@ -455,7 +489,9 @@ function _renderNotifDropdown() {
     if (host && dropdown.parentElement !== host) host.appendChild(dropdown);
     const list = document.getElementById('notif-list');
     // Polling unchanged activity must not replace buttons during a touch gesture.
-    const signature = JSON.stringify([_notifications, _parallelBranchActivity]);
+    // Background review loading and the live scope selection update without rebuilding cards.
+    const signature = JSON.stringify([_notifications, _parallelBranchActivity],
+        (key, value) => ['loadingReview', 'reviewLoadFailed', 'selectedGrantDir'].includes(key) ? undefined : value);
     if (signature === _notificationRenderSignature && list.childNodes.length) return;
     _notificationRenderSignature = signature;
     list.innerHTML = '';
@@ -491,6 +527,7 @@ function _renderNotifDropdown() {
                 review.disabled = true;
                 n.reviewLoadFailed = false;
                 await _loadPermissionNoticeForReview(n, { showErrorToast: true });
+                review.disabled = false;
             });
             item.appendChild(review);
             item.querySelector('button').addEventListener('click', () => {
@@ -509,12 +546,9 @@ function _renderNotifDropdown() {
                 event.stopPropagation();
                 _navigateToActivityBranch(n.convId, n.messageId);
             });
-            if (typeof _loomRouteBase !== 'undefined' && _loomRouteBase === '/app/') {
-                item.querySelector('button').remove();
-                item.querySelector('.notif-perm-summary').textContent = 'Review on the originating page. Private Admin is available over Tailscale.';
-            } else if (!n.loadingReview && !n.reviewLoadFailed) {
-                void _loadPermissionNoticeForReview(n);
-            }
+            // Private Admin is not reachable through the portal; bell review is.
+            if (typeof _loomRouteBase !== 'undefined' && _loomRouteBase === '/app/') item.querySelector('button').remove();
+            if (!n.loadingReview && !n.reviewLoadFailed) void _loadPermissionNoticeForReview(n);
             const dismiss=document.createElement('button');
             item.appendChild(openConversation);
             dismiss.type='button';dismiss.className='notif-perm-btn';dismiss.textContent='Dismiss notification';
@@ -616,14 +650,33 @@ function _renderBranchNotifItem(n) {
     return item;
 }
 
-function _renderPermissionNotifItem(n) {
+function _renderPermissionNotifItem(n, options = {}) {
+    const isSubagent = _isSubagentNotification(n);
+    const hideSourceBadge = !!options.hideSourceBadge;
+    const hideSubagentContext = !!options.hideSubagentContext;
     const item = document.createElement('div');
-    item.className = 'notif-item notif-permission' + (n.resolved ? ' notif-resolved' : '');
+    item.className = 'notif-item notif-permission'
+        + (isSubagent ? ' notif-subagent-permission' : ' notif-parent-permission')
+        + (n.resolved ? ' notif-resolved' : '');
     const timeStr = n.time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const sourceBadge = hideSourceBadge ? '' : (isSubagent
+        ? `<span class="notif-perm-badge notif-perm-badge-subagent">&#x2691; Subagent</span>`
+        : `<span class="notif-perm-badge notif-perm-badge-parent">! Main</span>`);
+    const subagentRun = isSubagent ? _subagentRunForNotification(n) : null;
+    const subagentTask = subagentRun?.task ? subagentRun.task.split('\n')[0].trim().slice(0, 110) : '';
+    const crossConv = n.convId != null && !_sameConvId(n.convId, State.currentConvId);
+    const crossConvTitle = crossConv ? _convTitleForNotification(n) : '';
+    const subagentId = String(n.agentRunId || n.agent_run_id || n.runId || '').replace(/^agent:/, '').slice(0, 8);
+    const subagentContext = hideSubagentContext
+        ? ''
+        : (isSubagent
+            ? [crossConvTitle, subagentTask || (subagentId ? `Child ${subagentId}` : '')].filter(Boolean).join(' · ')
+            : (crossConvTitle || ''));
 
     if (n.resolved) {
         item.innerHTML =
             `<span class="notif-time">${timeStr}</span>` +
+            sourceBadge +
             `<span class="notif-perm-status ${n.allowed ? 'perm-allowed' : 'perm-denied'}">${n.decisionSource && n.decisionSource !== 'user' ? 'Ended' : (n.allowed ? 'Allowed' : 'Denied')}</span> ` +
             `<span class="notif-perm-tool">${escapeHtml(n.toolName)}</span>` +
             (n.feedback ? `<span class="notif-perm-feedback-sent">${escapeHtml(n.feedback)}</span>` : '');
@@ -631,18 +684,66 @@ function _renderPermissionNotifItem(n) {
     }
 
     const isPlanNotif = n.toolName === 'ExitPlanMode' || n.toolName === 'exit_plan_mode';
+    const isPushNotif = n.approvalMethod === 'loom_file_push' || n.toolName === 'PushFiles';
     if (isPlanNotif) {
         item.classList.add('notif-plan');
         item.innerHTML =
             `<div class="notif-perm-header">` +
             `<span class="notif-time">${timeStr}</span>` +
+            sourceBadge +
             `<span class="notif-perm-tool">&#x1F9F5; Plan Ready</span>` +
             `</div>` +
+            (subagentContext ? `<div class="notif-perm-summary notif-perm-subagent-context">${escapeHtml(subagentContext)}</div>` : '') +
+            `<div class="notif-perm-footer">` +
             `<input class="permission-feedback-input notif-permission-feedback" type="text" maxlength="4000" placeholder="Optional note to the agent">` +
             `<div class="notif-perm-actions">` +
             `<button class="notif-perm-btn plan-approve" data-action="allow">Approve</button>` +
             `<button class="notif-perm-btn plan-revise" data-action="deny">Revise</button>` +
+            `</div>` +
             `</div>`;
+    } else if (isPushNotif) {
+        const pushReq = n.pushRequest || {};
+        const files = Array.isArray(pushReq.files) ? pushReq.files : [];
+        const scopeOptions = Array.isArray(pushReq.grant_scope_options) ? pushReq.grant_scope_options : [];
+        const defaultGrant = pushReq.default_grant_dir || scopeOptions[0] || '';
+        const canAlways = n.supportsAllowAll !== false && scopeOptions.length > 0;
+        const filesSummary = files.map(f =>
+            `<div class="notif-push-file">${escapeHtml(f.source_rel || '')} &rarr; ${escapeHtml(f.destination || '')}` +
+            ` <span class="push-file-badge ${f.will_overwrite ? 'is-overwrite' : 'is-new'}">${f.will_overwrite ? 'OVERWRITE' : 'NEW'}</span></div>`
+        ).join('');
+        const scopeSelectHtml = canAlways
+            ? (scopeOptions.length > 1
+                ? `<div class="notif-push-scope-wrap"><label>Save folder: <select class="notif-push-scope"></select></label></div>`
+                : `<div class="notif-perm-summary">Allow always saves: ${escapeHtml(defaultGrant)}</div>`)
+            : (n.rulePreview ? `<div class="notif-perm-summary">${escapeHtml(n.rulePreview)}</div>` : '');
+        const allowAlwaysBtn = canAlways
+            ? `<button class="notif-perm-btn allow-all" data-action="allow-all">Allow always</button>`
+            : '';
+        item.innerHTML =
+            `<div class="notif-perm-header">` +
+            `<span class="notif-time">${timeStr}</span>` +
+            sourceBadge +
+            `<span class="notif-perm-tool">File Push</span>` +
+            `</div>` +
+            (subagentContext ? `<div class="notif-perm-summary notif-perm-subagent-context">${escapeHtml(subagentContext)}</div>` : '') +
+            (n.riskReason ? `<div class="notif-perm-summary notif-perm-risk">Warning: ${escapeHtml(n.riskReason)}</div>` : '') +
+            `<div class="notif-perm-summary notif-perm-input-summary">${filesSummary || escapeHtml(n.inputSummary)}</div>` +
+            scopeSelectHtml +
+            `<div class="notif-perm-footer">` +
+            `<input class="permission-feedback-input notif-permission-feedback" type="text" maxlength="4000" placeholder="Optional note to the agent">` +
+            `<div class="notif-perm-actions">` +
+            `<button class="notif-perm-btn allow" data-action="allow">Allow once</button>` +
+            allowAlwaysBtn +
+            `<button class="notif-perm-btn deny" data-action="deny">Deny</button>` +
+            `</div>` +
+            `</div>`;
+        const scopeSelect = item.querySelector('.notif-push-scope');
+        if (scopeSelect) {
+            for (const opt of scopeOptions) scopeSelect.add(new Option(opt, opt));
+            scopeSelect.value = scopeOptions.includes(n.selectedGrantDir) ? n.selectedGrantDir : defaultGrant;
+            scopeSelect.addEventListener('click', e => e.stopPropagation());
+            scopeSelect.addEventListener('change', () => { n.selectedGrantDir = scopeSelect.value; });
+        }
     } else {
         const allowAllButton = n.supportsAllowAll === false
             ? ''
@@ -650,19 +751,22 @@ function _renderPermissionNotifItem(n) {
         item.innerHTML =
             `<div class="notif-perm-header">` +
             `<span class="notif-time">${timeStr}</span>` +
+            sourceBadge +
             `<span class="notif-perm-tool">${escapeHtml(n.toolName)}</span>` +
             `</div>` +
             (n.approvalMethod ? `<div class="notif-perm-summary">${escapeHtml(n.approvalMethod)}</div>` : '') +
-            (n.agentRunId ? `<div class="notif-perm-summary">Child ${escapeHtml(n.agentRunId.slice(0, 8))}</div>` : '') +
+            (subagentContext ? `<div class="notif-perm-summary notif-perm-subagent-context">${escapeHtml(subagentContext)}</div>` : '') +
             (n.riskReason ? `<div class="notif-perm-summary notif-perm-risk">Warning: ${escapeHtml(n.riskReason)}</div>` : '') +
             (n.rulePreview ? `<div class="notif-perm-summary">Branch rule: ${escapeHtml(n.rulePreview)}</div>` : '') +
-            `<div class="notif-perm-summary">${escapeHtml(n.inputSummary)}</div>` +
+            `<div class="notif-perm-summary notif-perm-input-summary">${escapeHtml(n.inputSummary)}</div>` +
             (n.toolInput != null ? `<details class="agent-request-arguments"><summary>Exact arguments</summary><pre>${escapeHtml(typeof n.toolInput === 'string' ? n.toolInput : JSON.stringify(n.toolInput, null, 2))}</pre></details>` : '') +
+            `<div class="notif-perm-footer">` +
             `<input class="permission-feedback-input notif-permission-feedback" type="text" maxlength="4000" placeholder="Optional note to the agent">` +
             `<div class="notif-perm-actions">` +
             `<button class="notif-perm-btn allow" data-action="allow">Allow</button>` +
-            `<button class="notif-perm-btn deny" data-action="deny">Deny</button>` +
             allowAllButton +
+            `<button class="notif-perm-btn deny" data-action="deny">Deny</button>` +
+            `</div>` +
             `</div>`;
     }
 
@@ -679,17 +783,22 @@ function _renderPermissionNotifItem(n) {
             const allow = action === 'allow' || action === 'allow-all';
             const always = action === 'allow-all';
             const feedback = (item.querySelector('.permission-feedback-input')?.value || '').trim();
+            const selectedGrantDir = isPushNotif && allow && always
+                ? (item.querySelector('.notif-push-scope')?.value || n.pushRequest?.default_grant_dir || n.pushRequest?.grant_scope_options?.[0] || '')
+                : '';
             if (n.notificationReview) {
                 if (n.answering || n.resolved) return;
                 n.answering = true;
                 item.querySelectorAll('button').forEach(button => { button.disabled = true; });
                 try {
-                    const result = await API.post(`/api/notification-permissions/${encodeURIComponent(n.requestId)}`, {
-                        conv_id: n.convId, run_id: n.runId, allow, always, feedback,
-                    });
+                    const postBody = { conv_id: n.convId, run_id: n.runId, allow, always, feedback };
+                    if (selectedGrantDir) postBody.grant_dir = selectedGrantDir;
+                    const result = await API.post(`/api/notification-permissions/${encodeURIComponent(n.requestId)}`, postBody);
+                    window._lastPermissionUiDismissAt = Date.now();
                     resolvePermissionNotification(n.requestId, result.allowed, feedback);
                     resolvePermissionPrompt(n.requestId, result.allowed, feedback);
                     _renderNotifBell();
+                    window._checkCloseAttentionPanel?.();
                 } catch (error) {
                     if (_resolvedPermissionNoticeIds.has(n.requestId)) {
                         resolvePermissionNotification(n.requestId, false, 'Request is no longer pending.', 'external');
@@ -711,21 +820,28 @@ function _renderPermissionNotifItem(n) {
                 return;
             }
             if (State.ws && State.ws.readyState === WebSocket.OPEN) {
-                State.ws.send(JSON.stringify({
+                const wsBody = {
                     action: 'permission_response',
                     request_id: n.requestId,
                     allow, always, feedback,
-                }));
+                };
+                if (selectedGrantDir) wsBody.grant_dir = selectedGrantDir;
+                State.ws.send(JSON.stringify(wsBody));
             }
+            window._lastPermissionUiDismissAt = Date.now();
             n.resolved = true;
             n.allowed = allow;
             n.feedback = feedback;
             item.querySelectorAll('button').forEach(button => { button.disabled = true; });
+            window._markAgentPermissionResolved?.(n.requestId);
             _scheduleAgentRender(true);
             _renderNotifDropdown();
             _renderNotifBell();
             // Also update the inline prompt if it exists
             resolvePermissionPrompt(n.requestId, allow, feedback);
+            window._checkCloseAttentionPanel?.();
+            window.syncBrowserTabState?.();
+            window.renderSubagentAttentionBar?.();
             // If plan was approved, flip dropdown back to Act
             if (isPlanNotif && allow) {
                 const permSel = document.getElementById('cc-permission-mode-inline');
@@ -736,13 +852,15 @@ function _renderPermissionNotifItem(n) {
                 const idx = _notifications.indexOf(n);
                 if (idx !== -1) _notifications.splice(idx, 1);
                 _renderNotifBell();
+                window.syncBrowserTabState?.();
+                window.renderSubagentAttentionBar?.();
             }, 2000);
         });
     });
 
     // Click on the item body (not buttons) navigates to the conversation
     item.addEventListener('click', async (e) => {
-        if (e.target.closest('.notif-perm-btn, .permission-feedback-input, details')) return;
+        if (e.target.closest('.notif-perm-btn, .permission-feedback-input, .notif-push-scope, .notif-push-scope-wrap, details')) return;
         if (n.notificationReview) return;
         if (n.agentRunId) return; // Child review must not move the parent chat cursor.
         if (!_sameConvId(State.currentConvId, n.convId)) {

@@ -8,9 +8,10 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;600;700&family=Space+Grotesk:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/assets/admin.css?v=16">
-    <link rel="stylesheet" href="/assets/provider-usage.css?v=3">
-    <link rel="stylesheet" href="/assets/admin-activity.css?v=5">
+    <link rel="stylesheet" href="/assets/admin.css?v=21">
+    <link rel="stylesheet" href="/assets/provider-usage.css?v=7">
+    <link rel="stylesheet" href="/assets/media-usage.css?v=2">
+    <link rel="stylesheet" href="/assets/admin-activity.css?v=6">
     <link rel="stylesheet" href="/assets/admin-settings.css?v=1">
 </head>
 <body>
@@ -25,13 +26,15 @@
                 <span class="brand-text" title="EX umbra Omnia">EXO<em>ADMIN</em></span>
             </div>
             <nav id="nav">
-                <button class="nav-item active" data-view="overview"><span class="nav-icon">⌂</span><span class="nav-label">Overview</span></button>
-                <button class="nav-item" data-view="activity" title="Permissions and active runs"><span class="nav-icon">◇</span><span class="nav-label">Activity</span><span id="activity-count" class="count"></span></button>
-                <button class="nav-item" data-view="extensions" title="Workspace-owned services and MCPs"><span class="nav-icon">⌘</span><span class="nav-label">Extensions</span></button>
-                <button class="nav-item" data-view="openrouter" title="OpenRouter budgets, keys and model slugs"><span class="nav-icon">◈</span><span class="nav-label">OpenRouter</span></button>
-                <button class="nav-item" data-view="usage" title="Token usage and activity across providers"><span class="nav-icon">⇅</span><span class="nav-label">Usage</span></button>
-                <button class="nav-item" data-view="guide"><span class="nav-icon">✦</span><span class="nav-label">Guide</span></button>
-                <button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span><span class="nav-label">Settings</span></button>
+                <button class="nav-item active" data-view="overview"><span class="nav-icon"><svg class="loom-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 13.2V9.5M2.3 9.5 5 4.1 7.7 9.5ZM11 13.2V8.2M8.2 8.8 11 3l2.8 5.8ZM1.8 13.2h12.4"/></svg></span><span class="nav-label">Overview</span></button>
+                <button class="nav-item" data-view="activity" title="Permissions and active runs"><span class="nav-icon"><svg class="loom-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.3" cy="12.6" r="1.45"/><circle cx="4.3" cy="3.4" r="1.45"/><circle cx="11.7" cy="5.8" r="1.45"/><path d="M4.3 11.15V4.85M4.3 9.2c0-2.1 2.4-2.9 5.95-3.3"/></svg></span><span class="nav-label">Activity</span><span id="activity-count" class="count"></span></button>
+                <button class="nav-item" data-view="extensions" title="Workspace-owned services and MCPs"><span class="nav-icon"><svg class="loom-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.1c2.5 0 4.3 1.7 4.3 4.1 0 1.9-1.2 3.2-3.1 3.4H6.8c-1.9-.2-3.1-1.5-3.1-3.4 0-2.4 1.8-4.1 4.3-4.1ZM8 6.3v7.2M8 9.2l2.1-1.7M3.2 13.5h9.6"/></svg></span><span class="nav-label">Extensions</span></button>
+                <button class="nav-item" data-view="secrets" title="Admin-managed shared secrets vault (blind agent access)"><span class="nav-icon"><svg class="loom-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.1" y="7.2" width="9.8" height="6.3" rx="1.4"/><path d="M5.2 7.2V5.3a2.8 2.8 0 0 1 5.6 0v1.9M8 9.7v1.8"/></svg></span><span class="nav-label">Secrets</span></button>
+                <button class="nav-item" data-view="openrouter" title="OpenRouter budgets, keys and model slugs"><span class="nav-icon"><svg class="loom-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 7.4c0-2.6 2.1-4.6 4.8-4.6s4.8 2 4.8 4.6H3.2ZM8 7.4v5.8M8 9.8c-1.3 1.2-2.7 2-4.3 2.5M8 9.8c1.3 1.2 2.7 2 4.3 2.5"/><circle cx="3.3" cy="12.5" r="1.05" fill="currentColor" stroke="none"/><circle cx="8" cy="13.5" r="1.05" fill="currentColor" stroke="none"/><circle cx="12.7" cy="12.5" r="1.05" fill="currentColor" stroke="none"/></svg></span><span class="nav-label">OpenRouter</span></button>
+                <button class="nav-item" data-view="backups" title="Workspace backups through Backrest"><span class="nav-icon"><svg class="loom-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.4h11M3.6 13.4V7.2a4.4 4.4 0 0 1 8.8 0v6.2M8 13.4V6.8M8 10.8c-1.5 0-2.2-.8-2.2-1.9 1.2 0 1.9.6 2.2 1.9ZM8 9.2c1.5 0 2.2-.8 2.2-1.9-1.2 0-1.9.6-2.2 1.9Z"/></svg></span><span class="nav-label">Backups</span><span id="backups-new-count" class="count"></span></button>
+                <button class="nav-item" data-view="usage" title="Token usage and activity across providers"><span class="nav-icon"><svg class="loom-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13.8V3M8 10.6c-2.8 0-4.4-1.5-4.4-3.7 2.2 0 3.9 1 4.4 3.7ZM8 7.6c2.8 0 4.4-1.5 4.4-3.7-2.2 0-3.9 1-4.4 3.7Z"/><circle cx="8" cy="2.3" r="1.15" fill="currentColor" stroke="none"/></svg></span><span class="nav-label">Usage</span></button>
+                <button class="nav-item" data-view="guide"><span class="nav-icon"><svg class="loom-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.2" y="2.6" width="11.6" height="8.4" rx="1.4"/><path d="M5.4 13.8 8 11l2.6 2.8M4.6 8.3l2.2-2.3 1.7 1.7 2.8-2.8"/></svg></span><span class="nav-label">Guide</span></button>
+                <button class="nav-item" data-view="settings"><span class="nav-icon"><svg class="loom-nav-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.2 4.3h2.3M7.5 4.3h6.3M2.2 8h6.3M11.5 8h2.3M2.2 11.7h3.3M8.5 11.7h5.3"/><path d="M6 2.7 7.5 4.3 6 5.9 4.5 4.3ZM10 6.4 11.5 8 10 9.6 8.5 8ZM7 10.1l1.5 1.6L7 13.3l-1.5-1.6Z"/></svg></span><span class="nav-label">Settings</span></button>
             </nav>
             <div class="sidebar-foot">
                 <div class="pulse-grid" id="pulse-grid" title="Live port probes"></div>
@@ -44,7 +47,10 @@
 
         <main id="content">
             <header id="topbar">
-                <h1 id="view-title">Overview</h1>
+                <div class="view-title-wrap">
+                    <span id="view-title-icon" aria-hidden="true"></span>
+                    <h1 id="view-title">Overview</h1>
+                </div>
                 <div id="quick-links" class="quick-links"></div>
             </header>
             <section id="view-settings" class="view">
@@ -133,6 +139,7 @@
                         <div class="action-row">
                             <button class="btn btn-ghost" onclick="runTool('llama-status', {target:'out-llama'})">Status</button>
                             <button class="btn btn-warn" id="btn-llama-unload" title="Stop llama-server and release model memory">Unload</button>
+                            <button class="btn btn-warn" id="btn-llama-clear-vram" title="Force-stop llama-server.exe to release all VRAM">Clear VRAM</button>
                             <button class="btn btn-green" id="btn-llama-reload" title="Start llama-server again with the selected/default model">Reload Llama</button>
                             <span class="action-spacer"></span>
                             <select id="llama-model-switch" class="select" title="Switch llama-server to another GGUF (stop + reload, ~30-90s)">
@@ -253,16 +260,27 @@
                     <div id="openrouter-account" class="empty-note"></div>
                     <div id="openrouter-monitor-status" class="empty-note" role="status"></div>
                 </div>
+                <section class="card" id="media-usage-monitor" aria-labelledby="media-usage-title">
+                    <div class="card-head">
+                        <h2 id="media-usage-title">Media usage</h2>
+                        <button type="button" class="btn btn-ghost" id="btn-media-usage-refresh">Refresh media usage</button>
+                    </div>
+                    <p class="empty-note">Spend on the dedicated OpenRouter media key, in USD.</p>
+                    <div class="media-usage-content"></div>
+                    <div class="empty-note" role="status">Usage has not been loaded.</div>
+                </section>
 
                 <div class="card">
                     <div class="card-head">
                         <h2>Connection &amp; budgets <span class="port-tag">Main EXO</span></h2>
                         <button class="btn btn-ghost" id="btn-or-settings-reload">↻ Reload</button>
                     </div>
-                    <p class="empty-note">Budgets and base URL live in Main EXO's config. Keys are stored in Main's .env and are never displayed again.</p>
+                    <p class="empty-note">Budgets and base URL are machine-wide: saving writes them to Main and to every other registered Loom. A Loom that is running takes the value immediately; a stopped one gets it in its config for its next start. Media limits guard <code>OPENROUTER_MEDIA_API_KEY</code> separately from LLM inference; setting both media limits to <code>0</code> requires a provider spending cap on the media key. Keys are stored in Main's .env and are never displayed again.</p>
                     <div class="or-settings-grid">
                         <label><span>Weekly limit USD</span><input type="number" id="or-weekly-limit" class="text-input" step="0.50" min="0"></label>
                         <label><span>Monthly limit USD</span><input type="number" id="or-monthly-limit" class="text-input" step="1" min="0"></label>
+                        <label><span>Media weekly limit USD</span><input type="number" id="or-media-weekly-limit" class="text-input" step="0.50" min="0"></label>
+                        <label><span>Media monthly limit USD</span><input type="number" id="or-media-monthly-limit" class="text-input" step="1" min="0"></label>
                         <label><span>Max prompt $/1M</span><input type="number" id="or-prompt-price" class="text-input" step="0.01" min="0"></label>
                         <label><span>Max output $/1M</span><input type="number" id="or-completion-price" class="text-input" step="0.01" min="0"></label>
                         <label class="or-wide"><span>Base URL</span><input type="text" id="or-base-url" class="text-input" placeholder="https://openrouter.ai/api/v1" spellcheck="false"></label>
@@ -271,12 +289,15 @@
                         <button class="btn btn-cyan" id="btn-or-settings-save">Save Settings</button>
                         <span id="or-settings-status" class="empty-note" role="status"></span>
                     </div>
+                    <div id="or-instances-status" class="empty-note" role="status"></div>
                     <div class="or-keys">
                         <label><span>Inference API key</span><input type="password" id="or-api-key" class="text-input" autocomplete="new-password" placeholder="Leave blank to keep current key"></label>
+                        <label><span>Media API key</span><input type="password" id="or-media-api-key" class="text-input" autocomplete="new-password" placeholder="Leave blank to keep current key"></label>
                         <label><span>Management key</span><input type="password" id="or-management-key" class="text-input" autocomplete="new-password" placeholder="Leave blank to keep current key"></label>
                     </div>
                     <div class="action-row">
                         <button class="btn btn-cyan" id="btn-or-keys-save">Save Keys</button>
+                        <button class="btn btn-ghost" id="btn-or-media-key-clear" hidden>Clear Media Key</button>
                         <span id="or-keys-status" class="empty-note" role="status"></span>
                     </div>
                 </div>
@@ -286,8 +307,9 @@
                         <h2>OpenRouter model slugs <span class="port-tag">Main EXO</span></h2>
                         <button class="btn btn-ghost" id="btn-or-models-reload">↻ Reload</button>
                     </div>
-                    <p class="empty-note">Slug is the OpenRouter model ID (e.g. <code>z-ai/glm-5.2</code>). Saved rows override the shipped catalog and hot-reload every picker — no restart. Routes: <code>openrouter</code> Loom &amp; Weave, <code>goose</code> Goose ACP, <code>goose_smart</code> Goose subagents, <code>weave</code> Weave chat.</p>
+                    <p class="empty-note">Slug is the OpenRouter model ID (e.g. <code>z-ai/glm-5.2</code>). Saved rows override the shipped catalog and hot-reload every picker — no restart. Removing a shipped model with ✕ and saving keeps it out until you restore it below. Routes: <code>openrouter</code> Loom &amp; Weave, <code>goose</code> Goose ACP, <code>goose_smart</code> Goose subagents, <code>weave</code> Weave chat.</p>
                     <div id="or-models-rows"></div>
+                    <div id="or-models-removed" class="or-models-removed" hidden></div>
                     <div class="action-row">
                         <button class="btn btn-ghost" id="btn-or-models-add">+ Add model</button>
                         <span class="action-spacer"></span>
@@ -295,20 +317,103 @@
                     </div>
                     <div id="or-models-status" class="empty-note" role="status"></div>
                 </div>
+
+                <div class="card" id="subagent-order-card">
+                    <div class="card-head">
+                        <h2>Subagent model order <span class="port-tag">All Looms</span></h2>
+                        <button class="btn btn-ghost" id="btn-subagent-order-reload">Reload</button>
+                    </div>
+                    <p class="empty-note">The order and visibility <code>list_subagent_models</code> returns to child agents. Drag rows or use Top / End to reorder; the first enabled model in each harness is marked <strong>Recommended</strong>. Disable a model or harness to hide it from child agents and refuse explicit launches; disfavor a harness to keep it usable but sort it after favored ones. Save applies to Main and every Loom.</p>
+                    <div id="subagent-order-summary" class="subagent-order-summary"></div>
+                    <div id="subagent-order-groups"></div>
+                    <div class="action-row">
+                        <button class="btn btn-cyan" id="btn-subagent-order-save">Save changes</button>
+                        <button class="btn btn-ghost" id="btn-subagent-order-reset">Reset to defaults</button>
+                        <span id="subagent-order-dirty" class="subagent-dirty-pill" hidden>Unsaved changes</span>
+                    </div>
+                    <div id="subagent-order-status" class="empty-note" role="status"></div>
+                </div>
+            </section>
+
+            <section id="view-backups" class="view">
+                <div class="card" id="backups-monitor">
+                    <div class="card-head">
+                        <h2>Workspace backups <span class="port-tag">Backrest</span></h2>
+                        <button class="btn btn-ghost" id="btn-backups-refresh">↻ Refresh</button>
+                    </div>
+                    <p class="empty-note">Whole-folder backups, including ignored files and <code>.git</code>, run by Backrest (restic). Admin runs a backup when a folder is due, skips folders while an agent turn is running there, and stops at the storage cap. Restore files in Backrest's own dashboard.</p>
+                    <div id="backups-summary" class="empty-note">Not loaded.</div>
+                    <div class="action-row">
+                        <button class="btn btn-cyan" id="btn-backups-install" hidden>Install Backrest</button>
+                        <button class="btn btn-cyan" id="btn-backups-start" hidden>Start</button>
+                        <button class="btn btn-ghost" id="btn-backups-stop" hidden>Stop</button>
+                        <a class="btn btn-ghost" id="backups-dashboard" target="_blank" rel="noopener" hidden>Open Backrest ↗</a>
+                        <button class="btn btn-ghost" id="btn-backups-secrets">Show login &amp; repository password</button>
+                    </div>
+                    <div id="backups-secrets" class="empty-note" hidden></div>
+                    <div id="backups-workspaces"></div>
+                    <div id="backups-status" class="empty-note" role="status"></div>
+                </div>
+
+                <div class="card">
+                    <div class="card-head"><h2>Settings <span class="port-tag">Admin</span></h2></div>
+                    <div class="or-settings-grid">
+                        <label><span>Back up every (minutes)</span><input type="number" id="backups-interval" class="text-input" min="5" step="5"></label>
+                        <label><span>Storage cap (GiB)</span><input type="number" id="backups-cap" class="text-input" min="1" step="1"></label>
+                        <label><span>Listen address</span><input type="text" id="backups-host" class="text-input" spellcheck="false" placeholder="127.0.0.1"></label>
+                        <label><span>Port</span><input type="number" id="backups-port" class="text-input" min="1" max="65535"></label>
+                        <label class="or-wide"><span>Repository folder (not inside a protected folder)</span><input type="text" id="backups-repository" class="text-input" spellcheck="false"></label>
+                        <label><span><input type="checkbox" id="backups-enabled"> Backups enabled</span></label>
+                    </div>
+                    <div class="card-head">
+                        <h2>Folders <span class="port-tag">All Looms</span></h2>
+                        <button class="btn btn-ghost" id="btn-backups-rescan">↻ Rescan Looms</button>
+                    </div>
+                    <p class="empty-note">Every folder your Looms' conversations have used. Checked by default: agent workspaces off OneDrive that fit the cap. A folder inside a checked one is covered by it; uncheck it to leave it out. New folders wait for your choice.</p>
+                    <div id="backups-folders"></div>
+                    <div class="action-row">
+                        <input type="text" id="backups-add-folder" class="text-input" spellcheck="false" placeholder="Add another folder, e.g. D:\Projects\thing">
+                        <button class="btn btn-ghost" id="btn-backups-add">+ Add</button>
+                    </div>
+                    <p class="empty-note">The listen address must be a specific IP. Keep <code>127.0.0.1</code> for this machine only, or use this machine's Tailscale IP to open Backrest remotely; its login is always required.</p>
+                    <div class="action-row">
+                        <button class="btn btn-cyan" id="btn-backups-save">Save Settings</button>
+                        <span id="backups-settings-status" class="empty-note" role="status"></span>
+                    </div>
+                </div>
             </section>
 
             <section id="view-usage" class="view">
+                <div class="card" id="fleet-usage">
+                    <div class="card-head">
+                        <h2>Fleet usage <span class="port-tag">All Looms</span></h2>
+                        <div class="head-actions">
+                            <button type="button" class="btn btn-ghost active" data-fleet-window="day" aria-pressed="true">Day</button>
+                            <button type="button" class="btn btn-ghost" data-fleet-window="week" aria-pressed="false">Week</button>
+                            <button type="button" class="btn btn-ghost" data-fleet-window="month" aria-pressed="false">Month</button>
+                            <button type="button" class="btn btn-ghost" data-fleet-window="year" aria-pressed="false">Year</button>
+                            <button type="button" class="btn btn-ghost" id="btn-fleet-snapshot">Freeze snapshot</button>
+                        </div>
+                    </div>
+                    <p class="empty-note" id="fleet-usage-window"></p>
+                    <div id="fleet-usage-body" aria-live="polite"><p class="empty-note" role="status">Reading instance ledgers and provider logs…</p></div>
+                    <details class="fleet-snapshots">
+                        <summary>Frozen snapshots</summary>
+                        <p class="empty-note" id="fleet-snapshot-status" role="status"></p>
+                        <div id="fleet-usage-snapshots"></div>
+                    </details>
+                </div>
                 <div class="card" id="usage-dashboard">
                     <div class="card-head">
-                        <h2>Token usage <span class="port-tag">Main EXO</span></h2>
+                        <h2>Token usage <span class="port-tag">All Looms + CLI sessions</span></h2>
                         <button class="btn btn-ghost" id="btn-usage-refresh">↻ Refresh</button>
                     </div>
-                    <p class="empty-note">Aggregated from the per-turn counters already stored on assistant messages — the same figures shown in chat footers. Subagent runs record no token telemetry and are not included.</p>
+                    <p class="empty-note">The same machine-wide request accounting as Fleet, including cached input, registered Looms and CLI sessions. Native child requests are counted once through their provider sources.</p>
                     <div id="usage-periods" class="usage-periods"><div class="empty-note">Usage has not been loaded.</div></div>
                     <div class="card-head sub"><h3>Token history</h3></div>
                     <form id="usage-chart-controls">
                         <label>Period <select id="usage-chart-period" class="select"><option value="max">Max</option><option value="year">Year</option><option value="month" selected>Month</option><option value="week">Week</option><option value="day">Day</option><option value="custom">Custom</option></select></label>
-                        <label>Breakdown <select id="usage-chart-group" class="select"><option value="harness">Harness</option><option value="provider">Backend / provider</option></select></label>
+                        <label>Breakdown <select id="usage-chart-group" class="select"><option value="harness">Harness</option><option value="provider">Reported source</option></select></label>
                         <label>Category <select id="usage-chart-category" class="select"><option value="all">All categories</option></select></label>
                         <label>Bar colors <select id="usage-chart-colors" class="select"><option value="category">Category</option><option value="io">Input / output</option></select></label>
                         <div id="usage-chart-custom" hidden><label>From <input id="usage-chart-start" type="date" class="text-input"></label><label>Through <input id="usage-chart-end" type="date" class="text-input"></label><button class="btn btn-ghost" type="submit">Apply dates</button></div>
@@ -379,6 +484,13 @@
                     <div id="extensions-status" class="empty-note" role="status"></div>
                     <div id="extensions-list" class="extensions-grid"></div>
                 </div>
+                <div class="card" id="bundled-examples-card">
+                    <div class="card-head">
+                        <h2>Bundled example extensions</h2>
+                    </div>
+                    <p class="empty-note">Reference extensions shipped with EX umbra Omnia. Toggle an example on to register and start it, or off to stop it and disable its integrations.</p>
+                    <div id="example-extensions-list" class="extensions-grid"></div>
+                </div>
                 <div class="card guide">
                     <div class="card-head"><h2>Manifest shape</h2></div>
                     <pre class="server-out">{
@@ -401,25 +513,80 @@
                     <p>Commands are argument arrays, never shell strings. Working directories stay inside the declared workspace. Health and dashboard URLs are loopback-only; if <code>dashboard.command</code> is omitted, the link points to the main service's UI. Update and stop are explicit human actions.</p>
                 </div>
             </section>
+            <!-- ── Secrets Vault ────────────────────────────────────── -->
+            <section id="view-secrets" class="view">
+                <div class="card">
+                    <div class="card-head">
+                        <h2>Shared Secrets Vault</h2>
+                        <button class="btn btn-ghost" id="btn-secrets-refresh">↻ Refresh</button>
+                    </div>
+                    <p class="empty-note">Encrypted at rest with <strong>AES-256-GCM</strong> (random 96-bit IV, AAD-bound to name, scope, and allowlists) under machine-local state outside the repo, with Windows DPAPI + owner ACL key protection. Every <code>run_with_secrets</code> call prompts for Loom approval showing command and secret names (never values) and redacts output.</p>
+                    <form id="secret-form" class="form-grid" autocomplete="off">
+                        <input type="text" id="secret-name" placeholder="SECRET_NAME (e.g. GITHUB_API_TOKEN)" required>
+                        <input type="text" id="secret-desc" placeholder="Short description (visible to agents)" maxlength="240">
+                        <input type="password" id="secret-value" placeholder="Secret value (leave blank when editing to keep current)">
+                        <select id="secret-kind">
+                            <option value="env">env</option>
+                            <option value="api_key">api_key</option>
+                            <option value="token">token</option>
+                            <option value="ssh_credential">ssh_credential</option>
+                        </select>
+                        <select id="secret-scope">
+                            <option value="wide">wide (full Loom)</option>
+                            <option value="repos">repos (selected repos only)</option>
+                            <option value="local_only">local only (local models)</option>
+                        </select>
+                        <input type="text" id="secret-allowed-commands" placeholder="Allowed commands (optional, e.g. gh, git, ssh)">
+                        <input type="text" id="secret-allowed-hosts" placeholder="Allowed hosts (optional, e.g. api.github.com)">
+                        <div id="secret-repos-picker" hidden style="grid-column:1 / -1;">
+                            <div class="empty-note" style="margin-bottom:.35rem;">Choose allowed repo / workspace directories:</div>
+                            <div id="secret-repos-list" style="max-height:160px;overflow:auto;display:grid;gap:.25rem;padding:.4rem;border:1px solid var(--border);border-radius:6px;"></div>
+                            <input type="text" id="secret-repo-custom" placeholder="Add extra repo path (optional)" style="margin-top:.35rem;width:100%;">
+                        </div>
+                        <div style="grid-column:1 / -1;display:flex;gap:.5rem;align-items:center;">
+                            <button type="submit" class="btn btn-cyan" id="btn-secret-save">Save secret</button>
+                            <button type="button" class="btn btn-ghost" id="btn-secret-cancel" hidden>Cancel edit</button>
+                            <span id="secret-form-status" class="empty-note" role="status"></span>
+                        </div>
+                    </form>
+                </div>
+                <div class="card">
+                    <div class="card-head">
+                        <h2>Isolated Secret Broker (<code>exo-secrets</code>)</h2>
+                        <a class="btn btn-cyan" id="btn-open-isolated-broker" href="https://127.0.0.1:3099/" target="_blank" rel="noopener">Open Broker UI ↗</a>
+                    </div>
+                    <p id="isolated-broker-status" class="empty-note" role="status">Checking isolated broker status…</p>
+                    <p class="empty-note">Runs under a separate non-admin Windows user with its own DPAPI key, TOTP login, domain-locked <code>http_with_secret</code>, and flag-locked <code>ssh_exec</code>. Admin cannot approve isolated broker requests — verify the <code>request_code</code> and approve directly in the Broker UI.</p>
+                </div>
+                <div class="card">
+                    <div class="card-head"><h2>Stored Secrets</h2><span id="secrets-cipher-badge" class="empty-note"></span></div>
+                    <table class="data-table">
+                        <thead><tr><th>Name</th><th>Description</th><th>Scope &amp; Allowlists</th><th>Value</th><th>Actions</th></tr></thead>
+                        <tbody id="secrets-tbody"><tr><td colspan="5" class="empty-note">Loading…</td></tr></tbody>
+                    </table>
+                </div>
+            </section>
+
             <!-- ── Guide ────────────────────────────────────────────── -->
             <section id="view-guide" class="view">
                 <div class="card guide">
                     <div class="card-head"><h2>System Map</h2></div>
                     <table class="data-table">
-                        <thead><tr><th>Service</th><th>Port</th><th>What it is</th></tr></thead>
+                        <thead><tr><th>Service / Panel</th><th>Port / Nav</th><th>What it does</th></tr></thead>
                         <tbody>
-                            <tr><td>Main Loom</td><td>:3000</td><td>The branching chat interface — all five conversation modes</td></tr>
-                            <tr><td>Test Loom</td><td>:3001</td><td>Second instance against <code>loom_test.db</code></td></tr>
-                            <tr><td>Admin (this page)</td><td>:3002</td><td>Service lifecycle, permissions and active runs</td></tr>
-                            <tr><td>llama-server</td><td>:8000</td><td>llama.cpp serving the local GGUF — powers Braid, Goose, and Weave</td></tr>
+                            <tr><td>Main Loom</td><td>:3000</td><td>Primary branching chat interface across Claude Code, Codex, Antigravity, Goose ACP, Braid, and Weave</td></tr>
+                            <tr><td>Test Loom</td><td>:3001</td><td>Secondary testing instance against <code>loom_test.db</code></td></tr>
+                            <tr><td>Admin (this page)</td><td>:3002</td><td>Operations, quotas, subagent order &amp; OpenRouter config, extensions, backups, diagnostics, and machine settings</td></tr>
+                            <tr><td>llama-server</td><td>:8000</td><td>Local GGUF server powering Braid, Goose local models, and Weave</td></tr>
                         </tbody>
                     </table>
                 </div>
 
                 <div class="card guide">
-                    <div class="card-head"><h2>Loom Conversation Modes</h2></div>
-                    <p><strong>Loom</strong> — Claude Code via the Anthropic API; the model dropdown also carries Codex and Antigravity groups, switchable mid-conversation. <strong>Braid</strong> — Claude Code on the local llama-server. <strong>Goose</strong> — the ACP harness with OpenRouter, llama-server and Dream backends. <strong>Weave</strong> — structured RP with characters, personas, and the OODA state harness.</p>
-                    <p>Everything shares one branching tree, one search index, one chat surface: highlight any message text to quote it in your next send; attach files; queue messages mid-generation; branch, fork, and regenerate without losing anything.</p>
+                    <div class="card-head"><h2>Admin Panels &amp; Conversation Modes</h2></div>
+                    <p><strong>Operations</strong> — <em>Overview</em> manages Named Looms, instance lifecycles, and Llama Server; <em>Activity</em> supervises pending permissions, active/landed turns, and scheduled cron jobs; <em>Quotas</em> and <em>Usage</em> track provider windows and token history.</p>
+                    <p><strong>Models &amp; Services</strong> — <em>Models &amp; OR</em> sets machine-wide subagent model order, OpenRouter budgets/keys, and slugs; <em>Extensions</em> manages workspace services/MCPs and FacultyOps classroom tools; <em>Backups</em> coordinates Backrest snapshots.</p>
+                    <p><strong>System</strong> — <em>Diagnostics</em> surfaces lifecycle acceptance, Claude CLI OAuth check/login, disk usage, GGUF listing, VRAM clear, hardware specs, and web terminal (<code>ttyd</code>); <em>Settings</em> edits shared config, local tuning, database paths, background visuals, and Admin security.</p>
                 </div>
 
             </section>
@@ -427,16 +594,22 @@
     </div>
 
     <div id="toast"></div>
-    <script src="/assets/admin-layout.js?v=1"></script>
+    <script src="/assets/admin-layout.js?v=4"></script>
     <script src="/assets/admin-landed.js?v=2"></script>
     <script src="/assets/admin-supervision.js?v=5"></script>
-    <script src="/assets/admin-extensions.js?v=5"></script>
-    <script src="/assets/admin-openrouter.js?v=3"></script>
-    <script src="/assets/admin-activity.js?v=7"></script>
+    <script src="/assets/admin-extensions.js?v=7"></script>
+    <script src="/assets/media-usage.js?v=3"></script>
+    <script src="/assets/admin-openrouter.js?v=8"></script>
+    <script src="/assets/admin-subagents.js?v=2"></script>
+    <script src="/assets/admin-backups.js?v=4"></script>
+    <script src="/assets/admin-activity.js?v=9"></script>
+    <script src="/assets/fleet-usage.js?v=6"></script>
     <script src="/assets/admin-security.js?v=1"></script>
-    <script src="/assets/admin.js?v=26"></script>
-    <script src="/assets/provider-usage.js?v=6"></script>
-    <script src="/assets/admin-settings.js?v=5"></script>
+    <script src="/assets/admin-secrets.js?v=1"></script>
+    <script src="/assets/admin.js?v=29"></script>
+    <script src="/assets/admin-tools.js?v=1"></script>
+    <script src="/assets/provider-usage.js?v=9"></script>
+    <script src="/assets/admin-settings.js?v=6"></script>
     <script src="/assets/admin-visual.js?v=1"></script>
 </body>
 </html>

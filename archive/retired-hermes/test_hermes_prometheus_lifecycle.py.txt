@@ -608,3 +608,4 @@ def test_prometheus_probe_cache_dedup_survives_url_colons(tmp_path, monkeypatch)
         "prefix-model entry not seeded (substring dedup would skip it)"
     assert "TestLlama.gguf@http://127.0.0.1:8000/v1/" in third, \
         "original longer entry lost when prefix model added"
+

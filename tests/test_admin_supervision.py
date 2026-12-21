@@ -405,6 +405,8 @@ async def test_activity_browser_preserves_notes_links_and_card_width(tmp_path, w
         await page.locator('[data-view="overview"]').click()
         await expect(page.locator('#db-folder')).to_have_value(long)
         assert await page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
-        assert not any('cron' in url or 'ttyd' in url for url in urls)
+        # Scheduled jobs (/api/cron-proxy) and ttyd status/controls were
+        # intentionally re-exposed in Admin by commit 6d16da0.
+        assert not any(url.startswith('/api/cron-jobs') for url in urls)
         assert errors == []
         await browser.close()

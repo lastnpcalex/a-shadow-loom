@@ -30,6 +30,15 @@ async def test_usage_preserves_exo_budget_when_provider_cap_is_larger(activity_b
         await expect(admin_weekly).to_contain_text('OpenRouter key cap: $50.00')
         await expect(admin_weekly.locator('[role="progressbar"]')).to_have_attribute('aria-valuenow', '63.9')
 
+        for meter in [weekly.locator('progress'), admin_weekly.get_by_role('progressbar')]:
+            assert await meter.evaluate("el => getComputedStyle(el).getPropertyValue('--quota-segments')") == '7'
+            assert await meter.evaluate('el => getComputedStyle(el).maskImage') != 'none'
+        main_monthly = page.locator('#settings-openrouter-periods section').nth(2).locator('progress')
+        admin_monthly = admin.locator('[data-period="monthly"]').get_by_role('progressbar')
+        for meter in [main_monthly, admin_monthly]:
+            assert await meter.evaluate("el => getComputedStyle(el).getPropertyValue('--quota-segments')") == '4'
+            assert await meter.evaluate('el => getComputedStyle(el).maskImage') != 'none'
+
 
 async def test_notice_polling_keeps_touch_target_and_dismissal(mobile_browser):
     page, conv, user, assistant, _ = mobile_browser

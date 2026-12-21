@@ -12,7 +12,7 @@ from tests.test_parallel_agents import _message_contract
 async def test_durable_lane_preserves_continuation_not_sibling(client, monkeypatch, anchor, miss_at_preflight):
     monkeypatch.setattr(server, "_active_generations", {})
     monkeypatch.setattr(server, "_generation_snapshots", {})
-    monkeypatch.setattr(server, "_spawn_background_task", lambda coro, *a, **k: coro.close())
+    monkeypatch.setattr(server._application_tasks, "spawn", lambda coro, *a, **k: coro.close())
     conv = await db.create_conversation("Durable queue fixture", mode="codex")
     prompt = await db.add_message(conv["id"], "user", "running prompt")
     draft = await db.add_message(conv["id"], "assistant", "partial", parent_id=prompt["id"])

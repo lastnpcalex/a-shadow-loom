@@ -1,11 +1,101 @@
 import re
 import time
 
+import pytest
+
 from playwright.async_api import expect
 
 from exo.core import database as db
 from tests.test_agent_activity_browser import activity_browser, open_conversation
 from tests.test_admin_restart_browser import dashboard
+
+
+async def test_appearance_recovery_preserves_browser_and_server_copies(activity_browser, tmp_path):
+    import json
+    page, *_ = activity_browser
+    copies = {
+        'exo-appearance-v1': json.dumps({'theme': 'exoloom', 'surface': 'ghost'}),
+        'exo-studio-v1': json.dumps({'theme': 'studio', 'customColor': '#123456'}),
+        'exo-studio-states-v1': json.dumps([{'name': 'Old look', 'settings': {'textColor': '#abcdef'}}]),
+    }
+    await page.evaluate('(copies) => Object.entries(copies).forEach(([key, value]) => localStorage.setItem(key, value))', copies)
+    appearance_url = await page.evaluate("location.origin + '/api/appearance'")
+    before = await (await page.request.get(appearance_url)).json()
+    writes = []
+    page.on('request', lambda request: writes.append(request.url) if request.method == 'PUT' else None)
+    await page.goto(await page.evaluate("location.origin + '/static/appearance-recovery.html'"))
+    await expect(page.locator('#copies')).to_contain_text('#123456')
+    await expect(page.locator('#copies')).to_contain_text('Old look')
+    async with page.expect_download() as download:
+        await page.locator('#download').click()
+    exported = await download.value
+    destination = tmp_path / 'recovery.json'
+    await exported.save_as(destination)
+    assert json.loads(destination.read_text())['copies'] == copies
+    assert await page.evaluate('(keys) => Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)]))', list(copies)) == copies
+    assert await (await page.request.get(appearance_url)).json() == before
+    assert writes == []
+
+
+@pytest.mark.parametrize('action', ['cancel', 'backdrop', 'save', 'save_failure'])
+async def test_settings_appearance_is_a_draft_until_save(activity_browser, tmp_path, monkeypatch, action):
+    from exo.web.appearance_settings import DEFAULTS
+    page, conv, user, assistant, runs = activity_browser
+    monkeypatch.setenv('EXO_STATE_DIR', str(tmp_path / 'appearance-state'))
+    baseline = {**DEFAULTS, 'theme': 'legacy', 'textColor': '#abcdef', 'blackhole': False}
+    appearance_url = await page.evaluate("location.origin + '/api/appearance'")
+    response = await page.request.put(appearance_url, data=baseline)
+    assert response.ok
+    await page.reload()
+    await page.wait_for_function("!document.body.classList.contains('app-booting')")
+    await page.wait_for_function("EXOAppearance.snapshot().theme === 'legacy'")
+    await open_conversation(page, conv, assistant)
+    before = await page.evaluate("localStorage.getItem('exo-appearance-v1')")
+    writes = []
+    page.on('request', lambda request: writes.append(request.post_data_json)
+            if request.method == 'PUT' and request.url.endswith('/api/appearance') else None)
+    await page.locator('#btn-settings').click()
+    await page.wait_for_function("document.getElementById('modal-settings').dataset.loading === '0'")
+    await page.locator('[data-settings-tab="display"]').click()
+    await page.locator('#appearance-theme').select_option('exoloom')
+    await page.wait_for_timeout(500)  # Outlast the old eager-save debounce.
+    assert await page.evaluate('EXOAppearance.snapshot().theme') == 'exoloom'
+    assert writes == []
+    assert await page.evaluate("localStorage.getItem('exo-appearance-v1')") == before
+    assert (await (await page.request.get(appearance_url)).json())['settings'] == baseline
+
+    if action == 'save_failure':
+        async def fail_save(route):
+            if route.request.method == 'PUT':
+                await route.fulfill(status=503, json={'detail': 'Settings disk unavailable'})
+            else:
+                await route.continue_()
+        await page.route('**/api/appearance', fail_save)
+    if action in ('save', 'save_failure'):
+        await page.locator('#btn-save-settings').click()
+        await page.wait_for_function("document.getElementById('modal-settings').classList.contains('hidden') || !document.getElementById('settings-loading-status').classList.contains('hidden')")
+        if action == 'save':
+            assert await page.locator('#modal-settings').is_hidden(), await page.locator('#settings-loading-status').inner_text()
+        if action == 'save_failure':
+            await expect(page.locator('#modal-settings')).to_be_visible()
+            await expect(page.locator('#settings-loading-status')).to_contain_text('Settings disk unavailable')
+            assert await page.evaluate("localStorage.getItem('exo-appearance-v1')") == before
+            await page.locator('#modal-settings [data-close-modal]').click()
+    elif action == 'cancel':
+        await page.locator('#modal-settings [data-close-modal]').click()
+    else:
+        await page.locator('#modal-settings .modal-backdrop').click(position={'x': 5, 'y': 5})
+    await expect(page.locator('#modal-settings')).to_be_hidden()
+    expected = 'exoloom' if action == 'save' else 'legacy'
+    assert await page.evaluate('EXOAppearance.snapshot().theme') == expected
+    persisted = (await (await page.request.get(appearance_url)).json())['settings']
+    assert persisted['theme'] == expected
+    if action not in ('save', 'save_failure'):
+        assert writes == []
+    await page.screenshot(path=str(tmp_path / f'appearance-{action}.png'))
+    await page.reload()
+    await page.wait_for_function("!document.body.classList.contains('app-booting')")
+    await page.wait_for_function('(theme) => EXOAppearance.snapshot().theme === theme', arg=expected)
 
 
 async def test_chat_settings_usage_and_save_do_not_write_machine_config(activity_browser, tmp_path):
@@ -48,11 +138,12 @@ async def test_chat_settings_usage_and_save_do_not_write_machine_config(activity
     await expect(page.locator('#provider-usage-cards .quota-provider')).to_have_count(4)
     await page.screenshot(path=str(tmp_path / 'usage-desktop.png'))
     await expect(page.locator('#provider-usage-warning')).to_be_visible()
+    await page.locator('#provider-usage-warning button').click()
+    await expect(page.locator('#provider-usage-warning')).to_be_hidden()
+    assert not await page.locator('#btn-usage').evaluate("el => el.classList.contains('usage-alert')")
     await page.keyboard.press('Escape')
     await expect(page.locator('#modal-usage')).to_be_hidden()
     await expect(page.locator('#btn-usage')).to_be_focused()
-    await page.locator('#provider-usage-warning button').click()
-    await expect(page.locator('#provider-usage-warning')).to_be_hidden()
     assert (await db.get_conversation(conv['id']))['permission_profile'] == 'strict'
     assert not any('/api/config' in url or '/api/models-config' in url for url in writes)
     await page.set_viewport_size({'width': 390, 'height': 844})
@@ -121,6 +212,34 @@ async def test_usage_budget_bars_and_warning_thresholds(activity_browser):
         await page.unroute('**/api/openrouter/usage')
 
 
+async def test_header_usage_shows_separate_media_budget(activity_browser, tmp_path):
+    page, conv, _, assistant, _ = activity_browser
+    await open_conversation(page, conv, assistant)
+    snapshot = {
+        'api_key_configured': False, 'media_key_configured': True,
+        'media_key': {'usage_daily': 0, 'usage_weekly': 4, 'usage_monthly': None,
+                      'limit': 10, 'limit_remaining': 2, 'limit_reset': 'monthly'},
+        'media_limits': {'weekly_limit_usd': 5, 'monthly_limit_usd': 12},
+    }
+    await page.route('**/api/openrouter/usage', lambda route: route.fulfill(json=snapshot))
+    await page.locator('#btn-usage').click()
+    media = page.get_by_role('region', name='Media usage')
+    weekly = media.locator('[data-media-period="weekly"]')
+    await expect(weekly).to_contain_text('Balance unavailable')
+    await expect(weekly.get_by_role('progressbar')).to_have_count(0)
+    await expect(media.locator('[data-media-period="daily"] .media-usage-spend')).to_have_text('$0.00')
+    await expect(weekly.locator('.media-usage-spend')).to_have_css('font-size', '12px')
+    snapshot['media_key']['usage_monthly'] = 5
+    await page.locator('#usage-refresh').click()
+    await expect(weekly.get_by_role('progressbar')).to_have_attribute('aria-valuetext', '80.0% used, $1.00 left')
+    await expect(weekly.get_by_role('progressbar')).to_have_class('quota-segmented')
+    await expect(media.get_by_role('progressbar', name='OpenRouter media key cap')).to_have_attribute('value', '80')
+    await page.set_viewport_size({'width': 390, 'height': 844})
+    await media.locator('.media-usage-key-cap').scroll_into_view_if_needed()
+    assert await page.locator('#modal-usage').evaluate('el => el.scrollWidth <= el.clientWidth')
+    await page.screenshot(path=str(tmp_path / 'media-usage-phone.png'))
+
+
 async def test_settings_hides_previous_values_until_loaded(activity_browser):
     import asyncio
     page, conv, user, assistant, runs = activity_browser
@@ -150,7 +269,10 @@ async def test_settings_hides_previous_values_until_loaded(activity_browser):
 async def test_pending_notice_reaches_other_chat_and_survives_reload(activity_browser, monkeypatch):
     import server
     page, conv, user, assistant, runs = activity_browser
-    monkeypatch.setattr(server, '_pending_hook_permissions', {})
+    # ws_chat only replays durable notices backed by a live in-process request
+    # (commit 1712531). Keep an unresponded entry here so reload checks replay.
+    pending = {'global-fixture': {'conv_id': conv['id'], 'run_id': 'gen:999', 'response': None}}
+    monkeypatch.setattr(server, '_pending_hook_permissions', pending)
     await db.save_pending_permission('global-fixture', conv['id'], 'Write', {'content': 'PRIVATE'}, 'PRIVATE',
                                     draft_msg_id=assistant['id'], run_id='gen:999', client_instance_id='other-page')
     before = await page.evaluate('JSON.stringify(State.loomCursor)')
@@ -168,6 +290,11 @@ async def test_pending_notice_reaches_other_chat_and_survives_reload(activity_br
     await server._ws_broadcast_all({'type': 'permission_notice', 'request_id': 'global-fixture', 'conv_id': conv['id'], 'status': 'resolved'})
     await expect(page.locator('#notif-bell')).not_to_have_class(re.compile('notif-urgent'))
     await server._ws_broadcast_all({'type': 'permission_notice', 'request_id': 'global-fixture', 'conv_id': conv['id'], 'status': 'pending'})
+    await expect(page.locator('#notif-bell')).not_to_have_class(re.compile('notif-urgent'))
+    # An orphaned DB row with no live in-process entry must not reappear on reload.
+    pending.clear()
+    await page.reload()
+    await page.wait_for_function("!document.body.classList.contains('app-booting')")
     await expect(page.locator('#notif-bell')).not_to_have_class(re.compile('notif-urgent'))
 
 
@@ -203,3 +330,76 @@ async def test_admin_settings_save_is_explicit_and_does_not_restart(tmp_path):
         await page.set_viewport_size({'width': 390, 'height': 844})
         await page.screenshot(path=str(tmp_path / 'admin-settings-phone.png'))
         assert await page.locator('#view-settings').evaluate('el => el.scrollWidth <= el.clientWidth')
+
+
+async def test_admin_openrouter_save_reaches_every_loom(tmp_path):
+    state = {
+        'pid': 101,
+        'allow_openrouter_save': True,
+        'openrouter_settings': {
+            'settings': {'openrouter_weekly_limit_usd': 40, 'openrouter_monthly_limit_usd': 40,
+                         'openrouter_max_prompt_price_per_mtok': 1,
+                         'openrouter_max_completion_price_per_mtok': 1.5,
+                         'openrouter_base_url': 'https://openrouter.ai/api/v1'},
+            'secrets': {},
+            'instances': [{'name': 'loom-work', 'label': 'Work Loom', 'port': 8102,
+                           'reachable': False, 'in_sync': False,
+                           'settings': {'openrouter_weekly_limit_usd': 12.5},
+                           'drift': {'openrouter_weekly_limit_usd': 12.5}}],
+        },
+        'openrouter_save': {'ok': True, 'main_missing': [], 'instances': [
+            {'name': 'loom-work', 'label': 'Work Loom', 'port': 8102,
+             'status': 'applied', 'via': 'config-file'}]},
+    }
+    async with dashboard(state) as (page, posts, navigations):
+        await page.locator('[data-view="openrouter"]').click()
+        await expect(page.locator('#view-openrouter')).to_have_class('view active')
+        await expect(page.locator('#or-weekly-limit')).to_have_value('40')
+        await expect(page.locator('#or-instances-status')).to_contain_text('Work Loom — weekly 12.5')
+        await page.locator('#or-weekly-limit').fill('45')
+        await page.locator('#btn-or-settings-save').click()
+        await expect(page.locator('#or-instances-status')).to_contain_text('Applied to Work Loom (starts with it)')
+        assert state['openrouter_saved']['openrouter_weekly_limit_usd'] == 45
+        assert posts == ['/api/openrouter/settings'] and navigations == ['/']
+        await page.screenshot(path=str(tmp_path / 'admin-openrouter-looms.png'))
+
+
+async def test_usage_popover_burn_rate_overlays_stay_aligned(activity_browser):
+    page, conv, _, assistant, _ = activity_browser
+    now = time.time()
+    await page.route('**/api/provider-usage', lambda route: route.fulfill(json={
+        'providers': [{
+            'provider': 'antigravity', 'label': 'Antigravity', 'status': 'ok', 'observed_at': now,
+            'windows': [
+                {'label': 'AGY: Weekly', 'pool': 'google', 'pool_label': 'AGY · Gemini',
+                 'window_minutes': 10080, 'used_percent': 65.5, 'resets_at': now + 4.316 * 86400},
+            ],
+        }],
+    }))
+    await page.route('**/api/openrouter/usage', lambda route: route.fulfill(json={
+        'api_key_configured': True,
+        'current_key': {'usage_daily': 0.5, 'usage_weekly': 4.0, 'usage_monthly': 8.0, 'limit_remaining': 10},
+        'limits': {'weekly_limit_usd': 5.0, 'monthly_limit_usd': 20.0},
+        'media_key_configured': True,
+        'media_limits': {'weekly_limit_usd': 5.0},
+        'media_key': {'usage_daily': 0, 'usage_weekly': 4.0, 'usage_monthly': 4.0,
+                      'limit': 10, 'limit_remaining': 2, 'limit_reset': 'monthly'},
+    }))
+    await open_conversation(page, conv, assistant)
+    await page.locator('#btn-usage').click()
+    await expect(page.locator('#modal-usage')).to_be_visible()
+    await expect(page.locator('#provider-usage-cards .quota-pace-overlay')).to_have_count(1)
+    await expect(page.locator('#settings-openrouter-periods .quota-pace-overlay')).to_have_count(2)
+    await expect(page.locator('#media-usage-monitor .media-usage-key-cap .quota-pace-overlay')).to_have_count(1)
+
+    for vp in [{'width': 1280, 'height': 900}, {'width': 390, 'height': 844}]:
+        await page.set_viewport_size(vp)
+        diffs = await page.evaluate('''() => [...document.querySelectorAll('#modal-usage .quota-pace-overlay')].map(o => {
+            const p = o.previousElementSibling;
+            const pr = p.getBoundingClientRect();
+            const or = o.getBoundingClientRect();
+            return { dt: Math.abs(pr.top - or.top), dl: Math.abs(pr.left - or.left), dw: Math.abs(pr.width - or.width), dh: Math.abs(pr.height - or.height) };
+        })''')
+        assert len(diffs) == 5
+        for d in diffs:
+            assert d['dt'] <= 1.0 and d['dl'] <= 1.0 and d['dw'] <= 1.0 and d['dh'] <= 1.0

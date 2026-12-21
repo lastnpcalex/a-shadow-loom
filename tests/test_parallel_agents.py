@@ -1,5 +1,6 @@
 """Regression coverage for same-checkout parallel agent coordination."""
 
+from exo.workspace import turn_preparation
 from tests.frontend_source import read_frontend_source
 
 import asyncio
@@ -165,13 +166,25 @@ def test_browser_queue_is_restored_from_server_and_never_flushed_locally():
     assert "if (!_attempt) {\n        _queuedGeneration = null;" not in source
 
 
-def test_hook_based_harnesses_export_generation_permission_scope():
-    from pathlib import Path
+@pytest.mark.parametrize("harness", ["claude", "agy"])
+async def test_hook_based_harnesses_export_generation_permission_scope(harness, tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
 
-    root = Path(__file__).resolve().parent.parent
-    for filename in ('exo/providers/claude_client.py', 'exo/providers/gemini_client.py'):
-        source = (root / filename).read_text(encoding="utf-8")
-        assert 'env["LOOM_PERMISSION_SCOPE"] = f"gen:{gen_key[2]}"' in source
+    from exo.providers import claude_client, gemini_client
+
+    launch = {"claude": claude_client.run_claude, "agy": gemini_client.run_gemini}[harness]
+    # Hook installation can register trust in the user's profile.
+    for provider in (claude_client, gemini_client):
+        monkeypatch.setattr(provider, "_configure_permission_hook", lambda *args, **kwargs: None)
+    monkeypatch.setattr(asyncio.current_task(), "_gen_key", (42, 1, 9), raising=False)
+    monkeypatch.delenv("LOOM_PERMISSION_SCOPE", raising=False)
+    # Stop at process creation so the real launcher builds the child environment.
+    spawn = AsyncMock(side_effect=FileNotFoundError("fixture launch"))
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    with pytest.raises(FileNotFoundError, match="fixture launch"):
+        await launch("fixture", str(tmp_path), conv_id=42)
+    spawn.assert_awaited_once()
+    assert spawn.await_args.kwargs["env"].get("LOOM_PERMISSION_SCOPE") == "gen:9"
 
 
 async def test_parallel_agents_setting_persists_and_forks():
@@ -1291,9 +1304,11 @@ async def test_every_agent_generation_uses_workspace_safety_wrapper(
     async def fake_send(conv_id, message):
         sent.append((conv_id, message))
 
-    monkeypatch.setattr(server, "capture_workspace_snapshot", fake_capture)
-    monkeypatch.setattr(server, "finalize_workspace_snapshot", fake_finalize)
-    monkeypatch.setattr(server, "default_recovery_root", lambda: tmp_path / "recovery")
+    # The turn-start snapshot is opt-in; this exercises the enabled path.
+    monkeypatch.setattr(server.config, "turn_start_snapshot", True)
+    monkeypatch.setattr(turn_preparation, "capture_workspace_snapshot", fake_capture)
+    monkeypatch.setattr(turn_preparation, "finalize_workspace_snapshot", fake_finalize)
+    monkeypatch.setattr(turn_preparation, "default_recovery_root", lambda: tmp_path / "recovery")
     monkeypatch.setattr(server, "_handle_generation", fake_generation)
     monkeypatch.setattr(server, "_ws_send", fake_send)
 
@@ -1322,3 +1337,34 @@ async def test_every_agent_generation_uses_workspace_safety_wrapper(
     assert sent[1][1]["text"].startswith("Workspace protected (")
     assert sent[1][1]["preparation_ms"] >= 0
     assert sent[2][1]["type"] == "workspace_change_report"
+
+
+async def test_agent_generation_skips_turn_start_snapshot_by_default(
+    monkeypatch, tmp_database, tmp_path
+):
+    """Turn start must not walk the workspace unless the snapshot is opted in."""
+    import server
+
+    conv = await db.create_conversation("No snapshot", mode="codex", project_dir=str(tmp_path))
+    calls, sent = [], []
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("turn-start snapshot ran while disabled")
+
+    async def fake_generation(websocket, conv_id, data):
+        calls.append(("generate", conv_id))
+
+    async def fake_send(conv_id, message):
+        sent.append(message)
+
+    monkeypatch.setattr(server.config, "turn_start_snapshot", False)
+    monkeypatch.setattr(turn_preparation, "capture_workspace_snapshot", forbidden)
+    monkeypatch.setattr(turn_preparation, "finalize_workspace_snapshot", forbidden)
+    monkeypatch.setattr(server, "_handle_generation", fake_generation)
+    monkeypatch.setattr(server, "_ws_send", fake_send)
+
+    await server._handle_generation_with_workspace_safety(None, conv["id"], {})
+
+    assert calls == [("generate", conv["id"])]
+    assert [(m["type"], m["phase"], m["text"]) for m in sent] == [
+        ("generation_preparing", "launching", "Launching agent…")]

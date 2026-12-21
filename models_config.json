@@ -50,5 +50,18 @@
     "mmproj": null,
     "extra_args": "",
     "server_model_id": null
+  },
+  "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf": {
+    "ctx_size": 262144,
+    "ngl": 999,
+    "flash_attn": true,
+    "kv_quant": "none",
+    "threads": null,
+    "batch": null,
+    "ubatch": null,
+    "mlock": false,
+    "mmproj": "mmproj-Qwen4-35B-A3B-F16.gguf",
+    "extra_args": "--jinja --chat-template \"\" --load-mode mmap --lazy-mode on -ot per_layer_token_embd=CPU --fit off --batch-size 512 --ubatch-size 256 --cache-type-k q8_0 --cache-type-v q8_0 --spec-type draft-mtp --spec-draft-n-max 1 --cache-type-k-draft q8_0 --cache-type-v-draft q8_0 --timeout 3600 --mmproj-offload --mmproj-device CUDA0",
+    "server_model_id": "C:\\LlamaServer\\models\\Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf"
   }
 }

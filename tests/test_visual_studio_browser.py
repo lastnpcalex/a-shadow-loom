@@ -48,3 +48,36 @@ async def test_background_studio_previews_orbits_and_saves_explicitly(activity_b
     await page.screenshot(path=str(tmp_path/'background-studio.png'))
     assert not errors,errors
     await page.close()
+
+
+async def test_published_preset_overrides_a_stale_appearance_grid(activity_browser):
+    """Studio's Disk-grid/Floor-grid checkboxes own the live scene.
+
+    The appearance record still carried `grid: true` from an older look, so the
+    scene applied it last and switched the disk grid back on after the preset
+    said `neon_grid: false`.
+    """
+    page,*_=activity_browser
+    await page.emulate_media(reduced_motion='no-preference')
+    await page.wait_for_function("!document.body.classList.contains('app-booting')")
+    await page.evaluate("""() => {
+        const s = EXOAppearance.snapshot();
+        EXOAppearance.preview({...s, theme: 'exoloom', scene: 'animated',
+            grid: true, floor: false, blackhole: true,
+            sceneProfile: {...(s.sceneProfile || {}), 'neon_grid': false, 'neon_floor': true}});
+    }""")
+    frame=page.frame_locator('#exoloom-scene')
+    await frame.locator('#scene canvas').wait_for(state='attached',timeout=60000)
+    await frame.locator('body').evaluate('''async () => {
+        for (let i=0;i<120 && !window.NeonViewer;i++) await new Promise(resolve=>setTimeout(resolve,250));
+        if(!window.NeonViewer) throw new Error('Preview renderer did not initialize');
+        await NeonViewer.ready;
+    }''')
+    await page.wait_for_function("""() => {
+        const f = document.getElementById('exoloom-scene');
+        const p = f && f.contentWindow.NeonViewer && f.contentWindow.NeonViewer.params;
+        return !!p && p.neon_grid === false && p.neon_floor === true;
+    }""", timeout=20000)
+    params=await frame.locator('body').evaluate(
+        '({grid: NeonViewer.params.neon_grid, floor: NeonViewer.params.neon_floor})')
+    assert params == {'grid': False, 'floor': True}, params

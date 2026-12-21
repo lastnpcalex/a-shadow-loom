@@ -15,9 +15,12 @@ async def test_reference_art_and_lettering_are_exact_and_motion_free(mobile_brow
     assert 'reference.png' in await page.locator('#blackhole-container').evaluate('(e)=>getComputedStyle(e).backgroundImage')
     assert await page.locator('#exoloom-scene').count() == 0
     assert hashlib.sha256(Path('static/exoloom/reference.png').read_bytes()).hexdigest() == '0594d5d05dc7ad4ec1288de763ac98b7e4667ef242ff738ee453aee00b6ac101'
-    assert 'EX umbra Omnia' in await page.locator('#btn-home').inner_text()
+    assert 'EX umbra Omnia' in await page.locator('#btn-home').text_content()
     await page.screenshot(path=str(tmp_path/'reference-mobile.png'))
+    # Diamond opens ExoHome chat; Forest button opens conversation folders (#view-home); brand text is non-interactive.
     await page.locator('#btn-folders').tap()
+    await page.wait_for_function("State.currentView==='chat' && State.currentConv?.title==='ExoHome'")
+    await page.locator('#workspace-library').tap()
     assert await page.locator('#view-home').evaluate("e=>e.classList.contains('active')")
     # Section labels now use ordinary UI typography; metallic lettering is
     # reserved for the app title and display headings.
@@ -82,10 +85,51 @@ async def test_delayed_regenerate_does_not_override_navigation(mobile_browser):
     assert await page.evaluate('launches.length') == 0
 
 
-async def test_auth_expiry_stops_reconnect_and_retains_draft(mobile_browser):
+@pytest.mark.parametrize('close_code', [4401, 1012])
+@pytest.mark.parametrize('resume_event', ['focus', 'visibilitychange', 'pageshow', 'online'])
+async def test_foreground_recovery_honors_auth_expiry_and_recovers_outage(mobile_browser, close_code, resume_event):
+    import server
+
     page,conv,user,assistant,_=mobile_browser
     await open_conversation(page,conv,assistant)
     await page.locator('#user-input').fill('Keep this draft')
-    await page.evaluate("State.ws.onclose({code:4401,reason:'Authentication expired'})")
-    assert await page.evaluate('_wsReconnectTimer') is None
+    await page.evaluate('''() => {
+        window.socketBeforeClose = State.ws;
+        const onclose = State.ws.onclose;
+        State.ws.onclose = event => {
+            onclose(event);
+            // Isolate foreground recovery from the ordinary outage timer.
+            // Keep the actual close handler and expiry behavior intact.
+            if (event.code === 1012 && _wsReconnectTimer != null) {
+                clearTimeout(_wsReconnectTimer);
+                _wsReconnectTimer = null;
+            }
+        };
+    }''')
+    client_id = await page.evaluate('_loomClientInstanceId')
+    socket = next(ws for ws in server._active_websockets[conv['id']]
+                  if ws._client_instance_id == client_id)
+    # Send a real close frame from this fixture's server. Auth is disabled in
+    # the fixture: this tests expiry-close handling, not cookie validation.
+    await socket.close(code=close_code)
+    if close_code == 4401:
+        await page.wait_for_function('socketBeforeClose._authExpired === true')
+    else:
+        await page.wait_for_function('socketBeforeClose.readyState === WebSocket.CLOSED')
+    await page.evaluate('''type => {
+        const target = type === 'visibilitychange' ? document : window;
+        target.dispatchEvent(type === 'pageshow'
+            ? new PageTransitionEvent(type, {persisted:true}) : new Event(type));
+    }''', resume_event)
+    if close_code == 4401:
+        assert await page.evaluate('State.ws === socketBeforeClose')
+        assert await page.evaluate('_wsReconnectTimer') is None
+        assert await page.evaluate('State.ws._authExpired')
+        assert 'Sign-in expired' in await page.locator('#btn-send').get_attribute('data-connection-status')
+    else:
+        assert await page.evaluate('State.ws !== socketBeforeClose')
+        await page.wait_for_function('State.ws !== socketBeforeClose && State.ws.readyState === WebSocket.OPEN')
+    assert await page.locator('#user-input').input_value() == 'Keep this draft'
+    await page.reload(wait_until='domcontentloaded')
+    await page.wait_for_function('State.ws?.readyState === WebSocket.OPEN && !State.ws._authExpired')
     assert await page.locator('#user-input').input_value() == 'Keep this draft'

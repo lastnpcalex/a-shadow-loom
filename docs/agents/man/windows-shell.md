@@ -1,0 +1,5 @@
+# Windows shell and deletion safety
+
+In `cmd.exe`, `&` is unconditional sequencing: `del ... 2>nul & next-command` runs the next command even if deletion fails. `del` can return exit code 0 when it deletes nothing, so changing `&` to `&&` is not proof of success. Never suppress deletion errors with `2>nul`, chain destructive commands this way, or treat a successful exit code as proof that the intended files were removed. `del` targets files; a directory argument can delete files inside that directory rather than remove the directory itself.
+
+For Windows file operations, use one shell end-to-end and prefer PowerShell `Remove-Item` / `Move-Item` with `-LiteralPath` and `-ErrorAction Stop`. Before deleting or moving, inspect the exact targets and verify their resolved absolute paths stay within the intended workspace or explicitly named target directory. Avoid wildcard deletion and string-built `cmd /c` commands. Run destructive operations separately, keep errors visible, and verify the intended postcondition before any dependent command; stop if the result is missing, unexpected, or uncertain.

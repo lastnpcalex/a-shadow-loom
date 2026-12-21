@@ -182,29 +182,123 @@ def main():
         return
 
     if harness == "gemini":
-        prompt = argvalue(argv, "-p")
-        if prompt and os.path.isfile(prompt):
-            with open(prompt, encoding="utf-8", errors="replace") as handle:
-                prompt = handle.read()
-        model = argvalue(argv, "--model") or ""
-        resume = argvalue(argv, "--conversation")
+        import re as _re
         sessions = issued_sessions(evidence)
-        sid = resume or f"agy-{uuid.uuid4().hex[:12]}"
-        if resume:
-            record(evidence, event="resume_requested", session_id=resume)
-            if resume not in sessions:
-                emit(json.dumps({"event": "result", "result": {
-                    "response": "", "status": "error",
-                    "error": "unknown conversation"}}))
-                return
-        record(evidence, event="prompt_received", chars=len(prompt or ""))
-        reported = report_model or model
-        emit(json.dumps({"event": "init", "conversation_id": sid, "model": reported}))
-        emit(json.dumps({"event": "result", "result": {
-            "response": text, "status": "ok", "duration_seconds": 0.2,
-            "num_turns": 1}}))
-        if resume is None:
-            record(evidence, event="session_issued", session_id=sid, model=reported)
+        sid = None
+        selected_model = ""
+        thought_level = "high"
+        explicit_thought = None
+        current_mode = "default"
+
+        def _gemini_config(reported: str):
+            base = reported
+            tier = explicit_thought or thought_level
+            m = _re.match(r"^(.+)-(low|medium|high|xhigh)$", reported, _re.I)
+            if m:
+                base = m.group(1)
+                if explicit_thought is None:
+                    tier = m.group(2).lower()
+            return [
+                {"id": "model", "currentValue": base, "options": []},
+                {
+                    "id": "thought_level",
+                    "currentValue": tier,
+                    "options": [{"value": "low"}, {"value": "medium"}, {"value": "high"}, {"value": "xhigh"}],
+                },
+                {
+                    "id": "mode",
+                    "currentValue": current_mode,
+                    "options": [
+                        {"value": "default"},
+                        {"value": "accept-edits"},
+                        {"value": "auto"},
+                        {"value": "plan"},
+                    ],
+                },
+            ]
+
+        while True:
+            raw = sys.stdin.readline()
+            if not raw:
+                break
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                message = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            rid = message.get("id")
+            method = message.get("method")
+            params = message.get("params") or {}
+            if rid is None or method is None:
+                continue
+            if method == "initialize":
+                record(evidence, event="initialize")
+                reply(rid, {
+                    "protocolVersion": 1,
+                    "agentInfo": {"name": "fake-agy", "version": "1.5.9"},
+                    "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True}},
+                })
+            elif method == "session/new":
+                sid = f"agy-{uuid.uuid4().hex[:12]}"
+                record(evidence, event="session_new", params=params)
+                record(evidence, event="session_issued", session_id=sid, model=report_model or selected_model)
+                reported = report_model or selected_model or "gemini-3.8-flash-high"
+                reply(rid, {
+                    "sessionId": sid,
+                    "models": {"currentModelId": reported},
+                    "configOptions": _gemini_config(reported),
+                })
+            elif method in ("session/resume", "session/load"):
+                sid = str(params.get("sessionId") or "")
+                record(evidence, event="resume_requested", session_id=sid)
+                if sid not in sessions:
+                    reply_error(rid, "unknown session")
+                    continue
+                reported = report_model or selected_model or "gemini-3.8-flash-high"
+                reply(rid, {
+                    "sessionId": sid,
+                    "models": {"currentModelId": reported},
+                    "configOptions": _gemini_config(reported),
+                })
+            elif method == "session/set_model":
+                record(evidence, event="session_set_model", model_id=params.get("modelId"))
+                if not report_model and params.get("modelId"):
+                    selected_model = str(params["modelId"])
+                reply(rid, {})
+            elif method == "session/set_config_option":
+                cid = params.get("configId")
+                val = params.get("value")
+                record(evidence, event="session_set_config_option", config_id=cid, value=val)
+                if cid == "mode" and val is not None:
+                    current_mode = str(val)
+                elif cid == "thought_level" and val is not None:
+                    thought_level = str(val)
+                    explicit_thought = str(val)
+                reported = report_model or selected_model or "gemini-3.8-flash-high"
+                reply(rid, {"configOptions": _gemini_config(reported)})
+            elif method == "session/prompt":
+                blocks = params.get("prompt") or []
+                chars = sum(len(str(b.get("text") or "")) for b in blocks if isinstance(b, dict))
+                record(evidence, event="prompt_received", chars=chars, params=params)
+                emit(json.dumps({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": sid,
+                        "update": {
+                            "sessionUpdate": "agent_message_chunk",
+                            "content": {"type": "text", "text": text},
+                        },
+                    },
+                }))
+                reply(rid, {
+                    "stopReason": "end_turn",
+                    "usage": {"inputTokens": 10, "outputTokens": 20, "thoughtTokens": 3},
+                })
+            else:
+                reply(rid, {})
         return
 
     if harness == "goose":

@@ -25,7 +25,7 @@ def evaluate(expression, data=None, extra=""):
     functions = {
         "app.js": ["_isAnthropicValue", "_isOpusValue", "_isCodexValue", "_isUmansValue",
                    "_isGooseValue", "_isOpenRouterValue", "_isOpenRouterModel", "_isDreamEngineModel",
-                   "_gooseRouteModelValue", "_supportsEffortValue", "_allowsXhighEffortValue", "_allowsMaxEffortValue"],
+                   "_gooseRouteModelValue", "_supportsEffortValue", "_anthropicEffortCeiling", "_allowsXhighEffortValue", "_allowsMaxEffortValue"],
         "chat.js": ["_agentKindForModel"],
     }
     script = (ROOT / "static/model-registry.js").read_text(encoding="utf-8")

@@ -2,8 +2,8 @@
 #chat-workspace-body > #workspace-left { order: 0; }
 #chat-workspace-body > #workspace-message-pins { order: 1; }
 #chat-workspace-body > #workspace-chat-column { order: 2; }
-#chat-workspace-body > #workspace-canvas-resizer { order: 3; }
-#chat-workspace-body > #workspace-canvas-pane { order: 4; }
+#chat-workspace-body > #workspace-agents-resizer { order: 3; }
+#chat-workspace-body > #workspace-agents-pane { order: 4; }
 #chat-workspace-body > #workspace-right { order: 5; }
 #chat-workspace-body > #workspace-agent-pane { order: 6; }
 #workspace-controls-right { flex-wrap: wrap; max-width: 100%; }

@@ -9,6 +9,7 @@ Start with [README](README.md) for setup and [AGENTS.md](AGENTS.md) for change r
 | Backend packages | [exo/AGENTS.md](exo/AGENTS.md) |
 | Documentation | [docs/AGENTS.md](docs/AGENTS.md) |
 | Frontend | [static/AGENTS.md](static/AGENTS.md) |
+| Media jobs and model pins | [Media guide](docs/features/MEDIA_GENERATION.md) |
 | Core tests | [tests/AGENTS.md](tests/AGENTS.md) |
 | Formal models and generated oracles | [formal/AGENTS.md](formal/AGENTS.md) |
 | Development tools and acceptance | [tools/AGENTS.md](tools/AGENTS.md) |
